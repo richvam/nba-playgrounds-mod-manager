@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+.venv/
+venv/
+env/
+
+# PyInstaller
+*.spec
+
+# Test / tooling caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Editors / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local agent config (machine-specific paths)
+.claude/
+
+# Personal work-in-progress mod assets
+kobe_mod/
+aba_ball/
+
+# Game data / user output — never commit
+*.pak
+*.uasset
+*.uexp
+*.ubulk

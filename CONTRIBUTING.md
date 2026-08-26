@@ -1,0 +1,81 @@
+# Contributing
+
+Thanks for taking an interest. This is a small, focused tool — issues and pull
+requests are welcome.
+
+## Before you start
+
+You need a real NBA Playgrounds install (Steam app `545270`). Most of the test
+suite reads the shipped paks directly, so there is no way to run it without the
+game.
+
+```bash
+python -m pip install -r requirements.txt
+python app.py
+```
+
+## Layout
+
+| Path | What lives there |
+| --- | --- |
+| `app.py` | Entry point and the Textures tab |
+| `ui_audio.py`, `ui_models.py`, `ui_roster.py` | The other three tabs |
+| `nbapg/` | Everything that is not UI — pak, asset, texture, audio, mesh and roster code |
+| `tests/` | One suite per area, run directly with `python` |
+| `docs/` | Screenshots used by the README |
+
+The `nbapg` package has no dependency on the UI. Keep it that way: format and
+container knowledge goes in `nbapg`, and the tab modules stay thin.
+
+Rough map of `nbapg/`:
+
+- `upak.py`, `upackage.py`, `uasset.py` — pak archives, package files, exports
+- `gamepath.py` — locating the install
+- `catalog.py`, `meshindex.py` — asset indexes
+- `bcenc.py`, `material.py` — block-compression codecs and material lookup
+- `audio.py`, `playback.py` — sound assets and preview playback
+- `mesh.py`, `meshbuild.py`, `meshimport.py`, `meshexport.py`, `render3d.py` — geometry
+- `roster.py` — player data
+- `modmanager.py` — the mod store and override-pak lifecycle
+
+## Running the tests
+
+Each suite runs on its own:
+
+```bash
+python tests/test_core.py
+python tests/test_modmanager.py
+python tests/test_roster.py
+python tests/test_roster_tools.py
+python tests/test_audio.py
+python tests/test_models.py
+python tests/test_meshmods.py
+python tests/test_recovery.py
+```
+
+They refuse to run against an install that already has mods applied — restore
+first rather than letting a suite clear your work. Set `NBAPG_MOD_PAK_NAME` to
+run against a test-only pak name.
+
+Run at least `test_core.py` plus the suite covering the area you touched before
+opening a PR, and say in the PR which ones you ran.
+
+## Ground rules
+
+- **Never modify the shipped paks.** Everything ships as an override pak. This
+  is the single most important invariant in the project — a bug here costs
+  someone an 11 GB redownload.
+- Match the surrounding style: standard library first, no new dependencies
+  without a good reason, and no formatter run across untouched files.
+- New format-parsing code should come with a round-trip test — parse, rebuild,
+  assert byte equality.
+- Do not commit game assets, extracted textures, paks, or personal mod folders.
+
+## Reporting a bug
+
+Include your Windows version, Python version, what you clicked, the full text
+of any error, and whether the game folder was detected automatically or picked
+by hand.
+
+Please do not open issues asking for help pirating the game or for copyrighted
+assets — those get closed.

@@ -1,0 +1,4 @@
+Pillow>=10.0
+numpy>=1.24
+texture2ddecoder>=1.0.4
+soundfile>=0.12

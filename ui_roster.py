@@ -1,0 +1,911 @@
+"""Roster editor tab - edit player ratings, height and weight.
+
+The host app supplies `worker`, `manager`, `set_status()` and `report_error()`.
+"""
+
+from __future__ import annotations
+
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+
+from nbapg import roster
+
+CHECK = "✓"
+LOCKED_NOTE = "not stored in this asset"
+
+
+class ScrollableFrame(ttk.Frame):
+    """A vertically scrollable container for the editor form."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.canvas = tk.Canvas(self, highlightthickness=0, borderwidth=0)
+        self.scroll = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
+        self.inner = ttk.Frame(self.canvas)
+        self._window = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
+
+        self.canvas.configure(yscrollcommand=self.scroll.set)
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self.scroll.pack(side="right", fill="y")
+
+        self.inner.bind("<Configure>", self._on_inner)
+        self.canvas.bind("<Configure>", self._on_canvas)
+        self.canvas.bind("<Enter>", lambda e: self._bind_wheel(True))
+        self.canvas.bind("<Leave>", lambda e: self._bind_wheel(False))
+
+    def _on_inner(self, _event):
+        self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+
+    def _on_canvas(self, event):
+        self.canvas.itemconfigure(self._window, width=event.width)
+
+    def _bind_wheel(self, on: bool):
+        if on:
+            self.canvas.bind_all("<MouseWheel>", self._wheel)
+        else:
+            self.canvas.unbind_all("<MouseWheel>")
+
+    def _wheel(self, event):
+        self.canvas.yview_scroll(-int(event.delta / 120), "units")
+
+
+class FieldRow:
+    """One editable attribute: label, spinbox, and provenance note."""
+
+    def __init__(self, parent, spec: roster.FieldSpec, row: int):
+        self.spec = spec
+        self.var = tk.StringVar()
+        self.original: float | None = None
+        self.stored = False
+
+        ttk.Label(parent, text=spec.label).grid(row=row, column=0, sticky="w", padx=(2, 8), pady=1)
+        increment = 1 if spec.kind == "int" else 0.1
+        self.spin = ttk.Spinbox(parent, textvariable=self.var, width=10,
+                                from_=spec.minimum, to=spec.maximum, increment=increment)
+        self.spin.grid(row=row, column=1, sticky="w", pady=1)
+        self.note = ttk.Label(parent, text="", foreground="#888")
+        self.note.grid(row=row, column=2, sticky="w", padx=(8, 2))
+
+    def load(self, resolved: roster.ResolvedField):
+        self.original = resolved.value
+        self.stored = resolved.stored
+        self.var.set(self._format(resolved.value))
+        if resolved.stored:
+            self.spin.configure(state="normal")
+            self.note.configure(text=self.spec.note, foreground="#888")
+        else:
+            self.spin.configure(state="disabled")
+            if resolved.source == roster.ENGINE_DEFAULT:
+                text = "not stored - class default"
+            else:
+                text = f"inherited from {resolved.source.rsplit('/', 1)[-1].removesuffix('.uasset')}"
+            self.note.configure(text=text, foreground="#a06000")
+
+    def _format(self, value) -> str:
+        if value is None:
+            return ""
+        if self.spec.kind == "int":
+            return str(int(value))
+        return f"{float(value):g}"
+
+    def current(self) -> float | None:
+        """Parsed current value, or None when blank or invalid."""
+        text = self.var.get().strip()
+        if not text:
+            return None
+        try:
+            return int(round(float(text))) if self.spec.kind == "int" else float(text)
+        except ValueError:
+            return None
+
+    def changed(self) -> bool:
+        if not self.stored:
+            return False
+        value = self.current()
+        if value is None or self.original is None:
+            return False
+        return not roster.same_value(self.spec.kind, value, self.original)
+
+    def reset(self):
+        self.var.set(self._format(self.original))
+
+
+class IdentityRow:
+    """A name, team or trivia field: entry, dropdown or multi-line text."""
+
+    def __init__(self, parent, key: str, label: str, row: int, widget: str = "entry",
+                 values: list[str] | None = None):
+        self.key = key
+        self.widget_kind = widget
+        self.original = ""
+        self.stored = False
+
+        anchor = "nw" if widget == "text" else "w"
+        ttk.Label(parent, text=label).grid(row=row, column=0, sticky=anchor,
+                                           padx=(2, 8), pady=2)
+        if widget == "text":
+            self.text = tk.Text(parent, height=4, width=30, wrap="word",
+                                font=("Segoe UI", 9))
+            self.text.grid(row=row, column=1, columnspan=2, sticky="ew", pady=2)
+            self.var = None
+        elif widget == "combo":
+            self.var = tk.StringVar()
+            self.combo = ttk.Combobox(parent, textvariable=self.var, state="readonly",
+                                      values=values or [], width=24)
+            self.combo.grid(row=row, column=1, columnspan=2, sticky="w", pady=2)
+        else:
+            self.var = tk.StringVar()
+            self.entry = ttk.Entry(parent, textvariable=self.var, width=26)
+            self.entry.grid(row=row, column=1, columnspan=2, sticky="w", pady=2)
+        self.note = ttk.Label(parent, text="", foreground="#a06000")
+        self.note.grid(row=row + 1, column=1, columnspan=2, sticky="w", padx=2)
+
+    @property
+    def _widget(self):
+        return getattr(self, "text", None) or getattr(self, "combo", None) or self.entry
+
+    def set_values(self, values: list[str]):
+        if self.widget_kind == "combo":
+            self.combo.configure(values=values)
+
+    def load(self, value: str, stored: bool):
+        self.original = value or ""
+        self.stored = stored
+        if self.widget_kind == "text":
+            self.text.configure(state="normal")
+            self.text.delete("1.0", "end")
+            self.text.insert("1.0", self.original)
+            self.text.configure(state="normal" if stored else "disabled")
+        else:
+            self.var.set(self.original)
+            if self.widget_kind == "combo":
+                self.combo.configure(state="readonly" if stored else "disabled")
+            else:
+                self.entry.configure(state="normal" if stored else "disabled")
+        self.note.configure(text="" if stored else LOCKED_NOTE)
+
+    def current(self) -> str:
+        if self.widget_kind == "text":
+            return self.text.get("1.0", "end-1c")
+        return self.var.get()
+
+    def changed(self) -> bool:
+        return self.stored and self.current() != self.original
+
+    def reset(self):
+        self.load(self.original, self.stored)
+
+
+class CopyDialog(tk.Toplevel):
+    """Pick a source player and which groups of attributes to copy."""
+
+    def __init__(self, parent, players, target_name: str):
+        super().__init__(parent)
+        self.title("Copy attributes")
+        self.transient(parent)
+        self.resizable(False, False)
+        self.result = None
+
+        body = ttk.Frame(self, padding=12)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text=f"Copy attributes onto {target_name} from:").pack(anchor="w")
+
+        self.labels = [f"{p.name}  ({p.file_name})" for p in players]
+        self.players = players
+        self.source = tk.StringVar(value=self.labels[0] if self.labels else "")
+        combo = ttk.Combobox(body, textvariable=self.source, values=self.labels,
+                             width=48, state="readonly")
+        combo.pack(fill="x", pady=(4, 10))
+
+        ttk.Label(body, text="Include:").pack(anchor="w")
+        self.groups = {}
+        for title, specs, _ in roster.FIELD_GROUPS:
+            var = tk.BooleanVar(value=True)
+            self.groups[title] = (var, specs)
+            ttk.Checkbutton(body, text=title, variable=var).pack(anchor="w", padx=8)
+        self.include_identity = tk.BooleanVar(value=False)
+        ttk.Checkbutton(body, text="Name, team and trivia as well",
+                        variable=self.include_identity).pack(anchor="w", padx=8, pady=(6, 0))
+
+        buttons = ttk.Frame(body)
+        buttons.pack(fill="x", pady=(12, 0))
+        ttk.Button(buttons, text="Copy", command=self._ok).pack(side="right")
+        ttk.Button(buttons, text="Cancel", command=self.destroy).pack(side="right", padx=6)
+
+        self.grab_set()
+        self.wait_visibility()
+        self.focus_set()
+
+    def _ok(self):
+        try:
+            index = self.labels.index(self.source.get())
+        except ValueError:
+            self.destroy()
+            return
+        keys = []
+        for var, specs in self.groups.values():
+            if var.get():
+                keys.extend(s.key for s in specs)
+        self.result = (self.players[index], keys, self.include_identity.get())
+        self.destroy()
+
+
+class ApplyAllDialog(tk.Toplevel):
+    """Set one attribute to one value across many players."""
+
+    def __init__(self, parent, shown: int, total: int):
+        super().__init__(parent)
+        self.title("Apply to all players")
+        self.transient(parent)
+        self.resizable(False, False)
+        self.result = None
+
+        body = ttk.Frame(self, padding=12)
+        body.pack(fill="both", expand=True)
+
+        ttk.Label(body, text="Attribute").grid(row=0, column=0, sticky="w")
+        self.specs = list(roster.ALL_FIELDS.values())
+        self.labels = [f"{s.label}   ({s.minimum:g}-{s.maximum:g})" for s in self.specs]
+        self.field = tk.StringVar(value=self.labels[0])
+        ttk.Combobox(body, textvariable=self.field, values=self.labels, width=36,
+                     state="readonly").grid(row=0, column=1, sticky="w", pady=3)
+
+        ttk.Label(body, text="Value").grid(row=1, column=0, sticky="w")
+        self.value = tk.StringVar()
+        ttk.Entry(body, textvariable=self.value, width=14).grid(row=1, column=1,
+                                                                sticky="w", pady=3)
+
+        ttk.Label(body, text="Apply to").grid(row=2, column=0, sticky="nw", pady=(8, 0))
+        self.scope = tk.StringVar(value="filtered")
+        scope = ttk.Frame(body)
+        scope.grid(row=2, column=1, sticky="w", pady=(8, 0))
+        ttk.Radiobutton(scope, text=f"the {shown} player(s) currently listed",
+                        variable=self.scope, value="filtered").pack(anchor="w")
+        ttk.Radiobutton(scope, text=f"all {total} players",
+                        variable=self.scope, value="all").pack(anchor="w")
+
+        ttk.Label(body, foreground="#666", wraplength=380, justify="left",
+                  text="Players whose asset does not store the attribute are skipped; "
+                       "edit the base player they inherit from instead."
+                  ).grid(row=3, column=0, columnspan=2, sticky="w", pady=(10, 0))
+
+        buttons = ttk.Frame(body)
+        buttons.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+        ttk.Button(buttons, text="Apply", command=self._ok).pack(side="right")
+        ttk.Button(buttons, text="Cancel", command=self.destroy).pack(side="right", padx=6)
+
+        self.grab_set()
+        self.wait_visibility()
+        self.focus_set()
+
+    def _ok(self):
+        try:
+            spec = self.specs[self.labels.index(self.field.get())]
+        except ValueError:
+            self.destroy()
+            return
+        text = self.value.get().strip()
+        if not text:
+            messagebox.showerror("Apply to all", "Enter a value.", parent=self)
+            return
+        try:
+            value = float(text)
+        except ValueError:
+            messagebox.showerror("Apply to all", f"{text!r} is not a number.", parent=self)
+            return
+        self.result = (spec, roster.clamp(spec, value), self.scope.get())
+        self.destroy()
+
+
+class RosterTab(ttk.Frame):
+    COLUMNS = (
+        ("mod", "Mod", 46, "center"),
+        ("name", "Player", 190, "w"),
+        ("team", "Team", 160, "w"),
+        ("archetype", "Archetype", 150, "w"),
+        ("slot", "No.", 50, "center"),
+        ("fields", "Editable", 70, "center"),
+    )
+
+    def __init__(self, parent, app):
+        super().__init__(parent, padding=8)
+        self.app = app
+        self.players: list[roster.PlayerEntry] = []
+        self.view: list[roster.PlayerEntry] = []
+        self.rows: dict[str, FieldRow] = {}
+        self.identity: dict[str, IdentityRow] = {}
+        self.current: roster.PlayerEntry | None = None
+        self.sort_column = "name"
+        self.sort_reverse = False
+        self._loaded = False
+        self._build()
+
+    # ------------------------------------------------------------------ UI
+
+    def _build(self):
+        left = ttk.Frame(self)
+        left.pack(side="left", fill="both", expand=True)
+
+        filters = ttk.Frame(left)
+        filters.pack(fill="x", pady=(0, 6))
+        ttk.Label(filters, text="Search").pack(side="left")
+        self.search_var = tk.StringVar()
+        self.search_var.trace_add("write", lambda *_: self._apply_filter())
+        entry = ttk.Entry(filters, textvariable=self.search_var, width=22)
+        entry.pack(side="left", padx=(4, 10))
+        entry.bind("<Escape>", lambda e: self.search_var.set(""))
+
+        ttk.Label(filters, text="Team").pack(side="left")
+        self.team_var = tk.StringVar(value="All")
+        self.team_box = ttk.Combobox(filters, textvariable=self.team_var, state="readonly",
+                                     width=20, values=["All"])
+        self.team_box.pack(side="left", padx=(4, 10))
+        self.team_box.bind("<<ComboboxSelected>>", lambda e: self._apply_filter())
+
+        self.modded_only = tk.BooleanVar(value=False)
+        ttk.Checkbutton(filters, text="Edited only", variable=self.modded_only,
+                        command=self._apply_filter).pack(side="left")
+
+        table = ttk.Frame(left)
+        table.pack(fill="both", expand=True)
+        self.tree = ttk.Treeview(table, columns=[c[0] for c in self.COLUMNS],
+                                 show="headings", selectmode="browse")
+        for key, heading, width, anchor in self.COLUMNS:
+            self.tree.heading(key, text=heading, command=lambda k=key: self._sort_by(k))
+            self.tree.column(key, width=width, anchor=anchor, stretch=(key == "name"))
+        vsb = ttk.Scrollbar(table, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=vsb.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        vsb.pack(side="right", fill="y")
+        self.tree.tag_configure("modded", foreground="#0a7d28")
+        self.tree.bind("<<TreeviewSelect>>", lambda e: self._on_select())
+
+        right = ttk.Frame(self, width=430)
+        right.pack(side="right", fill="y", padx=(10, 0))
+        right.pack_propagate(False)
+
+        actions = ttk.Frame(right)
+        actions.pack(side="bottom", fill="x", pady=(8, 0))
+        self.btn_save = ttk.Button(actions, text="Save changes", command=self._save)
+        self.btn_save.grid(row=0, column=0, sticky="ew", padx=2, pady=2)
+        self.btn_reset = ttk.Button(actions, text="Reset fields", command=self._reset)
+        self.btn_reset.grid(row=0, column=1, sticky="ew", padx=2, pady=2)
+        self.btn_restore = ttk.Button(actions, text="Restore this player", command=self._restore)
+        self.btn_restore.grid(row=1, column=0, sticky="ew", padx=2, pady=2)
+        self.btn_restore_all = ttk.Button(actions, text="Restore all players",
+                                          command=self._restore_all)
+        self.btn_restore_all.grid(row=1, column=1, sticky="ew", padx=2, pady=2)
+        self.btn_copy = ttk.Button(actions, text="Copy from player...",
+                                   command=self._copy_from)
+        self.btn_copy.grid(row=2, column=0, sticky="ew", padx=2, pady=2)
+        self.btn_apply_all = ttk.Button(actions, text="Apply to all...",
+                                        command=self._apply_all)
+        self.btn_apply_all.grid(row=2, column=1, sticky="ew", padx=2, pady=2)
+        self.btn_export = ttk.Button(actions, text="Export roster...",
+                                     command=self._export_roster)
+        self.btn_export.grid(row=3, column=0, sticky="ew", padx=2, pady=2)
+        self.btn_import = ttk.Button(actions, text="Import roster...",
+                                     command=self._import_roster)
+        self.btn_import.grid(row=3, column=1, sticky="ew", padx=2, pady=2)
+        actions.columnconfigure(0, weight=1)
+        actions.columnconfigure(1, weight=1)
+
+        header = ttk.LabelFrame(right, text="Player", padding=6)
+        header.pack(side="top", fill="x")
+        self.header_var = tk.StringVar(value="Select a player.")
+        ttk.Label(header, textvariable=self.header_var, justify="left", anchor="w",
+                  wraplength=396).pack(fill="x")
+
+        form_box = ttk.LabelFrame(right, text="Attributes", padding=4)
+        form_box.pack(side="top", fill="both", expand=True, pady=(8, 0))
+        self.form = ScrollableFrame(form_box)
+        self.form.pack(fill="both", expand=True)
+        self._build_form(self.form.inner)
+        self._set_enabled(False)
+        self._set_roster_tools_enabled(False)
+
+    def _build_form(self, parent):
+        row = 0
+        ttk.Label(parent, text="Player details", font=("", 9, "bold")).grid(
+            row=row, column=0, columnspan=3, sticky="w", padx=2)
+        row += 1
+        ttk.Label(parent, text="Name, team and the trivia shown on the card.",
+                  foreground="#666", wraplength=380).grid(
+            row=row, column=0, columnspan=3, sticky="w", padx=2, pady=(0, 4))
+        row += 1
+        for key, label in roster.IDENTITY_FIELDS:
+            kind = "entry"
+            if key == roster.TEAM:
+                kind = "combo"
+            elif key in roster.TEXT_PROPERTIES:
+                kind = "text"
+            self.identity[key] = IdentityRow(parent, key, label, row, kind)
+            row += 2                      # the row plus its note line
+
+        for title, specs, blurb in roster.FIELD_GROUPS:
+            if row:
+                ttk.Separator(parent, orient="horizontal").grid(
+                    row=row, column=0, columnspan=3, sticky="ew", pady=(10, 4))
+                row += 1
+            ttk.Label(parent, text=title, font=("", 9, "bold")).grid(
+                row=row, column=0, columnspan=3, sticky="w", padx=2)
+            row += 1
+            ttk.Label(parent, text=blurb, foreground="#666", wraplength=380).grid(
+                row=row, column=0, columnspan=3, sticky="w", padx=2, pady=(0, 4))
+            row += 1
+            for spec in specs:
+                self.rows[spec.key] = FieldRow(parent, spec, row)
+                row += 1
+        parent.columnconfigure(2, weight=1)
+
+    def _set_enabled(self, enabled: bool):
+        state = "normal" if enabled else "disabled"
+        for btn in (self.btn_save, self.btn_reset, self.btn_restore, self.btn_copy):
+            btn.configure(state=state)
+
+    def _set_roster_tools_enabled(self, enabled: bool):
+        state = "normal" if enabled else "disabled"
+        for btn in (self.btn_restore_all, self.btn_apply_all,
+                    self.btn_export, self.btn_import):
+            btn.configure(state=state)
+
+    # --------------------------------------------------------------- load
+
+    def load(self):
+        """Populate the player list. Safe to call repeatedly."""
+        manager = self.app.manager
+        if manager is None or self._loaded:
+            return
+        self._loaded = True
+        self.app.set_status("Reading roster...")
+
+        def progress(done, total):
+            self.app.worker.post(self.app.set_status, f"Reading roster... {done}/{total}")
+
+        def work():
+            return manager.players(progress=progress)
+
+        def done(players):
+            self.players = players
+            teams = ["All"] + sorted({p.team for p in players if p.team})
+            self.team_box.configure(values=teams)
+            self.identity[roster.TEAM].set_values(manager.teams())
+            self._set_roster_tools_enabled(True)
+            self._apply_filter()
+            self.app.set_status(f"{len(players)} players loaded.")
+
+        self.app.worker.submit(work, done, self._failed)
+
+    def _failed(self, exc, detail):
+        self._loaded = False
+        self.app.report_error(exc, detail)
+
+    def invalidate(self):
+        """Forget the loaded roster; it reloads when the tab is next shown."""
+        self._loaded = False
+        self.players = []
+        self.view = []
+        self.current = None
+        self.tree.delete(*self.tree.get_children())
+        self.header_var.set("Select a player.")
+        self._set_enabled(False)
+        self._set_roster_tools_enabled(False)
+
+    # ------------------------------------------------------------- filter
+
+    def _apply_filter(self):
+        term = self.search_var.get().strip().lower()
+        team = self.team_var.get()
+        only = self.modded_only.get()
+        manager = self.app.manager
+        is_modded = manager.is_modded if manager else (lambda a: False)
+
+        rows = []
+        for p in self.players:
+            if team != "All" and p.team != team:
+                continue
+            if term and term not in p.name.lower() and term not in p.file_name.lower():
+                continue
+            if only and not is_modded(p.asset):
+                continue
+            rows.append(p)
+        self.view = rows
+        self._sort_view()
+        self._populate()
+
+    def _sort_by(self, column):
+        if self.sort_column == column:
+            self.sort_reverse = not self.sort_reverse
+        else:
+            self.sort_column = column
+            self.sort_reverse = False
+        self._sort_view()
+        self._populate()
+
+    def _sort_view(self):
+        manager = self.app.manager
+        is_modded = manager.is_modded if manager else (lambda a: False)
+        keys = {
+            "mod": lambda p: (not is_modded(p.asset), p.sort_key),
+            "name": lambda p: p.sort_key,
+            "team": lambda p: (p.team.lower(), p.sort_key),
+            "archetype": lambda p: (p.archetype.lower(), p.sort_key),
+            "slot": lambda p: (p.slot, p.sort_key),
+            "fields": lambda p: (p.stored_fields, p.sort_key),
+        }
+        self.view.sort(key=keys[self.sort_column], reverse=self.sort_reverse)
+        for key, heading, _, _ in self.COLUMNS:
+            arrow = ("  v" if self.sort_reverse else "  ^") if key == self.sort_column else ""
+            self.tree.heading(key, text=heading + arrow)
+
+    def _populate(self):
+        manager = self.app.manager
+        is_modded = manager.is_modded if manager else (lambda a: False)
+        keep = self.current.asset if self.current else None
+        self.tree.delete(*self.tree.get_children())
+        total = len(roster.ALL_FIELDS)
+        for i, p in enumerate(self.view):
+            modded = is_modded(p.asset)
+            self.tree.insert("", "end", iid=str(i),
+                             values=(CHECK if modded else "", p.name, p.team,
+                                     p.archetype, p.slot, f"{p.stored_fields}/{total}"),
+                             tags=("modded",) if modded else ())
+        self.app.set_status(f"Showing {len(self.view)} of {len(self.players)} players")
+        if keep:
+            for i, p in enumerate(self.view):
+                if p.asset == keep:
+                    self.tree.selection_set(str(i))
+                    self.tree.see(str(i))
+                    break
+
+    def _refresh_row(self, entry):
+        manager = self.app.manager
+        if manager is None:
+            return
+        modded = manager.is_modded(entry.asset)
+        for i, p in enumerate(self.view):
+            if p.asset == entry.asset and self.tree.exists(str(i)):
+                values = list(self.tree.item(str(i), "values"))
+                values[0] = CHECK if modded else ""
+                self.tree.item(str(i), values=values, tags=("modded",) if modded else ())
+                break
+
+    # ------------------------------------------------------------- select
+
+    def _selected(self):
+        sel = self.tree.selection()
+        if not sel:
+            return None
+        try:
+            return self.view[int(sel[0])]
+        except (ValueError, IndexError):
+            return None
+
+    def _on_select(self):
+        entry = self._selected()
+        if entry is None or self.app.manager is None:
+            return
+        self.current = entry
+        manager = self.app.manager
+
+        def work():
+            return manager.player_fields(entry.asset), manager.player_identity(entry.asset)
+
+        def done(result):
+            if self.current is not entry:
+                return
+            fields, identity = result
+            for key, row in self.rows.items():
+                row.load(fields[key])
+            editable = identity["editable"]
+            self.identity[roster.TEAM].set_values(manager.teams())
+            for key, row in self.identity.items():
+                if key == roster.FIRST_NAME:
+                    row.load(identity["first_name"], editable["name"])
+                elif key == roster.LAST_NAME:
+                    row.load(identity["last_name"], editable["name"])
+                elif key == roster.SHORT_NAME:
+                    row.load(identity["short_name"], editable["short_name"])
+                elif key == roster.TEAM:
+                    row.load(identity["team"], editable["team"])
+                elif key == "Facts":
+                    row.load(identity["facts"], editable["facts"])
+                elif key == "DidYouKnow":
+                    row.load(identity["did_you_know"], editable["did_you_know"])
+            self._describe(entry)
+            self._set_enabled(True)
+            any_editable = (any(r.stored for r in self.rows.values())
+                            or any(r.stored for r in self.identity.values()))
+            self.btn_save.configure(state="normal" if any_editable else "disabled")
+            self.btn_reset.configure(state="normal" if any_editable else "disabled")
+            self.btn_restore.configure(
+                state="normal" if manager.is_modded(entry.asset) else "disabled")
+
+        self.app.worker.submit(work, done, self.app.report_error)
+
+    def _describe(self, entry):
+        manager = self.app.manager
+        record = manager.mod_record(entry.asset) if manager else None
+        editable = sum(1 for r in self.rows.values() if r.stored)
+        lines = [
+            f"{entry.name}   (#{entry.slot})",
+            f"{entry.team}  |  {entry.archetype or 'no archetype'}",
+            f"{editable} of {len(self.rows)} attributes stored in this asset and editable.",
+        ]
+        if entry.is_variant:
+            base = entry.parent.rsplit("/", 1)[-1].removesuffix(".uasset")
+            lines.append(f"Alternate-team entry; inherits from {base}. "
+                         "Editing that base player also changes this one.")
+        if record is not None:
+            lines.append(f"EDITED - {record.summary}, {record.applied_text}")
+        else:
+            lines.append("Unmodified.")
+        self.header_var.set("\n".join(lines))
+
+    # ------------------------------------------------------------ actions
+
+    def _save(self):
+        entry = self.current
+        manager = self.app.manager
+        if entry is None or manager is None:
+            return
+
+        invalid = [r.spec.label for r in self.rows.values()
+                   if r.stored and r.var.get().strip() and r.current() is None]
+        if invalid:
+            messagebox.showerror("Roster editor",
+                                 "These fields are not valid numbers:\n\n" +
+                                 "\n".join(invalid[:10]))
+            return
+
+        edits = {key: row.current() for key, row in self.rows.items() if row.changed()}
+        identity = {}
+        for key, row in self.identity.items():
+            if not row.changed():
+                continue
+            if key == roster.FIRST_NAME:
+                identity["first_name"] = row.current()
+            elif key == roster.LAST_NAME:
+                identity["last_name"] = row.current()
+            elif key == roster.SHORT_NAME:
+                identity["short_name"] = row.current()
+            elif key == roster.TEAM:
+                identity["team"] = row.current()
+            elif key == "Facts":
+                identity["facts"] = row.current()
+            elif key == "DidYouKnow":
+                identity["did_you_know"] = row.current()
+
+        if not edits and not identity:
+            messagebox.showinfo("Roster editor", "Nothing has been changed.")
+            return
+
+        clamped = [r.spec.label for k, r in self.rows.items()
+                   if k in edits and roster.clamp(r.spec, edits[k]) != edits[k]]
+        if clamped and not messagebox.askyesno(
+                "Roster editor",
+                "These values are outside the expected range and will be clamped:\n\n"
+                + "\n".join(clamped[:10]) + "\n\nContinue?"):
+            return
+
+        name = entry.name
+
+        def work():
+            return manager.edit_player(entry.asset, edits, identity, label=name)
+
+        def done(record):
+            if record is None:
+                message = f"{name}: values matched the original, mod removed."
+            else:
+                message = (f"{name}: {record.change_count} change(s) saved. "
+                           f"{manager.roster_mod_count} player(s) edited.")
+            self._reload_players(message)
+
+        self.app.worker.submit(work, done, self.app.report_error)
+
+    def _reload_players(self, status: str | None = None):
+        """Re-read the roster after an edit, keeping the selection."""
+        manager = self.app.manager
+        keep = self.current.asset if self.current else None
+
+        def done(players):
+            self.players = players
+            self._apply_filter()
+            if keep:
+                for i, p in enumerate(self.view):
+                    if p.asset == keep:
+                        self.tree.selection_set(str(i))
+                        self.tree.see(str(i))
+                        break
+            self.app.refresh_mod_state()
+            if status:
+                self.app.set_status(status)
+
+        self.app.worker.submit(manager.players, done, self.app.report_error)
+
+    def _reset(self):
+        for row in self.rows.values():
+            row.reset()
+        for row in self.identity.values():
+            row.reset()
+        self.app.set_status("Fields reset to their saved values.")
+
+    def _restore(self):
+        entry = self.current
+        manager = self.app.manager
+        if entry is None or manager is None or not manager.is_modded(entry.asset):
+            return
+        if not messagebox.askyesno("Roster editor",
+                                   f"Restore the original attributes for {entry.name}?"):
+            return
+
+        def done(_):
+            self._reload_players(f"{entry.name} restored.")
+
+        self.app.worker.submit(lambda: manager.restore(entry.asset), done,
+                               self.app.report_error)
+
+    def _copy_from(self):
+        entry = self.current
+        manager = self.app.manager
+        if entry is None or manager is None:
+            messagebox.showinfo("Roster editor", "Select the player to copy onto first.")
+            return
+        others = [p for p in self.players if p.asset != entry.asset]
+        if not others:
+            return
+        dialog = CopyDialog(self.winfo_toplevel(), others, entry.name)
+        self.wait_window(dialog)
+        if dialog.result is None:
+            return
+        source, keys, include_identity = dialog.result
+        if not keys and not include_identity:
+            messagebox.showinfo("Roster editor", "Nothing selected to copy.")
+            return
+
+        def work():
+            return manager.copy_player_attributes(source.asset, entry.asset, keys,
+                                                  include_identity)
+
+        def done(result):
+            record, skipped = result
+            note = f" {len(skipped)} not stored on the target." if skipped else ""
+            if record is None:
+                message = f"{entry.name} already matched {source.name}.{note}"
+            else:
+                message = (f"Copied {record.change_count} value(s) from {source.name} "
+                           f"to {entry.name}.{note}")
+            self._reload_players(message)
+
+        self.app.worker.submit(work, done, self.app.report_error)
+
+    def _apply_all(self):
+        manager = self.app.manager
+        if manager is None or not self.players:
+            return
+        dialog = ApplyAllDialog(self.winfo_toplevel(), len(self.view), len(self.players))
+        self.wait_window(dialog)
+        if dialog.result is None:
+            return
+        spec, value, scope = dialog.result
+        targets = [p.asset for p in (self.view if scope == "filtered" else self.players)]
+        if not messagebox.askyesno(
+                "Apply to all",
+                f"Set {spec.label} to {value:g} for {len(targets)} player(s)?"):
+            return
+
+        self.app.progress.configure(value=0, maximum=100)
+
+        def progress(done, total, asset):
+            self.app.worker.post(self.app._batch_progress, "Applying", done, total)
+
+        def work():
+            return manager.apply_field_to_all({spec.key: value}, targets, progress)
+
+        def done(result):
+            changed, skipped, errors = result
+            self.app.progress.configure(value=0)
+            self._reload_players(f"{spec.label} set to {value:g} for {changed} "
+                                 f"player(s); {skipped} skipped.")
+            if errors:
+                messagebox.showwarning(
+                    "Apply to all",
+                    f"{changed} changed, {len(errors)} failed.\n\n" +
+                    "\n".join(f"{a.rsplit('/', 1)[-1]}: {m}" for a, m in errors[:8]))
+
+        self.app.worker.submit(work, done, self.app.report_error)
+
+    def _export_roster(self):
+        manager = self.app.manager
+        if manager is None or not self.players:
+            return
+        path = filedialog.asksaveasfilename(
+            title="Export roster", defaultextension=".json",
+            initialfile="nba_playgrounds_roster.json",
+            filetypes=[("Roster JSON", "*.json"), ("Spreadsheet CSV", "*.csv")])
+        if not path:
+            return
+        scope = self.view if len(self.view) != len(self.players) else None
+        targets = [p.asset for p in scope] if scope else None
+        self.app.progress.configure(value=0, maximum=100)
+
+        def progress(done, total, asset):
+            self.app.worker.post(self.app._batch_progress, "Exporting", done, total)
+
+        def work():
+            return manager.export_roster(path, targets, progress)
+
+        def done(count):
+            self.app.progress.configure(value=0)
+            self.app.set_status(f"Exported {count} player(s) to {path}")
+
+        self.app.worker.submit(work, done, self.app.report_error)
+
+    def _import_roster(self):
+        manager = self.app.manager
+        if manager is None:
+            return
+        path = filedialog.askopenfilename(
+            title="Import roster",
+            filetypes=[("Roster files", "*.json *.csv"), ("All files", "*.*")])
+        if not path:
+            return
+        if not messagebox.askyesno(
+                "Import roster",
+                "Apply this roster file?\n\n"
+                "Players it does not mention are left alone, and values that a "
+                "player's asset cannot store are skipped."):
+            return
+        self.app.progress.configure(value=0, maximum=100)
+
+        def progress(done, total, asset):
+            self.app.worker.post(self.app._batch_progress, "Importing", done, total)
+
+        def work():
+            return manager.import_roster(path, progress)
+
+        def done(result):
+            self.app.progress.configure(value=0)
+            self._reload_players(
+                f"Imported: {result['applied']} changed, {result['unchanged']} already "
+                f"matching, {len(result['unmatched'])} unmatched.")
+            notes = []
+            if result["unmatched"]:
+                notes.append("No player matched: " + ", ".join(result["unmatched"][:6]))
+            if result["errors"]:
+                notes.append("\n".join(f"{a.rsplit('/', 1)[-1]}: {m}"
+                                       for a, m in result["errors"][:6]))
+            if result["locked_fields"]:
+                notes.append(
+                    f"{len(result['locked_fields'])} attribute(s) were skipped for "
+                    "players whose asset does not store them.")
+            if notes:
+                messagebox.showinfo("Import roster", "\n\n".join(notes))
+
+        self.app.worker.submit(work, done, self.app.report_error)
+
+    def _restore_all(self):
+        manager = self.app.manager
+        if manager is None:
+            return
+        assets = [a for a in manager.modded_assets()
+                  if manager.mod_record(a) and manager.mod_record(a).kind == "roster"]
+        if not assets:
+            messagebox.showinfo("Roster editor", "No players have been edited.")
+            return
+        if not messagebox.askyesno(
+                "Roster editor",
+                f"Restore original attributes for all {len(assets)} edited player(s)?\n\n"
+                "Texture mods are not affected."):
+            return
+
+        def work():
+            for asset in assets[:-1]:
+                manager.restore(asset, apply=False)
+            manager.restore(assets[-1], apply=True)
+            return len(assets)
+
+        def done(count):
+            self._reload_players(f"Restored {count} player(s).")
+
+        self.app.worker.submit(work, done, self.app.report_error)

@@ -1,0 +1,689 @@
+# NBA Playgrounds Mod Manager
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
+[![Platform: Windows](https://img.shields.io/badge/platform-Windows-lightgrey.svg)](#requirements)
+
+A desktop app for modding **NBA Playgrounds** (Unreal Engine 4.14, Steam app
+`545270`): swap textures, replace sounds, view and replace the 3D models, and
+edit the roster's ratings, heights and weights.
+
+It reads the game's `.pak` archives directly and ships every change as a small
+override pak. **The shipped 11 GB paks are never modified**, so restoring an
+original is instant and needs no backup.
+
+![Textures tab](docs/screenshot.png)
+
+## Features
+
+### Textures
+
+- **Browse** all 8,500+ textures in the game, with an image preview in the app.
+- **Sort** by name, category, format, dimensions or asset size — click any column header.
+- **Search and filter** by name, category, pixel format, or "modded only".
+- **Mod column** shows a `✓` next to every texture with an active mod.
+- **Export** one texture or a whole selection to PNG.
+- **Import** a PNG (or TGA/BMP/JPG/DDS) into any texture, individually or a folder at a time.
+- **Restore** a single original texture, or all of them at once.
+
+### Audio
+
+- **Browse all 2,137 sound clips** — commentary, crowd, music and effects — with
+  live search, a language filter, a category filter and sortable columns.
+- **Play any clip** in the app: `Play` uses your queued replacement if there is
+  one, `Original` always plays the shipped clip so you can A/B them. Pause,
+  resume and stop are all supported, and double-clicking a row plays it.
+- **Tag the language** of a clip from a dropdown. Your tag is remembered; until
+  you set one, the app guesses from the clip's name and folder.
+- **Export WAV** saves the original clip; **Export listed** saves everything
+  currently filtered.
+- **Queue Replacement** stages a WAV against a clip, **Remove** clears it.
+  Nothing touches the game until you apply.
+- **Apply Audio Mods** writes every queued replacement into the game, saving
+  each affected original to the backups folder first.
+- **Restore Audio** puts the originals back and *keeps your queue*, so a set of
+  replacements can be toggled on and off without rebuilding it.
+
+### Models
+
+- **Browse all 1,217 meshes** in the game - player heads and bodies, the crowd,
+  every playground, the ball, the baskets - with search, a category filter and
+  sortable columns.
+- **Look at any of them** in an orbit viewport: drag to turn, wheel to zoom,
+  right-drag to pan, double-click to reframe. Textured, shaded, flat or
+  normals, with an optional wireframe.
+- **See the rig.** Skeletal meshes draw their reference skeleton over the model.
+- **Export** to `GLB`, `OBJ`, `PLY` or `STL` - one model or every one currently
+  listed. GLB carries the base colour texture and the skeleton with it, so a
+  player drops into Blender rigged and textured.
+- **Import a replacement** for any static mesh from the same four formats, and
+  **Restore** the shipped one whenever you like.
+
+### Roster editor
+
+- **Edit all 351 players**: card stats, gameplay ratings, movement speeds,
+  height, weight and real-life season stats.
+- **Change identity**: first and last name, short name, team, and the *Facts*
+  and *Did you know* trivia shown on the card.
+- **Copy attributes** from one player onto another, by group, optionally
+  including their name, team and trivia.
+- **Apply a value to every player** at once, across the whole roster or just
+  the players currently filtered.
+- **Export and import the roster** as JSON or CSV — edit in a spreadsheet, share
+  a roster with someone else, or keep a backup.
+- **Sort and filter** by player, team, archetype or squad number.
+- **Mod column** shows a `✓` next to every edited player.
+- **Restore** one player or every edited player, leaving texture mods alone.
+
+All four share one override pak, and the game folder is **auto-detected** with
+manual selection as a fallback.
+
+![Audio tab](docs/audio.png)
+
+![Models tab](docs/models.png)
+
+![Roster tab](docs/roster.png)
+
+## Requirements
+
+- Windows
+- Python 3.10 or newer ([python.org](https://www.python.org/downloads/) — tick
+  *Add python.exe to PATH* during setup)
+- NBA Playgrounds installed
+
+## Running it
+
+Double-click **`Run Mod Manager.bat`**. It installs the Python packages it needs
+on first run, then launches the app.
+
+Or from a clone:
+
+```bash
+git clone https://github.com/richvam/nba-playgrounds-mod-manager.git
+cd nba-playgrounds-mod-manager
+python -m pip install -r requirements.txt
+python app.py
+```
+
+## How to mod a texture
+
+1. Find the texture — the search box matches names like `Cards_102_Kyrie_Irving`
+   or `102_Kyrie_Irving_Cloth_Purple_D`.
+2. **Export PNG…** and edit it in any image editor.
+3. **Import PNG…** and pick your edited file. The Mod column gets a `✓` and the
+   override pak is rebuilt straight away.
+4. Launch the game — no extra steps.
+
+To undo, select the texture and hit **Restore original**, or **Restore all** to
+return the whole game to its shipped art.
+
+Images that are not the exact texture size are resized automatically, but you
+will get the best results by keeping the dimensions shown in the Details panel.
+
+### Batch modding
+
+Name your PNGs after the textures (`Cards_102_Kyrie_Irving.png`), put them in a
+folder, and use **Import folder…**. Anything that does not match a texture name
+is skipped and reported.
+
+## How to replace a sound
+
+1. Open the **Audio** tab and find a clip — search by name, or filter by
+   category (`Narrator`, `Music`, `Crowd`, …) or language.
+2. Select it and press **Play** to hear it, or double-click the row.
+3. **Export WAV...** to get the original as a WAV you can edit.
+4. Edit it in Audacity or anything else, then **Queue Replacement...** and pick
+   your WAV. The row is marked `•`.
+5. Press **Play** to hear your version and **Original** to hear the shipped one,
+   so you can compare them back to back.
+6. When you are happy, press **Apply Audio Mods**. The row becomes `✓`.
+
+Any WAV works — the app resamples nothing, but it does re-encode to Ogg Vorbis
+and rewrites the clip's sample rate, channel count, duration and PCM size to
+match whatever you supplied, so a mono 22 kHz replacement for a stereo 44 kHz
+clip is fine.
+
+**Restore Audio** puts every clip back and keeps your queue, so you can apply
+the same set again with one press.
+
+### Why queue, then apply?
+
+Textures are written as soon as you import them, but audio is staged first.
+Replacing commentary usually means auditioning several takes, and rebuilding the
+override pak on every attempt would be slow. Queueing lets you line up a whole
+set, compare each against the original, and commit once.
+
+## Looking at a model
+
+Open the **Models** tab and pick anything from the list. It appears in the
+viewport straight away, with its own texture on it.
+
+| Do this | To |
+|---|---|
+| Drag | Orbit |
+| Right-drag, or shift-drag | Pan |
+| Wheel | Zoom |
+| Double-click | Frame the model again |
+
+**Shading** switches between the textured look, plain grey, faceted flat
+shading, and a normals view that makes creases and flipped faces obvious.
+**Wireframe** draws the triangles over the top. **Skeleton** overlays the
+reference pose of a rigged mesh. **LOD** picks a detail level on the handful of
+meshes that ship with more than one.
+
+The viewport is drawn in software — there is no OpenGL and nothing extra to
+install. It renders at reduced quality while you are dragging and sharpens up
+when you stop, so a 122,000-triangle skyline turns as smoothly as a head does.
+
+## Exporting a model
+
+**Export model…** writes the selected mesh; the format comes from the extension
+you choose.
+
+| Format | Keeps | Good for |
+|---|---|---|
+| **GLB** | Geometry, normals, UVs, vertex colours, the base colour texture, and the skeleton | Blender, Substance, anything modern. The one to pick. |
+| **OBJ** | Geometry, normals, UVs, per-section material groups, plus an `.mtl` and the texture as a PNG | Older tools, or when you want the texture as a separate file |
+| **PLY** | Geometry, normals, UVs, vertex colours | Scanning and point-cloud tools, MeshLab |
+| **STL** | Triangles only | 3D printing |
+
+**Export listed…** writes every model the filters currently show, in one
+format, into a folder — filter to `Player Models` first and you get all 300-odd
+heads in one go.
+
+Exports come out right-handed: OBJ, PLY and STL in Blender's own Z-up
+centimetres, GLB in glTF's Y-up metres. Unreal is left-handed, so one axis is
+mirrored on the way out and mirrored back on the way in.
+
+## Replacing a model
+
+1. **Export model…** the mesh you want to change — GLB or OBJ.
+2. Edit it in Blender or anything else. Keep it roughly the size it started at
+   and keep its UVs; the material slots are matched up by name.
+3. **Import model…** and pick your file. You get a summary of what is about to
+   change — triangle and vertex counts, and a warning if the replacement looks
+   like it was saved in the wrong units — before anything is written.
+4. Launch the game.
+
+**Restore original** puts the shipped mesh back.
+
+### What survives an import, and what does not
+
+Everything about the asset except its geometry is left exactly as it was: the
+material slots it uses, its sockets, its lighting guid. The replacement's
+positions, normals, UVs, vertex colours and triangles are written fresh, and
+tangents are computed from the UVs, because no two exporters agree on how to
+hand tangents over.
+
+Three things to know:
+
+- **Only static meshes can be replaced.** A skeletal mesh — every player, every
+  member of the crowd — stores skin weights against its own bone list, and a
+  model file from a modelling package has no way to supply them. You can still
+  view and export them.
+- **Collision does not change.** It lives in a separate object in the package
+  and still describes the old shape, so a replacement that is a very different
+  shape will collide like the mesh it replaced.
+- **Extra LODs are dropped** and lightmap UVs cannot survive a geometry change.
+  Both are reported after the import rather than left to be discovered.
+
+If your model has more material groups than the asset has slots, the extras
+fold into the last one — the app says so — because adding a slot means adding a
+material to the package, which is a different job from replacing geometry.
+
+## How to edit a player
+
+Open the **Roster** tab, pick a player, change any value, and press **Save
+changes**. The Mod column gets a `✓` and the override pak is rebuilt right away.
+**Reset fields** discards unsaved typing; **Restore this player** puts the
+shipped values back.
+
+### The two tiers of ratings
+
+The game stores ratings twice, and they are independent:
+
+| Group | Range | What it does |
+|---|---|---|
+| **Card stats** — `DNK`, `3PT`, `2PT`, `STL`, `BLK`, `SPD`, `STM`, `RBD` | 0–10 | The numbers printed on the player card. Display only. |
+| **Gameplay ratings** — `DunkStat`, `TwoPointShotStat`, `StealStat`, … | 0–100 | What actually drives play. |
+
+Raising a card stat does **not** make a player better, and buffing a gameplay
+rating does **not** change the card. Change both if you want them to agree.
+
+Height and weight are stored twice as well: imperial (`HeightFeet`,
+`HeightInches`, `Weight`) is what the card shows, and the metric fields mirror
+it for players who run the game in metric units.
+
+### Roster tools
+
+**Copy from player…** takes another player's attributes and applies them to the
+one selected. Tick the groups you want; add *Name, team and trivia* to clone
+their identity too. Anything the target's asset cannot store is skipped and
+reported rather than failing the copy.
+
+**Apply to all…** sets a single attribute to one value across either the whole
+roster or just the players currently listed — filter to one team first to give
+that team a boost. Players whose asset does not store the attribute are skipped.
+
+**Export roster…** writes every player (or just the filtered ones) to `.json`
+or `.csv`:
+
+| Format | Good for |
+|---|---|
+| JSON | Sharing a complete roster, keeping a backup, exact round trips |
+| CSV | Editing in Excel, Google Sheets or LibreOffice |
+
+The CSV has one row per player and one column per attribute, plus `first_name`,
+`last_name`, `short_name`, `team`, `facts` and `did_you_know`. **Import
+roster…** reads either format back. Players the file does not mention are left
+alone, rows are matched on the `file` column (e.g. `059_Aaron_Gordon`), and
+exporting then re-importing without editing changes nothing at all.
+
+### Alternate-team entries
+
+Players who appear for more than one franchise — `301_Shaquille_O_Neal_MIAMI`
+and so on — are separate assets that inherit from the base player
+(`050_Shaquille_O_Neal`). Anything they do not override comes from that base
+player, so **editing the base player also changes every one of their alternate
+entries**. The editor names the base player in the panel and greys out the
+inherited fields.
+
+### Why some fields are read-only
+
+A cooked class-default object only stores properties that differ from its
+parent, so a value identical to the default is simply absent from the file.
+Allen Iverson has no `HeightInches` because he is exactly 6'0" and zero is the
+default. Those fields are shown greyed out with their inherited value, and are
+skipped by copy, apply-to-all and import rather than causing an error.
+
+The editor changes values that are already there rather than adding new ones,
+because adding a property to a class-default object also changes what that class
+inherits. In practice **84% of all player/field combinations are directly
+editable**: 78 players expose all 40 fields and 294 expose at least 30. For a
+player whose height is locked, edit the base player they inherit from.
+
+## Where things are stored
+
+| What | Where |
+|---|---|
+| Override pak | `<game>\NBAPlaygrounds\Content\Paks\NBAPlaygrounds-WindowsNoEditor_ZZZModManager_P.pak` |
+| Modded assets, imported sources, mod list | `%LOCALAPPDATA%\NBAPlaygroundsModManager\mods\` |
+| Queued audio replacements | `…\mods\queue\` |
+| Backups of clips you have applied | `…\mods\backups\` |
+| Audio queue and language tags | `…\mods\audio.json` |
+| Texture index cache | `%LOCALAPPDATA%\NBAPlaygroundsModManager\texture_index.json` |
+| Model index cache | `%LOCALAPPDATA%\NBAPlaygroundsModManager\mesh_index.json` |
+| Saved game path | `%LOCALAPPDATA%\NBAPlaygroundsModManager\config.json` |
+
+The **Open mods folder** button opens that folder.
+
+### If mods stop applying
+
+Three things have to agree for a mod to work: the mod list (`mods.json`), the
+built file behind it, and the override pak the game actually reads. If they
+drift apart the game quietly loads the originals — which looks exactly like the
+roster or a texture "resetting to default". The app repairs this on launch and
+tells you what it did:
+
+| What happened | What the app does |
+|---|---|
+| The pak was deleted (Steam file validation, antivirus, or by hand) | Rebuilds it from the mod list |
+| A mod's entry was lost but its built file is still there | Matches the file back to its asset and re-adopts it |
+| `mods.json` is unreadable | Keeps a copy as `mods.broken.json` and rebuilds the list from the files |
+| A pak is left over with no mods behind it | Removes it, so the game never loads a forgotten override |
+
+Recovered roster mods have their changes worked out again by comparing against
+the shipped asset, so the editor still shows exactly which fields were edited.
+
+A mod list that cannot be read is never treated as "no mods installed" — that
+would delete a working pak and throw the work away.
+
+## How it works
+
+**Archives.** The game ships pak format version 3 with an unencrypted index, so
+no AES key and no `UnrealPak.exe` are needed. `nbapg/upak.py` both reads the
+shipped paks and writes the override pak.
+
+**Textures.** UE 4.14 predates the `.uexp`/`.ubulk` split, so a texture's header,
+mip descriptors and every mip payload live in one `.uasset`. `nbapg/uasset.py`
+parses that chain, and importing only rewrites mip payload bytes — the file
+keeps its exact original length, so no offsets or export-map sizes need fixing.
+
+Two details are easy to get wrong and are worth recording:
+
+- The streamed mip blob ends **4 bytes before EOF**, because every package ends
+  with a 4-byte `PACKAGE_FILE_TAG` (`0x9E2A83C1`). Assuming the blob runs to EOF
+  shifts every block by half a BC block and decodes as colour noise over
+  correct-looking geometry.
+- `SizeX`/`SizeY` in the texture header are the **pre-cook source** dimensions.
+  Most 1024² player textures record 2048² with `FirstMipToSerialize = 1`. The
+  real top mip is the first entry in the mip chain.
+
+**Encoding.** `nbapg/bcenc.py` implements BC1/BC3/BC4/BC5 in numpy: a
+bounding-box endpoint fit followed by two least-squares refinement passes.
+Re-encoding an untouched texture round-trips at ~43 dB PSNR for DXT1, ~47 dB for
+DXT5 and ~69 dB for BC5; uncompressed BGRA is bit-exact.
+
+**Roster.** Each player is a cooked `BlueprintGeneratedClass` under
+`Characters/Blueprints/Parameters/`. `nbapg/roster.py` walks its class-default
+object's tagged property list:
+
+    FName Name | FName Type | int32 Size | int32 ArrayIndex
+    [type-specific tag data]
+    uint8 HasPropertyGuid | [16-byte guid if set]
+    <Size bytes of value>
+
+The `HasPropertyGuid` byte is easy to miss; without it every value reads shifted
+one byte left, so `Weight` decodes as 56320 rather than 220.
+
+Values are compared as float32, not as doubles. A stored `66.8` reads back as
+`66.80000305`, so a double comparison would report untouched fields as edited.
+
+**Rewriting packages.** Numbers are fixed-width, but a name, a piece of trivia
+or a team reference is not, so those edits resize the export and can need new
+name-table entries. `nbapg/upackage.py` is a full reader/writer for this
+package format:
+
+    [summary][name table][import map][export map][extra][export data][tag]
+
+It rebuilds the file and repairs every offset that moved. Correctness is not
+assumed — the test suite parses all 351 player packages, writes them back
+unchanged, and requires the result to be **byte-for-byte identical**. Both of
+UE's serialised name hashes (`Strihash_DEPRECATED` and `StrCrc32`) are
+reproduced exactly, checked against ~15,000 shipped names, so names this tool
+adds are indistinguishable from the game's own.
+
+Team reassignment rewrites the player's existing two team imports (the
+`<Team>_C` class and its package) in place, rather than appending new ones, so
+no orphaned reference to the old team is left behind.
+
+One deliberate detail: field ranges are clamped to bounds wide enough to cover
+the shipped data. One player ships with `AlleyOopStat` at 858, so that ceiling
+is 1000 — a tidier 0-100 limit would silently rewrite the game's own value on a
+plain export/import round trip.
+
+**Load order.** The override pak is named `..._ZZZModManager_P.pak`. UE4 gives
+`_P` paks priority and resolves ties alphabetically, so it sorts after the
+game's own `..._P.pak` and wins.
+
+### Sound clips
+
+Every clip is a cooked `SoundWave` export: tagged properties (`SampleRate`,
+`NumChannels`, `Duration`, `RawPCMDataSize`) followed by a format container
+holding one entry. This title cooks **everything** to Ogg Vorbis — all 2,137
+clips, no exceptions — so the payload is a complete `.ogg` file that plays as-is.
+
+The bytes between the property terminator and that container are not fully
+identified, so rather than assume a fixed offset the parser scans a short window
+for a layout that *validates*: a plausible format count, a known format name, and
+a bulk-data header whose recorded file offset lands exactly on the payload it
+describes. A wrong guess cannot pass that check, and the test suite runs it
+against every sound asset in the game.
+
+Confirmation that the parse is right comes from the game's own numbers: the
+decoded audio's sample rate, channel count, duration and PCM size all match what
+the asset declares, to within a rounding error.
+
+Replacements re-encode the WAV to Vorbis via `libsndfile`, patch the payload back
+in, and update those four properties to describe the new audio. Everything before
+the payload is preserved byte-for-byte and `upackage` repairs the offsets the
+resize moves.
+
+Playback uses Windows' built-in MCI layer through `winmm.dll` rather than
+`winsound`, which can only start and stop — pause and resume need a real
+transport.
+
+### Meshes
+
+Static and skeletal meshes both serialise their render data straight into the
+`.uasset`, after the tagged property list. `nbapg/mesh.py` reads both into one
+shape the viewport and the exporters share.
+
+The detail that costs the most time to find sits between the two: after the
+property list's `None` terminator there is a four-byte `bHasObjectGuid` flag
+before the class's own data begins. Miss it and every subsequent field is four
+bytes out — which does not fail, it just decodes into plausible nonsense.
+
+Four more, all found the hard way:
+
+- A cooked `FSkelMeshSection` **drops its `SoftVertices` array** — the GPU skin
+  buffer holds them — and carries a one-byte deprecated cloth flag that ships
+  as `0xCD`. That is MSVC's uninitialised-memory fill, baked into the retail
+  data. Read it as anything but one opaque byte and every section after it
+  desynchronises.
+- Vertex layouts are derived from **the stride the asset records**, never from
+  the field list. The skin vertex layout is solved for: the influence count
+  that makes tangents, weights, position and UV sets add up to the recorded
+  stride is the one the mesh was cooked with, and nothing else fits.
+- Skin bone indices are **per-section**, into that section's own bone map, and
+  have to be resolved through it before the whole LOD shares one numbering.
+- `bHasSpeedTreeWind` is the same kind of trap as `bHasObjectGuid`, and worse
+  for hiding. It reads as zero for every mesh in this title but three, so a
+  field list that loses it still parses 584 of 587 static meshes — the bytes
+  happen to add up. The three that set it carry a fixed **1460-byte**
+  `FSpeedTreeWind` block before the material table, and anything that rewrites
+  the export has to carry those bytes across or it writes a broken asset.
+
+Correctness is not assumed here either. The suite parses every mesh in the
+game, and for static meshes it parses the *entire* chain — sections, four
+vertex buffers, five index buffers, the distance-field markers, bounds, and the
+trailing material table — and requires the parse to finish on the export's last
+byte. A layout that is merely plausible does not land there.
+
+That trailing material table is the only place a cooked `StaticMesh` records
+which material each slot uses: the `StaticMaterials` property keeps the slot
+names but loses the object references during cooking.
+
+**Writing meshes back.** `nbapg/meshbuild.py` rebuilds the render data around
+new geometry and `upackage` repairs the offsets the resize moves. Tangents are
+fitted from the UV gradients and packed the way the engine decodes them -
+`b / 127.5 - 1`, which sends zero to the 128 the shipped data holds. The
+adjacency buffer, which only a tessellating material ever reads, is written
+with each triangle as its own neighbour: that is what the engine's own builder
+writes for an edge with nothing across it.
+
+The proof it works is a round trip. Every static mesh in the game is taken
+apart, written back around its own geometry, and parsed again; positions,
+indices, UVs, UV channel count, section slots and section sizes all have to
+come back identical, and normals have to survive repacking to within a byte.
+
+**The viewport.** `nbapg/render3d.py` is a software rasteriser, because Tkinter
+has no 3D canvas and the app ships without native graphics dependencies. It is
+deferred: rasterising records only which triangle won each pixel and the
+barycentric weights, and lighting, texturing and the wireframe run once per
+visible pixel afterwards — so shading cost does not multiply by overdraw and
+never enters a Python loop. Coverage is vectorised by bucketing triangles by
+the size of their screen bounding box, which makes one bucket one numpy
+expression however many triangles are in it.
+
+**Coordinates.** Unreal is left-handed, Z-up, centimetres. Exports mirror one
+axis to become right-handed — `(x, -y, z)` for OBJ, PLY and STL, `(x, z, y)`
+scaled to metres for GLB — and imports mirror back. A single mirror also
+reverses the apparent winding, which is exactly the correction needed, so
+indices are written in their original order. Reversing them as well, which
+looks like the careful thing to do, turns every model inside out.
+
+## Verifying
+
+```bash
+python tests/test_core.py
+```
+
+Checks pak parsing, texture parsing, decode/re-encode quality, mip-chain
+integrity, and a pak writer round trip against your real install.
+
+```bash
+python tests/test_modmanager.py
+```
+
+Runs the whole lifecycle — export, import, override resolution, preview,
+restore, restore-all — and leaves the install exactly as it found it. It refuses
+to run if you already have mods active, so restore them first.
+
+```bash
+python tests/test_roster.py
+```
+
+Checks that all 351 players parse, that Aaron Gordon's decoded card matches the
+in-game card exactly, that inheritance resolves to the base player, and that
+edits round-trip through the override pak without changing the asset length.
+
+```bash
+python tests/test_roster_tools.py
+```
+
+Checks the byte-exact package round trip and name hashes, name/team/trivia
+edits reading back through the pak, lossless JSON and CSV export/import,
+copy-between-players and apply-to-all.
+
+```bash
+python tests/test_audio.py
+```
+
+Parses all 2,137 sound clips, checks the decoded audio agrees with the numbers
+each asset declares, and exercises language tagging, WAV export, and the
+queue / apply / restore cycle including the backups and the A/B split between
+`Play` and `Original`.
+
+```bash
+python tests/test_models.py
+```
+
+Parses every mesh in the game, checks that static meshes parse to the last byte
+of their export, that skin weights sum to one and normals are unit length, that
+a player's reference skeleton lands inside the body it deforms, and that OBJ,
+PLY, STL and GLB exports read back with the right counts, coordinates, winding
+and bind pose. Also renders, including a depth-order check and a camera placed
+inside a model. It never writes to the game folder, so it is safe to run with
+mods active.
+
+```bash
+python tests/test_meshmods.py
+```
+
+Rebuilds **every static mesh in the game** around its own geometry and requires
+it to come back unchanged, reads replacement models in all four formats, and
+runs the whole import lifecycle — warn, import, verify the pak, restore, and
+recover a mod whose entry was lost. Like `test_recovery`, it uses a private mod
+store and a test-only pak name.
+
+```bash
+python tests/test_recovery.py
+```
+
+Checks that mods survive a restart, that a deleted override pak is rebuilt,
+that mods are recovered when the mod list is lost but the built files remain,
+and that a corrupt or newer-format mod list never destroys anything.
+
+**These suites will not run against an install that already has mods** — they
+stop and say so, rather than clearing your work to get a clean slate.
+`test_recovery` goes further and runs entirely on its own: it redirects
+`LOCALAPPDATA` to a temp folder for the mod store and writes its pak under a
+test-only name, then asserts the real override pak was never touched. Set
+`NBAPG_MOD_PAK_NAME` to run any of the others the same way.
+
+## Distributing it
+
+To produce a single `.exe` that does not need Python installed:
+
+```bash
+python -m pip install pyinstaller
+pyinstaller --noconfirm --onefile --windowed --name "NBA Playgrounds Mod Manager" app.py
+```
+
+The result lands in `dist\`. Nothing is hard-coded to one machine — the game
+folder is detected at runtime from the Steam registry entry and
+`libraryfolders.vdf` across every drive, and can always be set by hand.
+
+## Troubleshooting
+
+**"That folder does not look like an NBA Playgrounds install."**
+Pick the folder containing `NBAPlaygrounds.exe`. The app also accepts the inner
+`NBAPlaygrounds\Content\Paks` folder.
+
+**"No permission to write … .pak"**
+Close the game and try again. If the game is installed under `C:\Program Files`,
+run the manager as administrator.
+
+**Mods do not show up in game.**
+Make sure the game was fully closed when you applied them — the paks are read at
+startup. Check the status bar reports the mod pak is installed.
+
+**Third-party DLLs.** A `version.dll` or `SmokeAPI64.dll` in the game root is a
+Steam API hook, not something the game ships. Those inject into the same process
+a mod loader would and can interfere with loading or make crashes harder to
+diagnose. Worth knowing if mods behave oddly.
+
+## Notes and limits
+
+- `PF_DXT3` textures can be viewed and exported but not re-encoded. This title
+  does not appear to use that format; all 8,573 indexed textures are DXT1, DXT5,
+  BC5 or uncompressed BGRA.
+- Renaming a player changes the text on their card, not their portrait, their
+  card artwork or their name plate — those are textures, editable on the
+  Textures tab.
+- Reassigning a team changes which team the player belongs to, not their jersey
+  textures, which are per-player assets.
+- `CharacterIndex`, bloodlines and the mesh/material references are left alone;
+  they wire the player into the rest of the game and are not roster data.
+- Audio replacements are re-encoded to Ogg Vorbis, so a clip that has been
+  replaced and exported again is a generation lossier than the original. Export
+  from the untouched clip (`Export WAV` always uses the true original) if you
+  want to start over.
+- Language tags are your own labels for filtering. The game ships one commentary
+  track, so tagging does not switch anything in-game — it is there to keep a
+  multi-language replacement set organised.
+- Playback and the language dropdown cover clips only. Sound cues, classes and
+  mixes are not listed, because they contain no audio of their own.
+- Normal maps (`_N`, BC5) store only X and Y. Exports show the two stored
+  channels; imports use the red and green channels of your image.
+- Only static meshes can be replaced. Skeletal meshes — every player, every
+  member of the crowd — can be viewed and exported but not imported over: their
+  vertices carry skin weights against a specific bone list that a model file
+  cannot supply.
+- A cloth-simulated surface is stored twice: the copy the simulation drives,
+  and an unsimulated twin the engine turns off. Every player outfit is built
+  this way. Only the live copy is drawn and exported — the twin would land in
+  Blender as a second jersey sitting exactly inside the first.
+- A replaced mesh keeps the collision shape of the mesh it replaced, and loses
+  any extra LODs and its lightmap UVs. The import reports each of these when it
+  applies.
+- The viewport shows the base colour texture of the first material slot. A mesh
+  whose material this app cannot follow — an effect, a shader with no diffuse
+  parameter — is drawn untextured rather than not drawn.
+- Meshes are drawn in their reference pose. There is no animation playback.
+- Mods were verified structurally — the override pak parses, resolves ahead of
+  the shipped paks, and reads back with exactly the intended texture data,
+  attribute values and mesh geometry. Behaviour inside a running game was not
+  tested here, and that goes double for replaced meshes: the engine is stricter
+  about geometry than it is about pixels.
+- This title had online multiplayer. Client-side texture swaps do not normally
+  affect gameplay, but the publisher's terms may still treat a modified client
+  as a violation. Use mods offline if that matters to you.
+
+## Contributing
+
+Issues and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md)
+for the project layout, how to run the test suites, and the one rule that
+matters most: the shipped paks are never modified.
+
+## License
+
+[MIT](LICENSE). Copyright (c) 2026 richvam.
+
+## Disclaimer
+
+This is an unofficial, fan-made tool. It is not affiliated with, endorsed by or
+supported by Saber Interactive, 2K, the NBA, the NBPA or any of their partners.
+*NBA Playgrounds* and all game assets remain the property of their respective
+owners.
+
+No game content is distributed with this project. You need your own legally
+purchased copy of the game; the tool only reads and overrides files already on
+your disk. Any textures, sounds, models or roster data you create are your own
+responsibility — do not redistribute assets extracted from the game.
+
+Modding is done at your own risk. The manager is built so that the shipped paks
+are never written to, and restoring an original is always a click away, but no
+warranty is offered. See [Notes and limits](#notes-and-limits) for what has and
+has not been verified.
