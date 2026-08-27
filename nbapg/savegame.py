@@ -5,7 +5,10 @@ different: it is progression, so it lives in the user's own save file,
 
     %LOCALAPPDATA%/NBAPlaygrounds/Saved/SaveGames/NBAPlaygrounds.sav
 
-which is a UE4 `GVAS` blob - the same tagged property stream as a cooked
+though the app can be pointed at any other save file - a copy from another
+PC, an old backup - and every read and write then follows that one.
+
+The file is a UE4 `GVAS` blob - the same tagged property stream as a cooked
 package, but with `FString` names instead of a name table and an `int64` size.
 
 Inside it, `UnlockedCharacters` is an array of `NBUnlockedCharacter` structs:
@@ -390,12 +393,27 @@ def find_save() -> Path | None:
     return path if path.is_file() else None
 
 
+def looks_like_save(path) -> bool:
+    """True when `path` starts with the GVAS magic, so it is worth opening."""
+    try:
+        with open(path, "rb") as handle:
+            return handle.read(4) == GVAS_MAGIC
+    except OSError:
+        return False
+
+
 def load(path: str | os.PathLike | None = None) -> SaveFile:
     """Parse the save at `path`, or the one in the user's profile."""
     resolved = Path(path) if path else find_save()
     if resolved is None or not Path(resolved).is_file():
+        if path:
+            raise SaveError(
+                f"The save file {resolved} is no longer there.\n\n"
+                "Point the app at another save file, or switch back to the "
+                "default one.")
         raise SaveError(
             "No NBA Playgrounds save file was found.\n\n"
             f"Expected: {save_dir() / SAVE_NAME}\n\n"
-            "Play a game once so the game creates it.")
+            "Play a game once so the game creates it, or point the app at a "
+            "save file kept somewhere else.")
     return SaveFile(Path(resolved).read_bytes(), resolved)

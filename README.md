@@ -72,6 +72,8 @@ original is instant and needs no backup.
 - **Edit XP and levels**: set any player's XP, take one player to gold, or
   **max out every player's XP** with one button. Bronze, silver and gold are
   shown in the list and update as you type.
+- **Choose which save file to edit** — the game's own, or any other `.sav` on
+  disk, remembered between runs.
 - **Export and import the roster** as JSON or CSV — edit in a spreadsheet, share
   a roster with someone else, or keep a backup.
 - **Sort and filter** by player, team, archetype or squad number.
@@ -285,11 +287,20 @@ exporting then re-importing without editing changes nothing at all.
 ### XP and levels
 
 Ratings live in the game's assets, but XP does not — it is progression, so it
-lives in your save file:
+lives in your save file, which by default is:
 
 ```
 %LOCALAPPDATA%\NBAPlaygrounds\Saved\SaveGames\NBAPlaygrounds.sav
 ```
+
+**Any save file can be edited, not just that one.** The panel's **Save file**
+row shows which one is in use; **Change...** points the app at another `.sav`
+anywhere on disk — a copy from a second PC, an old backup, another Windows
+account's save — and **Use default** goes back to the game's own. The file is
+parsed before it is accepted, so a wrong pick is refused rather than
+half-written, and the choice is remembered the next time the app starts. Every
+XP read, write, backup and restore follows it, so several saves can be edited
+one after another.
 
 The **XP and level (save game)** panel reads it directly. The list gains an
 **XP** and a **Level** column, both sortable, and the panel shows how far the
@@ -359,7 +370,7 @@ player whose height is locked, edit the base player they inherit from.
 | Audio queue and language tags | `…\mods\audio.json` |
 | Texture index cache | `%LOCALAPPDATA%\NBAPlaygroundsModManager\texture_index.json` |
 | Model index cache | `%LOCALAPPDATA%\NBAPlaygroundsModManager\mesh_index.json` |
-| Saved game path | `%LOCALAPPDATA%\NBAPlaygroundsModManager\config.json` |
+| Game folder, and the save file you chose | `%LOCALAPPDATA%\NBAPlaygroundsModManager\config.json` |
 | Save backups taken before an XP edit | `%LOCALAPPDATA%\NBAPlaygroundsModManager\savegames\` |
 
 The **Open mods folder** button opens that folder.
@@ -590,7 +601,8 @@ python tests/test_savegame.py
 Parses a save built by hand and then a copy of your real one (in a temporary
 profile - your actual save is never touched), checking that every character's
 XP is found, that the bronze/silver/gold thresholds sort correctly, that an
-edit changes one integer and nothing else, and that a backup of the previous
+edit changes one integer and nothing else, that a save anywhere on disk can be
+edited without disturbing the default one, and that a backup of the previous
 save is taken before every write.
 
 ```bash
