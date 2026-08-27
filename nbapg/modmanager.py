@@ -23,13 +23,19 @@ from typing import Callable
 from PIL import Image
 
 from . import (audio, catalog, gamepath, material, mesh, meshbuild,
-               meshexport, meshimport, meshindex, roster, uasset, upak)
+               meshexport, meshimport, meshindex, roster, savegame, uasset,
+               upackage, upak)
 
 
 TEXTURE = "texture"
 ROSTER = "roster"
 AUDIO = "audio"
 MESH = "mesh"
+
+# Holds the XP awarded per match and the two character level thresholds.
+DEFAULT_CONTENT_ASSET = "NBAPlaygrounds/Content/NBDefaultContent.uasset"
+LEVEL_2_KEY = "CharacterExperienceForLevel2"
+LEVEL_3_KEY = "CharacterExperienceForLevel3"
 
 ROSTER_FORMAT = "nbapg-roster"
 ROSTER_FORMAT_VERSION = 1
@@ -101,8 +107,9 @@ class ModManager:
         self.sources_dir = self.data_dir / "mods" / "sources"
         self.queue_dir = self.data_dir / "mods" / "queue"
         self.backups_dir = self.data_dir / "mods" / "backups"
+        self.save_backups_dir = self.data_dir / "savegames"
         for folder in (self.files_dir, self.sources_dir, self.queue_dir,
-                       self.backups_dir):
+                       self.backups_dir, self.save_backups_dir):
             folder.mkdir(parents=True, exist_ok=True)
 
         self._mods: dict[str, ModRecord] = {}
@@ -115,6 +122,8 @@ class ModManager:
         self._key_map: dict[str, str] | None = None
         self._lowercase_assets: dict[str, str] | None = None
         self._mesh_cache: tuple[tuple[str, bool], mesh.MeshAsset] | None = None
+        self._save: savegame.SaveFile | None = None
+        self._level_xp: tuple[int, int, int] | None = None
         self.state_ok = True
         self.state_was_broken = False
         self.state_error = ""
@@ -704,6 +713,98 @@ class ModManager:
         if apply:
             self.rebuild_mod_pak()
         return record
+
+    # --------------------------------------------------- save game: player XP
+
+    def level_thresholds(self) -> tuple[int, int, int]:
+        """XP needed for bronze, silver and gold, read from the game's own data."""
+        if self._level_xp is None:
+            silver = gold = None
+            try:
+                data = self.read_effective(DEFAULT_CONTENT_ASSET)
+                package = upackage.read_package(data)
+                names = package.name_list()
+                for i, export in enumerate(package.exports):
+                    if not package.name_text(export.object_name[0]).startswith("Default__"):
+                        continue
+                    props = roster.walk_properties(package.export_blobs[i], names, 0)
+                    for prop in props or []:
+                        if prop.name == LEVEL_2_KEY:
+                            silver = roster.read_value(package.export_blobs[i], prop, names)
+                        elif prop.name == LEVEL_3_KEY:
+                            gold = roster.read_value(package.export_blobs[i], prop, names)
+                    break
+            except Exception:
+                pass
+            self._level_xp = savegame.level_thresholds(silver, gold)
+        return self._level_xp
+
+    @property
+    def save_path(self):
+        return savegame.find_save()
+
+    def save_game(self, reload: bool = False) -> savegame.SaveFile:
+        """The user's parsed save file. Raises SaveError when there is none."""
+        if self._save is None or reload:
+            self._save = savegame.load()
+        return self._save
+
+    def has_save_game(self) -> bool:
+        return savegame.find_save() is not None
+
+    def character_experience(self) -> dict[str, int]:
+        """`{"C059": 200, ...}`, empty when there is no save file."""
+        try:
+            return self.save_game().experience_map()
+        except savegame.SaveError:
+            return {}
+
+    def set_character_experience(self, uid: str, value: int, write: bool = True) -> bool:
+        """Set one player's XP. False when the save does not list them."""
+        save = self.save_game()
+        if not save.set_experience(uid, value):
+            return False
+        if write:
+            self.write_save_game()
+        return True
+
+    def set_all_character_experience(self, value: int, uids: list[str] | None = None,
+                                     write: bool = True) -> int:
+        """Set XP for every character in the save. Returns how many changed."""
+        save = self.save_game()
+        changed = save.set_all_experience(value, uids)
+        if changed and write:
+            self.write_save_game()
+        return changed
+
+    def max_character_experience(self, uids: list[str] | None = None,
+                                 write: bool = True) -> int:
+        """Take every character to gold - the highest level the game shows."""
+        return self.set_all_character_experience(
+            self.level_thresholds()[-1], uids, write)
+
+    def write_save_game(self):
+        """Write the save back, keeping a timestamped copy of what was there."""
+        save = self.save_game()
+        return save.write(backup_dir=self.save_backups_dir)
+
+    def save_game_backups(self) -> list[Path]:
+        """Every save backup this app has taken, newest first."""
+        files = [p for p in self.save_backups_dir.glob("*.sav") if p.is_file()]
+        return sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)
+
+    def restore_save_game(self, backup_path: str | os.PathLike) -> Path:
+        """Put a backup back, after copying the current save aside as well."""
+        source = Path(backup_path)
+        if not source.is_file():
+            raise ModManagerError(f"{source} is not a save backup")
+        target = savegame.save_dir() / savegame.SAVE_NAME
+        if target.is_file():
+            savegame.backup(target, self.save_backups_dir)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+        self._save = None
+        return target
 
     def _invalidate_roster(self, asset: str | None = None) -> None:
         if asset:

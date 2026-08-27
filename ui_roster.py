@@ -1,4 +1,8 @@
-"""Roster editor tab - edit player ratings, height and weight.
+"""Roster editor tab - edit player ratings, height, weight and XP.
+
+Ratings live in the game's own assets and ship as an override pak. XP does not:
+it is progression, so it lives in the user's save file and is written straight
+into it, with a timestamped backup kept of whatever was there before.
 
 The host app supplies `worker`, `manager`, `set_status()` and `report_error()`.
 """
@@ -8,7 +12,7 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from nbapg import roster
+from nbapg import roster, savegame
 
 CHECK = "✓"
 LOCKED_NOTE = "not stored in this asset"
@@ -297,6 +301,86 @@ class ApplyAllDialog(tk.Toplevel):
         self.destroy()
 
 
+class SetAllXPDialog(tk.Toplevel):
+    """Choose a level (or an exact XP total) to give many players at once."""
+
+    def __init__(self, parent, thresholds, shown: int, total: int):
+        super().__init__(parent)
+        self.title("Set XP for all players")
+        self.transient(parent)
+        self.resizable(False, False)
+        self.thresholds = thresholds
+        self.result = None
+
+        body = ttk.Frame(self, padding=12)
+        body.pack(fill="both", expand=True)
+
+        ttk.Label(body, text="Give every player").grid(row=0, column=0, columnspan=2,
+                                                       sticky="w")
+        self.choice = tk.StringVar(value=str(savegame.MAX_LEVEL))
+        row = 1
+        for level in range(1, savegame.MAX_LEVEL + 1):
+            need = thresholds[level - 1]
+            text = f"{savegame.level_name(level)}  -  {need:,} XP"
+            if level == savegame.MAX_LEVEL:
+                text += "  (max)"
+            ttk.Radiobutton(body, text=text, variable=self.choice,
+                            value=str(level)).grid(row=row, column=0, columnspan=2,
+                                                   sticky="w", padx=8)
+            row += 1
+
+        ttk.Radiobutton(body, text="Exactly", variable=self.choice,
+                        value="custom").grid(row=row, column=0, sticky="w", padx=8)
+        self.custom = tk.StringVar(value=str(thresholds[-1]))
+        entry = ttk.Entry(body, textvariable=self.custom, width=12)
+        entry.grid(row=row, column=1, sticky="w")
+        entry.bind("<FocusIn>", lambda e: self.choice.set("custom"))
+        row += 1
+
+        ttk.Label(body, text="Apply to").grid(row=row, column=0, sticky="nw", pady=(8, 0))
+        self.scope = tk.StringVar(value="all")
+        scope = ttk.Frame(body)
+        scope.grid(row=row, column=1, sticky="w", pady=(8, 0))
+        ttk.Radiobutton(scope, text=f"all {total} players",
+                        variable=self.scope, value="all").pack(anchor="w")
+        ttk.Radiobutton(scope, text=f"the {shown} player(s) currently listed",
+                        variable=self.scope, value="filtered").pack(anchor="w")
+        row += 1
+
+        ttk.Label(body, foreground="#666", wraplength=380, justify="left",
+                  text="This writes your save file. The save it replaces is copied "
+                       "to the app's savegames folder first, and the game must be "
+                       "closed - it rewrites the save when it exits."
+                  ).grid(row=row, column=0, columnspan=2, sticky="w", pady=(10, 0))
+        row += 1
+
+        buttons = ttk.Frame(body)
+        buttons.grid(row=row, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+        ttk.Button(buttons, text="Apply", command=self._ok).pack(side="right")
+        ttk.Button(buttons, text="Cancel", command=self.destroy).pack(side="right", padx=6)
+
+        self.grab_set()
+        self.wait_visibility()
+        self.focus_set()
+
+    def _ok(self):
+        choice = self.choice.get()
+        if choice == "custom":
+            text = self.custom.get().strip()
+            try:
+                value = int(float(text))
+            except ValueError:
+                messagebox.showerror("Set XP", f"{text!r} is not a number.", parent=self)
+                return
+            if value < 0:
+                messagebox.showerror("Set XP", "XP cannot be negative.", parent=self)
+                return
+        else:
+            value = self.thresholds[int(choice) - 1]
+        self.result = (value, self.scope.get())
+        self.destroy()
+
+
 class RosterTab(ttk.Frame):
     COLUMNS = (
         ("mod", "Mod", 46, "center"),
@@ -305,6 +389,8 @@ class RosterTab(ttk.Frame):
         ("archetype", "Archetype", 150, "w"),
         ("slot", "No.", 50, "center"),
         ("fields", "Editable", 70, "center"),
+        ("xp", "XP", 60, "center"),
+        ("level", "Level", 66, "center"),
     )
 
     def __init__(self, parent, app):
@@ -315,6 +401,10 @@ class RosterTab(ttk.Frame):
         self.rows: dict[str, FieldRow] = {}
         self.identity: dict[str, IdentityRow] = {}
         self.current: roster.PlayerEntry | None = None
+        self.experience: dict[str, int] = {}          # player UID -> XP in the save
+        self.thresholds = savegame.DEFAULT_LEVEL_XP
+        self.save_note = ""
+        self._syncing_xp = False
         self.sort_column = "name"
         self.sort_reverse = False
         self._loaded = False
@@ -396,6 +486,48 @@ class RosterTab(ttk.Frame):
         ttk.Label(header, textvariable=self.header_var, justify="left", anchor="w",
                   wraplength=396).pack(fill="x")
 
+        xp_box = ttk.LabelFrame(right, text="XP and level (save game)", padding=6)
+        xp_box.pack(side="top", fill="x", pady=(8, 0))
+
+        line = ttk.Frame(xp_box)
+        line.pack(fill="x")
+        ttk.Label(line, text="XP").pack(side="left")
+        self.xp_var = tk.StringVar()
+        self.xp_var.trace_add("write", lambda *_: self._xp_typed())
+        self.xp_spin = ttk.Spinbox(line, textvariable=self.xp_var, width=10,
+                                   from_=0, to=999999, increment=100)
+        self.xp_spin.pack(side="left", padx=(6, 12))
+        ttk.Label(line, text="Level").pack(side="left")
+        self.level_var = tk.StringVar()
+        self.level_box = ttk.Combobox(line, textvariable=self.level_var, width=9,
+                                      state="readonly", values=list(savegame.LEVEL_NAMES))
+        self.level_box.pack(side="left", padx=6)
+        self.level_box.bind("<<ComboboxSelected>>", lambda e: self._level_picked())
+
+        self.xp_note = ttk.Label(xp_box, text="", foreground="#666", wraplength=396,
+                                 justify="left")
+        self.xp_note.pack(fill="x", pady=(4, 0))
+
+        xp_buttons = ttk.Frame(xp_box)
+        xp_buttons.pack(fill="x", pady=(6, 0))
+        self.btn_xp_save = ttk.Button(xp_buttons, text="Save XP", command=self._save_xp)
+        self.btn_xp_save.grid(row=0, column=0, sticky="ew", padx=2, pady=2)
+        self.btn_xp_max = ttk.Button(xp_buttons, text="Max this player",
+                                     command=self._max_this_xp)
+        self.btn_xp_max.grid(row=0, column=1, sticky="ew", padx=2, pady=2)
+        self.btn_xp_all = ttk.Button(xp_buttons, text="Max all players' XP",
+                                     command=self._max_all_xp)
+        self.btn_xp_all.grid(row=1, column=0, sticky="ew", padx=2, pady=2)
+        self.btn_xp_set_all = ttk.Button(xp_buttons, text="Set XP for all...",
+                                         command=self._set_all_xp)
+        self.btn_xp_set_all.grid(row=1, column=1, sticky="ew", padx=2, pady=2)
+        self.btn_xp_restore = ttk.Button(xp_buttons, text="Restore a save backup...",
+                                         command=self._restore_save)
+        self.btn_xp_restore.grid(row=2, column=0, columnspan=2, sticky="ew",
+                                 padx=2, pady=2)
+        xp_buttons.columnconfigure(0, weight=1)
+        xp_buttons.columnconfigure(1, weight=1)
+
         form_box = ttk.LabelFrame(right, text="Attributes", padding=4)
         form_box.pack(side="top", fill="both", expand=True, pady=(8, 0))
         self.form = ScrollableFrame(form_box)
@@ -442,12 +574,25 @@ class RosterTab(ttk.Frame):
         state = "normal" if enabled else "disabled"
         for btn in (self.btn_save, self.btn_reset, self.btn_restore, self.btn_copy):
             btn.configure(state=state)
+        self._set_xp_enabled(enabled and self.current is not None
+                             and self.current.uid in self.experience)
+
+    def _set_xp_enabled(self, enabled: bool):
+        state = "normal" if enabled else "disabled"
+        self.xp_spin.configure(state=state)
+        self.level_box.configure(state="readonly" if enabled else "disabled")
+        for btn in (self.btn_xp_save, self.btn_xp_max):
+            btn.configure(state=state)
 
     def _set_roster_tools_enabled(self, enabled: bool):
         state = "normal" if enabled else "disabled"
         for btn in (self.btn_restore_all, self.btn_apply_all,
                     self.btn_export, self.btn_import):
             btn.configure(state=state)
+        have_save = enabled and bool(self.experience)
+        for btn in (self.btn_xp_all, self.btn_xp_set_all):
+            btn.configure(state="normal" if have_save else "disabled")
+        self.btn_xp_restore.configure(state="normal" if enabled else "disabled")
 
     # --------------------------------------------------------------- load
 
@@ -463,18 +608,42 @@ class RosterTab(ttk.Frame):
             self.app.worker.post(self.app.set_status, f"Reading roster... {done}/{total}")
 
         def work():
-            return manager.players(progress=progress)
+            players = manager.players(progress=progress)
+            return players, self._read_save(manager)
 
-        def done(players):
+        def done(result):
+            players, (experience, thresholds, note) = result
             self.players = players
+            self.experience = experience
+            self.thresholds = thresholds
+            self.save_note = note
             teams = ["All"] + sorted({p.team for p in players if p.team})
             self.team_box.configure(values=teams)
             self.identity[roster.TEAM].set_values(manager.teams())
             self._set_roster_tools_enabled(True)
+            self._show_xp(None)
             self._apply_filter()
             self.app.set_status(f"{len(players)} players loaded.")
 
         self.app.worker.submit(work, done, self._failed)
+
+    @staticmethod
+    def _read_save(manager):
+        """(experience, thresholds, note) - never raises, so the roster still loads."""
+        thresholds = savegame.DEFAULT_LEVEL_XP
+        try:
+            thresholds = manager.level_thresholds()
+        except Exception:
+            pass
+        try:
+            save = manager.save_game(reload=True)
+        except savegame.SaveError as exc:
+            return {}, thresholds, str(exc).splitlines()[0]
+        except Exception as exc:                       # a save we cannot read
+            return {}, thresholds, f"The save file could not be read: {exc}"
+        return (save.experience_map(), thresholds,
+                f"User level XP: {save.player_experience:,}  |  "
+                f"{len(save)} players in {manager.save_path}")
 
     def _failed(self, exc, detail):
         self._loaded = False
@@ -485,6 +654,7 @@ class RosterTab(ttk.Frame):
         self._loaded = False
         self.players = []
         self.view = []
+        self.experience = {}
         self.current = None
         self.tree.delete(*self.tree.get_children())
         self.header_var.set("Select a player.")
@@ -532,6 +702,8 @@ class RosterTab(ttk.Frame):
             "archetype": lambda p: (p.archetype.lower(), p.sort_key),
             "slot": lambda p: (p.slot, p.sort_key),
             "fields": lambda p: (p.stored_fields, p.sort_key),
+            "xp": lambda p: (self.experience.get(p.uid, -1), p.sort_key),
+            "level": lambda p: (self.experience.get(p.uid, -1), p.sort_key),
         }
         self.view.sort(key=keys[self.sort_column], reverse=self.sort_reverse)
         for key, heading, _, _ in self.COLUMNS:
@@ -546,9 +718,12 @@ class RosterTab(ttk.Frame):
         total = len(roster.ALL_FIELDS)
         for i, p in enumerate(self.view):
             modded = is_modded(p.asset)
+            xp = self.experience.get(p.uid)
             self.tree.insert("", "end", iid=str(i),
                              values=(CHECK if modded else "", p.name, p.team,
-                                     p.archetype, p.slot, f"{p.stored_fields}/{total}"),
+                                     p.archetype, p.slot, f"{p.stored_fields}/{total}",
+                                     "-" if xp is None else f"{xp:,}",
+                                     self._level_text(xp)),
                              tags=("modded",) if modded else ())
         self.app.set_status(f"Showing {len(self.view)} of {len(self.players)} players")
         if keep:
@@ -567,6 +742,9 @@ class RosterTab(ttk.Frame):
             if p.asset == entry.asset and self.tree.exists(str(i)):
                 values = list(self.tree.item(str(i), "values"))
                 values[0] = CHECK if modded else ""
+                xp = self.experience.get(entry.uid)
+                values[6] = "-" if xp is None else f"{xp:,}"
+                values[7] = self._level_text(xp)
                 self.tree.item(str(i), values=values, tags=("modded",) if modded else ())
                 break
 
@@ -613,6 +791,7 @@ class RosterTab(ttk.Frame):
                 elif key == "DidYouKnow":
                     row.load(identity["did_you_know"], editable["did_you_know"])
             self._describe(entry)
+            self._show_xp(entry)
             self._set_enabled(True)
             any_editable = (any(r.stored for r in self.rows.values())
                             or any(r.stored for r in self.identity.values()))
@@ -641,6 +820,205 @@ class RosterTab(ttk.Frame):
         else:
             lines.append("Unmodified.")
         self.header_var.set("\n".join(lines))
+
+    # ----------------------------------------------------------------- XP
+
+    def _level_text(self, experience):
+        if experience is None:
+            return ""
+        return savegame.level_name(savegame.level_of(experience, self.thresholds))
+
+    def _show_xp(self, entry):
+        """Load one player's XP into the panel, or clear it."""
+        known = entry is not None and entry.uid in self.experience
+        value = self.experience[entry.uid] if known else None
+        self._syncing_xp = True
+        try:
+            self.xp_var.set("" if value is None else str(value))
+            self.level_var.set(self._level_text(value))
+        finally:
+            self._syncing_xp = False
+        self._set_xp_enabled(known)
+        if known:
+            self.xp_note.configure(
+                text=savegame.describe_level(value, self.thresholds), foreground="#666")
+        elif not self.experience:
+            self.xp_note.configure(text=self.save_note or "No save file loaded.",
+                                   foreground="#a06000")
+        elif entry is None:
+            self.xp_note.configure(text=self.save_note, foreground="#666")
+        else:
+            self.xp_note.configure(
+                text=f"{entry.name} is not in the save file yet - play a game with "
+                     "them once and they will appear here.", foreground="#a06000")
+
+    def _current_xp(self):
+        """The XP typed into the box, or None when it is blank or not a number."""
+        text = self.xp_var.get().strip()
+        if not text:
+            return None
+        try:
+            return max(0, int(float(text)))
+        except ValueError:
+            return None
+
+    def _xp_typed(self):
+        if self._syncing_xp:
+            return
+        value = self._current_xp()
+        self._syncing_xp = True
+        try:
+            if value is None:
+                self.level_var.set("")
+                self.xp_note.configure(text="Enter a whole number of XP.",
+                                       foreground="#a06000")
+            else:
+                self.level_var.set(self._level_text(value))
+                self.xp_note.configure(
+                    text=savegame.describe_level(value, self.thresholds),
+                    foreground="#666")
+        finally:
+            self._syncing_xp = False
+
+    def _level_picked(self):
+        """Picking bronze, silver or gold fills in that level's XP total."""
+        if self._syncing_xp:
+            return
+        try:
+            level = list(savegame.LEVEL_NAMES).index(self.level_var.get()) + 1
+        except ValueError:
+            return
+        self.xp_var.set(str(self.thresholds[level - 1]))
+
+    def _write_xp(self, apply, message: str):
+        """Run a save-file edit on the worker, then refresh what it changed."""
+        manager = self.app.manager
+        if manager is None:
+            return
+
+        def work():
+            changed = apply(manager)
+            return changed, self._read_save(manager)
+
+        def done(result):
+            changed, (experience, thresholds, note) = result
+            self.experience = experience
+            self.thresholds = thresholds
+            self.save_note = note
+            self._populate()
+            self._show_xp(self.current)
+            self.app.set_status(message.format(changed=changed))
+
+        self.app.worker.submit(work, done, self.app.report_error)
+
+    def _save_xp(self):
+        entry = self.current
+        manager = self.app.manager
+        if entry is None or manager is None or entry.uid not in self.experience:
+            return
+        value = self._current_xp()
+        if value is None:
+            messagebox.showerror("Player XP", "Enter a whole number of XP.")
+            return
+        if value == self.experience[entry.uid]:
+            messagebox.showinfo("Player XP", f"{entry.name} already has {value:,} XP.")
+            return
+        if not self._confirm_save_write(
+                f"Set {entry.name}'s XP to {value:,} "
+                f"({savegame.describe_level(value, self.thresholds)})?"):
+            return
+        self._write_xp(lambda m: m.set_character_experience(entry.uid, value),
+                       f"{entry.name}: XP set to {value:,}.")
+
+    def _max_this_xp(self):
+        entry = self.current
+        if entry is None or entry.uid not in self.experience:
+            return
+        top = self.thresholds[-1]
+        if not self._confirm_save_write(
+                f"Take {entry.name} to {savegame.level_name(savegame.MAX_LEVEL)} "
+                f"({top:,} XP)?"):
+            return
+        self._write_xp(lambda m: m.set_character_experience(entry.uid, top),
+                       f"{entry.name}: maxed out at {top:,} XP.")
+
+    def _max_all_xp(self):
+        if not self.experience:
+            return
+        top = self.thresholds[-1]
+        if not self._confirm_save_write(
+                f"Take all {len(self.experience)} players in the save to "
+                f"{savegame.level_name(savegame.MAX_LEVEL)} ({top:,} XP)?"):
+            return
+        self._write_xp(lambda m: m.max_character_experience(),
+                       "{changed} player(s) maxed out at " + f"{top:,} XP.")
+
+    def _set_all_xp(self):
+        if not self.experience:
+            return
+        dialog = SetAllXPDialog(self.winfo_toplevel(), self.thresholds,
+                                len(self.view), len(self.experience))
+        self.wait_window(dialog)
+        if dialog.result is None:
+            return
+        value, scope = dialog.result
+        uids = None
+        if scope == "filtered":
+            uids = [p.uid for p in self.view if p.uid in self.experience]
+            if not uids:
+                messagebox.showinfo(
+                    "Player XP", "None of the listed players are in the save file.")
+                return
+        count = len(uids) if uids is not None else len(self.experience)
+        if not self._confirm_save_write(
+                f"Set XP to {value:,} "
+                f"({savegame.describe_level(value, self.thresholds)}) "
+                f"for {count} player(s)?"):
+            return
+        self._write_xp(lambda m: m.set_all_character_experience(value, uids),
+                       "{changed} player(s) set to " + f"{value:,} XP.")
+
+    def _confirm_save_write(self, question: str) -> bool:
+        return messagebox.askyesno(
+            "Player XP",
+            question
+            + "\n\nThis writes your save file, so close the game first - it "
+              "rewrites the save when it exits.\n\nThe save being replaced is "
+              "copied to the app's savegames folder, and "
+              '"Restore a save backup..." puts it back.')
+
+    def _restore_save(self):
+        manager = self.app.manager
+        if manager is None:
+            return
+        if not manager.save_game_backups():
+            messagebox.showinfo("Player XP",
+                                "There are no save backups yet - one is taken "
+                                "automatically before every XP change.")
+            return
+        path = filedialog.askopenfilename(
+            title="Restore a save backup", initialdir=str(manager.save_backups_dir),
+            filetypes=[("Save files", "*.sav"), ("All files", "*.*")])
+        if not path:
+            return
+        if not messagebox.askyesno(
+                "Player XP",
+                f"Put {path.replace(chr(92), '/').rsplit('/', 1)[-1]} back as your "
+                "save file?\n\nThe save it replaces is copied aside as well. "
+                "Close the game first."):
+            return
+
+        def work():
+            manager.restore_save_game(path)
+            return self._read_save(manager)
+
+        def done(result):
+            self.experience, self.thresholds, self.save_note = result
+            self._populate()
+            self._show_xp(self.current)
+            self.app.set_status("Save file restored from backup.")
+
+        self.app.worker.submit(work, done, self.app.report_error)
 
     # ------------------------------------------------------------ actions
 

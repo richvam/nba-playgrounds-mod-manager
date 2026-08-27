@@ -69,6 +69,9 @@ original is instant and needs no backup.
   including their name, team and trivia.
 - **Apply a value to every player** at once, across the whole roster or just
   the players currently filtered.
+- **Edit XP and levels**: set any player's XP, take one player to gold, or
+  **max out every player's XP** with one button. Bronze, silver and gold are
+  shown in the list and update as you type.
 - **Export and import the roster** as JSON or CSV — edit in a spreadsheet, share
   a roster with someone else, or keep a backup.
 - **Sort and filter** by player, team, archetype or squad number.
@@ -279,6 +282,49 @@ roster…** reads either format back. Players the file does not mention are left
 alone, rows are matched on the `file` column (e.g. `059_Aaron_Gordon`), and
 exporting then re-importing without editing changes nothing at all.
 
+### XP and levels
+
+Ratings live in the game's assets, but XP does not — it is progression, so it
+lives in your save file:
+
+```
+%LOCALAPPDATA%\NBAPlaygrounds\Saved\SaveGames\NBAPlaygrounds.sav
+```
+
+The **XP and level (save game)** panel reads it directly. The list gains an
+**XP** and a **Level** column, both sortable, and the panel shows how far the
+selected player is from their next ball:
+
+| Level | XP | Ball |
+|---|---|---|
+| 1 | 0 | Bronze |
+| 2 | 600 | Silver |
+| 3 | 1,600 | Gold — the maximum |
+
+Those thresholds are read from the game's own `NBDefaultContent` asset, so a
+patch that changes them changes what the app shows.
+
+- Type an XP total and press **Save XP**, or pick **Bronze**, **Silver** or
+  **Gold** from the dropdown to fill in that level's total.
+- **Max this player** takes the selected player to gold.
+- **Max all players' XP** takes everyone in the save to gold.
+- **Set XP for all…** gives every player — or just the ones currently listed — a
+  chosen level or an exact XP total.
+
+Two things to know:
+
+- **Close the game first.** It rewrites the save when it exits, which would
+  undo the edit.
+- **Every change backs the save up first**, to
+  `%LOCALAPPDATA%\NBAPlaygroundsModManager\savegames\`. **Restore a save
+  backup…** puts any of them back. The save also carries a checksum this app
+  does not recompute; if the game ever objects to an edited save, restore the
+  backup.
+
+Only XP is written — the file is patched four bytes at a time and never
+rebuilt, so tournaments, cards and everything else are carried through exactly
+as they were.
+
 ### Alternate-team entries
 
 Players who appear for more than one franchise — `301_Shaquille_O_Neal_MIAMI`
@@ -314,6 +360,7 @@ player whose height is locked, edit the base player they inherit from.
 | Texture index cache | `%LOCALAPPDATA%\NBAPlaygroundsModManager\texture_index.json` |
 | Model index cache | `%LOCALAPPDATA%\NBAPlaygroundsModManager\mesh_index.json` |
 | Saved game path | `%LOCALAPPDATA%\NBAPlaygroundsModManager\config.json` |
+| Save backups taken before an XP edit | `%LOCALAPPDATA%\NBAPlaygroundsModManager\savegames\` |
 
 The **Open mods folder** button opens that folder.
 
@@ -535,6 +582,16 @@ python tests/test_roster_tools.py
 Checks the byte-exact package round trip and name hashes, name/team/trivia
 edits reading back through the pak, lossless JSON and CSV export/import,
 copy-between-players and apply-to-all.
+
+```bash
+python tests/test_savegame.py
+```
+
+Parses a save built by hand and then a copy of your real one (in a temporary
+profile - your actual save is never touched), checking that every character's
+XP is found, that the bronze/silver/gold thresholds sort correctly, that an
+edit changes one integer and nothing else, and that a backup of the previous
+save is taken before every write.
 
 ```bash
 python tests/test_audio.py
