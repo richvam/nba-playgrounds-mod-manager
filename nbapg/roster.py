@@ -134,6 +134,7 @@ ALL_FIELDS: dict[str, FieldSpec] = {
 
 # Free-text identity fields. `FirstName` / `LastName` are halves of the stored
 # `CharacterName`; the rest map straight onto properties.
+UID = "UID"
 FIRST_NAME = "FirstName"
 LAST_NAME = "LastName"
 SHORT_NAME = "ShortCharacterName"
@@ -625,6 +626,7 @@ class PlayerEntry:
     team: str
     archetype: str
     index: int           # CharacterIndex
+    uid: str = ""        # `UID`, e.g. "C059" - how the save game names them
     parent: str = ""     # base player this entry derives from, if any
     stored_fields: int = 0
     editable_identity: tuple = ()
@@ -663,6 +665,11 @@ def describe_player(data: bytes, asset: str) -> PlayerEntry | None:
     identity = tuple(key for key in (FULL_NAME, SHORT_NAME, TEAM) + TEXT_PROPERTIES
                      if key in player.by_name)
     index = player.get("CharacterIndex")
+    uid = player.get(UID) or ""
+    if not uid and isinstance(index, int) and index >= 0:
+        # A few alternate-team entries omit `UID`; the save names characters by
+        # "C" plus the three-digit character index, so rebuild it.
+        uid = f"C{index:03d}"
     return PlayerEntry(
         asset=asset,
         slot=slot,
@@ -672,6 +679,7 @@ def describe_player(data: bytes, asset: str) -> PlayerEntry | None:
         team=player.team(),
         archetype=str(archetype),
         index=index if index is not None else -1,
+        uid=str(uid),
         parent=player.parent,
         stored_fields=sum(1 for k in ALL_FIELDS
                           if k in player.by_name and player.by_name[k].editable),

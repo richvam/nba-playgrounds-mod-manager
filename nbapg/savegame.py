@@ -1,0 +1,401 @@
+"""The player's save game - character XP and user level.
+
+Everything else in this app edits the game's shipped `.pak` assets. Player XP is
+different: it is progression, so it lives in the user's own save file,
+
+    %LOCALAPPDATA%/NBAPlaygrounds/Saved/SaveGames/NBAPlaygrounds.sav
+
+which is a UE4 `GVAS` blob - the same tagged property stream as a cooked
+package, but with `FString` names instead of a name table and an `int64` size.
+
+Inside it, `UnlockedCharacters` is an array of `NBUnlockedCharacter` structs:
+
+    CharacterID   StrProperty   "C059"      - matches the player asset's `UID`
+    CharacterName StrProperty   "Aaron Gordon"
+    Experience    IntProperty   200
+    FromBloodlines ArrayProperty of StrProperty
+
+and `PlayerExperience` is the user's own XP, the bar at the top of the results
+screen. A character's ball icon comes from its XP alone: bronze at 0, silver at
+`CharacterExperienceForLevel2` and gold at `CharacterExperienceForLevel3`, both
+read from `NBDefaultContent` (600 and 1600 in the shipped game).
+
+Only `int32` values are ever written, and an int is fixed width, so edits are
+patched into the original bytes in place - the file is never re-serialised and
+anything this module does not understand is carried through untouched.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import struct
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+GVAS_MAGIC = b"GVAS"
+
+SAVE_DIR = "NBAPlaygrounds/Saved/SaveGames"
+SAVE_NAME = "NBAPlaygrounds.sav"
+
+CHARACTER_ARRAY = "UnlockedCharacters"
+CHARACTER_STRUCT = "NBUnlockedCharacter"
+CHARACTER_ID = "CharacterID"
+CHARACTER_NAME = "CharacterName"
+EXPERIENCE = "Experience"
+PLAYER_EXPERIENCE = "PlayerExperience"
+
+# Fallbacks for the two thresholds in `NBDefaultContent`, used when the asset
+# cannot be read. The shipped game uses exactly these.
+DEFAULT_LEVEL_XP = (0, 600, 1600)
+
+LEVEL_NAMES = ("Bronze", "Silver", "Gold")
+MAX_LEVEL = len(LEVEL_NAMES)
+
+
+class SaveError(RuntimeError):
+    pass
+
+
+# --------------------------------------------------------------------------
+# levels
+# --------------------------------------------------------------------------
+
+def level_thresholds(silver: int | None = None, gold: int | None = None
+                     ) -> tuple[int, int, int]:
+    """XP needed for bronze, silver and gold."""
+    return (0,
+            DEFAULT_LEVEL_XP[1] if silver is None else int(silver),
+            DEFAULT_LEVEL_XP[2] if gold is None else int(gold))
+
+
+def level_of(experience: int, thresholds=DEFAULT_LEVEL_XP) -> int:
+    """1 (bronze), 2 (silver) or 3 (gold) for an XP total."""
+    level = 1
+    for i, need in enumerate(thresholds):
+        if experience >= need:
+            level = i + 1
+    return level
+
+
+def level_name(level: int) -> str:
+    return LEVEL_NAMES[max(1, min(MAX_LEVEL, level)) - 1]
+
+
+def describe_level(experience: int, thresholds=DEFAULT_LEVEL_XP) -> str:
+    """e.g. "Bronze - 400 XP to Silver" or "Gold (max)"."""
+    level = level_of(experience, thresholds)
+    name = level_name(level)
+    if level >= MAX_LEVEL:
+        return f"{name} (max)"
+    need = thresholds[level] - experience
+    return f"{name} - {need:,} XP to {level_name(level + 1)}"
+
+
+# --------------------------------------------------------------------------
+# GVAS reading
+# --------------------------------------------------------------------------
+
+def _fstring(data: bytes, at: int) -> tuple[str, int]:
+    """Decode an FString. Returns the text and its total serialised size."""
+    if at + 4 > len(data):
+        raise SaveError("truncated string")
+    length = struct.unpack_from("<i", data, at)[0]
+    if length == 0:
+        return "", 4
+    if length > 0:
+        raw = data[at + 4:at + 4 + length]
+        return raw.split(b"\x00", 1)[0].decode("utf-8", "replace"), 4 + length
+    size = -length * 2
+    raw = data[at + 4:at + 4 + size]
+    return raw.decode("utf-16-le", "replace").split("\x00", 1)[0], 4 + size
+
+
+@dataclass
+class Prop:
+    name: str
+    type: str
+    value_at: int        # first byte of the value
+    size: int            # bytes of value, as the tag declares
+    struct_name: str = ""
+    children: list = None       # nested props for structs and struct arrays
+
+
+def _read_header(data: bytes) -> int:
+    """Skip the GVAS header and return the offset of the first property."""
+    if not data.startswith(GVAS_MAGIC):
+        raise SaveError("not a UE4 GVAS save file")
+    p = 4
+    p += 4                                          # save game file version
+    p += 4                                          # package file UE4 version
+    p += 2 + 2 + 2 + 4                              # engine version: major/minor/patch/CL
+    _, used = _fstring(data, p)                     # engine branch, e.g. ++UE4+Release-4.14
+    p += used
+    p += 4                                          # custom version serialisation format
+    count = struct.unpack_from("<i", data, p)[0]
+    p += 4 + count * 20                             # custom versions: guid + int32
+    _, used = _fstring(data, p)                     # save game class name
+    return p + used
+
+
+# Structs the engine serialises as raw bytes rather than a property list.
+NATIVE_STRUCTS = {
+    "Guid", "Vector", "Vector2D", "Rotator", "Quat", "Transform", "DateTime",
+    "Timespan", "Color", "LinearColor", "IntPoint", "IntVector", "Box", "Box2D",
+    "FloatRangeBound", "FloatRange", "Int32Range", "FrameNumber",
+}
+
+
+def _read_properties(data: bytes, at: int, stop: int | None = None) -> tuple[list[Prop], int]:
+    """Read a tagged property list up to its terminating `None`."""
+    props: list[Prop] = []
+    p = at
+    limit = len(data) if stop is None else stop
+    while p < limit:
+        name, used = _fstring(data, p)
+        p += used
+        if name == "None" or not name:
+            return props, p
+        type_name, used = _fstring(data, p)
+        p += used
+        if p + 8 > limit:
+            raise SaveError(f"truncated tag for {name}")
+        size = struct.unpack_from("<q", data, p)[0]
+        p += 8
+        struct_name = ""
+        inner_type = ""
+        if type_name == "StructProperty":
+            struct_name, used = _fstring(data, p)
+            p += used + 16                          # struct guid
+        elif type_name in ("ArrayProperty", "SetProperty", "ByteProperty",
+                           "EnumProperty"):
+            inner_type, used = _fstring(data, p)
+            p += used
+        # A MapProperty in this 4.14 save carries no key/value type names in its
+        # tag - its body is opaque here and simply skipped.
+        elif type_name == "BoolProperty":
+            p += 1                                  # the value lives in the tag
+        p += 1                                      # property guid flag, always 0 here
+        if size < 0 or p + size > limit:
+            raise SaveError(f"{name} declares {size} bytes but only {limit - p} remain")
+
+        prop = Prop(name, type_name, p, size, struct_name)
+        if type_name == "StructProperty" and size and struct_name not in NATIVE_STRUCTS:
+            prop.children = _nested(_read_properties, data, p, p + size)
+        elif type_name == "ArrayProperty" and inner_type == "StructProperty":
+            prop.children = _nested(_read_struct_array, data, p, p + size)
+        props.append(prop)
+        p += size
+    return props, p
+
+
+def _nested(reader, data: bytes, at: int, stop: int):
+    """Parse a nested value, or None when it is not a property list after all.
+
+    A struct the engine serialises natively - an `FGuid`, say - is raw bytes
+    that happen to sit where a property list would, so reading it as one has to
+    be allowed to fail without taking the whole save down with it.
+    """
+    try:
+        result = reader(data, at, stop)
+    except (SaveError, struct.error, IndexError):
+        return None
+    return result[0] if isinstance(result, tuple) else result
+
+
+def _read_struct_array(data: bytes, at: int, stop: int) -> list[list[Prop]]:
+    """Read an array of structs: count, one shared tag, then each element."""
+    if at + 4 > stop:
+        raise SaveError("truncated array")
+    count = struct.unpack_from("<i", data, at)[0]
+    if not 0 <= count <= 1 << 20:
+        raise SaveError(f"implausible array count {count}")
+    p = at + 4
+    _, used = _fstring(data, p); p += used          # field name, repeated
+    _, used = _fstring(data, p); p += used          # "StructProperty"
+    p += 8                                          # total byte size
+    _, used = _fstring(data, p); p += used          # element struct name
+    p += 16 + 1                                     # struct guid + guid flag
+
+    elements: list[list[Prop]] = []
+    for _ in range(count):
+        if p >= stop:
+            break
+        props, p = _read_properties(data, p, stop)
+        elements.append(props)
+    return elements, p
+
+
+def _walk(props: list[Prop]):
+    """Every property in the tree, depth first."""
+    for prop in props:
+        yield prop
+        if prop.type == "StructProperty" and prop.children:
+            yield from _walk(prop.children)
+
+
+def _find_struct_array(props: list[Prop], name: str) -> Prop | None:
+    for prop in _walk(props):
+        if prop.name == name and prop.type == "ArrayProperty" and prop.children:
+            return prop
+    return None
+
+
+def _find(props: list[Prop], name: str, type_name: str) -> Prop | None:
+    for prop in _walk(props):
+        if prop.name == name and prop.type == type_name:
+            return prop
+    return None
+
+
+def _int_at(data: bytes, prop: Prop) -> int:
+    return struct.unpack_from("<i", data, prop.value_at)[0]
+
+
+def _str_of(data: bytes, props: list[Prop], name: str) -> str:
+    for prop in props:
+        if prop.name == name and prop.type == "StrProperty":
+            return _fstring(data, prop.value_at)[0]
+    return ""
+
+
+# --------------------------------------------------------------------------
+# the save file
+# --------------------------------------------------------------------------
+
+@dataclass
+class CharacterProgress:
+    character_id: str    # "C059"
+    name: str            # "Aaron Gordon"
+    experience: int
+    offset: int          # where the int32 sits in the file
+
+    def level(self, thresholds=DEFAULT_LEVEL_XP) -> int:
+        return level_of(self.experience, thresholds)
+
+
+class SaveFile:
+    """A parsed save, with in-place patching of the XP integers."""
+
+    def __init__(self, data: bytes, path: str | os.PathLike | None = None):
+        self.path = Path(path) if path else None
+        self.data = bytearray(data)
+        self.dirty = False
+
+        props, _ = _read_properties(self.data, _read_header(self.data))
+        self._props = props
+
+        self.characters: list[CharacterProgress] = []
+        array = _find_struct_array(props, CHARACTER_ARRAY)
+        if array is not None:
+            for element in array.children:
+                xp = next((p for p in element
+                           if p.name == EXPERIENCE and p.type == "IntProperty"), None)
+                if xp is None:
+                    continue
+                self.characters.append(CharacterProgress(
+                    character_id=_str_of(self.data, element, CHARACTER_ID),
+                    name=_str_of(self.data, element, CHARACTER_NAME),
+                    experience=_int_at(self.data, xp),
+                    offset=xp.value_at))
+        self.by_id = {c.character_id: c for c in self.characters if c.character_id}
+
+        user = _find(props, PLAYER_EXPERIENCE, "IntProperty")
+        self.player_experience = _int_at(self.data, user) if user else 0
+        self._player_experience_at = user.value_at if user else -1
+
+    # ------------------------------------------------------------- reading
+
+    def __len__(self) -> int:
+        return len(self.characters)
+
+    def experience_of(self, character_id: str) -> int | None:
+        entry = self.by_id.get(character_id)
+        return None if entry is None else entry.experience
+
+    def experience_map(self) -> dict[str, int]:
+        return {c.character_id: c.experience for c in self.characters if c.character_id}
+
+    # ------------------------------------------------------------- editing
+
+    def set_experience(self, character_id: str, value: int) -> bool:
+        """Set one character's XP. False when the save does not list them."""
+        entry = self.by_id.get(character_id)
+        if entry is None:
+            return False
+        value = max(0, int(value))
+        if value == entry.experience:
+            return False
+        struct.pack_into("<i", self.data, entry.offset, value)
+        entry.experience = value
+        self.dirty = True
+        return True
+
+    def set_player_experience(self, value: int) -> bool:
+        if self._player_experience_at < 0:
+            return False
+        value = max(0, int(value))
+        if value == self.player_experience:
+            return False
+        struct.pack_into("<i", self.data, self._player_experience_at, value)
+        self.player_experience = value
+        self.dirty = True
+        return True
+
+    def set_all_experience(self, value: int, character_ids=None) -> int:
+        """Set XP for every listed character. Returns how many changed."""
+        ids = list(self.by_id) if character_ids is None else list(character_ids)
+        return sum(1 for cid in ids if self.set_experience(cid, value))
+
+    # -------------------------------------------------------------- saving
+
+    def write(self, path: str | os.PathLike | None = None,
+              backup_dir: str | os.PathLike | None = None) -> Path:
+        """Write the save back, copying the current file aside first."""
+        target = Path(path) if path else self.path
+        if target is None:
+            raise SaveError("no save file path to write to")
+        if backup_dir and target.is_file():
+            backup(target, backup_dir)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(target.suffix + ".tmp")
+        tmp.write_bytes(bytes(self.data))
+        os.replace(tmp, target)
+        self.dirty = False
+        return target
+
+
+def backup(save_path: str | os.PathLike, backup_dir: str | os.PathLike) -> Path:
+    """Copy a save aside as `NBAPlaygrounds-<timestamp>.sav`."""
+    save_path = Path(save_path)
+    folder = Path(backup_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    target = folder / f"{save_path.stem}-{stamp}.sav"
+    if target.exists():                              # two writes in one second
+        target = folder / f"{save_path.stem}-{stamp}-{int(time.time() * 1000) % 1000}.sav"
+    shutil.copy2(save_path, target)
+    return target
+
+
+def save_dir() -> Path:
+    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~/AppData/Local")
+    return Path(base) / SAVE_DIR
+
+
+def find_save() -> Path | None:
+    """The user's save file, or None when the game has never been run."""
+    path = save_dir() / SAVE_NAME
+    return path if path.is_file() else None
+
+
+def load(path: str | os.PathLike | None = None) -> SaveFile:
+    """Parse the save at `path`, or the one in the user's profile."""
+    resolved = Path(path) if path else find_save()
+    if resolved is None or not Path(resolved).is_file():
+        raise SaveError(
+            "No NBA Playgrounds save file was found.\n\n"
+            f"Expected: {save_dir() / SAVE_NAME}\n\n"
+            "Play a game once so the game creates it.")
+    return SaveFile(Path(resolved).read_bytes(), resolved)
