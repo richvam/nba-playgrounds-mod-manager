@@ -10,6 +10,7 @@ The host app supplies `worker`, `manager`, `set_status()` and `report_error()`.
 from __future__ import annotations
 
 import tkinter as tk
+from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from nbapg import roster, savegame
@@ -489,6 +490,23 @@ class RosterTab(ttk.Frame):
         xp_box = ttk.LabelFrame(right, text="XP and level (save game)", padding=6)
         xp_box.pack(side="top", fill="x", pady=(8, 0))
 
+        # Which save file all of this reads and writes. The game keeps one in
+        # the user's profile, but a second one - a copy from another PC, a
+        # backup, another Windows account's - is edited by pointing here.
+        picker = ttk.Frame(xp_box)
+        picker.pack(fill="x", pady=(0, 6))
+        ttk.Label(picker, text="Save file").pack(side="left")
+        self.btn_save_default = ttk.Button(picker, text="Use default", width=11,
+                                           command=self._use_default_save)
+        self.btn_save_default.pack(side="right", padx=(4, 0))
+        self.btn_save_pick = ttk.Button(picker, text="Change...", width=10,
+                                        command=self._choose_save)
+        self.btn_save_pick.pack(side="right")
+        self.save_path_var = tk.StringVar(value="-")
+        self.save_path_label = ttk.Label(picker, textvariable=self.save_path_var,
+                                         foreground="#444", anchor="w")
+        self.save_path_label.pack(side="left", fill="x", expand=True, padx=(6, 6))
+
         line = ttk.Frame(xp_box)
         line.pack(fill="x")
         ttk.Label(line, text="XP").pack(side="left")
@@ -592,7 +610,12 @@ class RosterTab(ttk.Frame):
         have_save = enabled and bool(self.experience)
         for btn in (self.btn_xp_all, self.btn_xp_set_all):
             btn.configure(state="normal" if have_save else "disabled")
-        self.btn_xp_restore.configure(state="normal" if enabled else "disabled")
+        for btn in (self.btn_xp_restore, self.btn_save_pick):
+            btn.configure(state="normal" if enabled else "disabled")
+        if enabled:
+            self._refresh_save_path()                 # also sets "Use default"
+        else:
+            self.btn_save_default.configure(state="disabled")
 
     # --------------------------------------------------------------- load
 
@@ -1019,6 +1042,84 @@ class RosterTab(ttk.Frame):
             self.app.set_status("Save file restored from backup.")
 
         self.app.worker.submit(work, done, self.app.report_error)
+
+    # ----------------------------------------------------------- save file
+
+    def _refresh_save_path(self):
+        """Show which save file is being edited, and how it was chosen."""
+        manager = self.app.manager
+        if manager is None:
+            self.save_path_var.set("-")
+            return
+        path = manager.configured_save_path
+        text = str(path) if path else "none"
+        if len(text) > 46:                              # keep the row one line
+            text = "..." + text[-43:]
+        if manager.using_default_save:
+            text += "  (default)"
+        elif path is not None and not path.is_file():
+            text += "  (missing)"
+        self.save_path_var.set(text)
+        self.btn_save_default.configure(
+            state="disabled" if manager.using_default_save else "normal")
+
+    def _switch_save(self, path, status: str):
+        """Point the app at `path` (None for the default) and reload the XP."""
+        manager = self.app.manager
+        if manager is None:
+            return
+        try:
+            manager.set_save_path(path)
+        except savegame.SaveError as exc:
+            messagebox.showerror("Save file", str(exc))
+            return
+        except Exception as exc:
+            messagebox.showerror("Save file", f"That file could not be read: {exc}")
+            return
+        self._refresh_save_path()
+        self._reload_save(status)
+
+    def _reload_save(self, status: str):
+        """Re-read the current save file on the worker and refresh the tab."""
+        manager = self.app.manager
+        if manager is None:
+            return
+
+        def done(result):
+            self.experience, self.thresholds, self.save_note = result
+            self._populate()
+            self._show_xp(self.current)
+            self._set_roster_tools_enabled(True)
+            self._refresh_save_path()
+            self.app.set_status(status)
+
+        self.app.worker.submit(lambda: self._read_save(manager), done,
+                               self.app.report_error)
+
+    def _choose_save(self):
+        """Pick any NBA Playgrounds save file, wherever it is kept."""
+        manager = self.app.manager
+        if manager is None:
+            return
+        current = manager.configured_save_path
+        start = current.parent if current else savegame.save_dir()
+        path = filedialog.askopenfilename(
+            title="Choose a save file to edit",
+            initialdir=str(start if Path(start).is_dir() else Path.home()),
+            filetypes=[("Save files", "*.sav"), ("All files", "*.*")])
+        if not path:
+            return
+        if not savegame.looks_like_save(path):
+            messagebox.showerror(
+                "Save file",
+                f"{Path(path).name} is not an Unreal save file.\n\n"
+                "NBA Playgrounds saves are named NBAPlaygrounds.sav and start "
+                'with "GVAS".')
+            return
+        self._switch_save(path, f"Editing {Path(path).name}.")
+
+    def _use_default_save(self):
+        self._switch_save(None, "Back to the game's own save file.")
 
     # ------------------------------------------------------------ actions
 

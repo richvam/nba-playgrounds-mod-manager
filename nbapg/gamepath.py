@@ -198,3 +198,28 @@ def remember_game_root(game_root: str | os.PathLike) -> None:
     cfg = load_config()
     cfg["game_root"] = str(Path(game_root).resolve())
     save_config(cfg)
+
+
+# --------------------------------------------------------------------------
+# save file
+# --------------------------------------------------------------------------
+#
+# The game keeps one save in the user's profile, but people hold several -
+# a backup taken before an experiment, a copy from another machine, a second
+# Windows account's. The app therefore remembers whichever one the user last
+# pointed it at, and falls back to the profile's own when nothing is set.
+
+def remembered_save_path() -> Path | None:
+    """The save file the user chose, or None to use the default location."""
+    saved = load_config().get("save_path")
+    return Path(saved) if saved else None
+
+
+def remember_save_path(save_path: str | os.PathLike | None) -> None:
+    """Remember a save file. `None` goes back to the default location."""
+    cfg = load_config()
+    if save_path is None:
+        cfg.pop("save_path", None)
+    else:
+        cfg["save_path"] = str(Path(save_path).resolve())
+    save_config(cfg)

@@ -87,7 +87,8 @@ class ModManagerError(RuntimeError):
 
 
 class ModManager:
-    def __init__(self, game_root: str | os.PathLike, pak_name: str | None = None):
+    def __init__(self, game_root: str | os.PathLike, pak_name: str | None = None,
+                 save_path: str | os.PathLike | None = None):
         """`pak_name` overrides the override-pak file name.
 
         The mod store can be redirected with LOCALAPPDATA, but the pak itself
@@ -123,6 +124,10 @@ class ModManager:
         self._lowercase_assets: dict[str, str] | None = None
         self._mesh_cache: tuple[tuple[str, bool], mesh.MeshAsset] | None = None
         self._save: savegame.SaveFile | None = None
+        # An explicit save file wins; otherwise use whichever one the user
+        # last chose, and fall back to the game's own when there is none.
+        self._save_path: Path | None = (
+            Path(save_path).resolve() if save_path else gamepath.remembered_save_path())
         self._level_xp: tuple[int, int, int] | None = None
         self.state_ok = True
         self.state_was_broken = False
@@ -739,18 +744,56 @@ class ModManager:
             self._level_xp = savegame.level_thresholds(silver, gold)
         return self._level_xp
 
+    # ------------------------------------------------------------ save file
+    #
+    # The game writes one save into the user's profile, but people keep more
+    # than one - a copy taken before an experiment, a save from another PC, a
+    # second Windows account's. `save_path` is therefore a setting: point it
+    # anywhere and every XP read, write, backup and restore follows it. The
+    # choice is remembered between runs, and clearing it goes back to the
+    # profile's own save.
+
     @property
-    def save_path(self):
-        return savegame.find_save()
+    def configured_save_path(self) -> Path | None:
+        """The save file the app is pointed at, whether or not it exists."""
+        if self._save_path is not None:
+            return self._save_path
+        return savegame.save_dir() / savegame.SAVE_NAME
+
+    @property
+    def save_path(self) -> Path | None:
+        """The save file being edited, or None when it is not there."""
+        path = self.configured_save_path
+        return path if path is not None and path.is_file() else None
+
+    @property
+    def using_default_save(self) -> bool:
+        return self._save_path is None
+
+    def set_save_path(self, path: str | os.PathLike | None,
+                      remember: bool = True) -> Path | None:
+        """Point the app at another save file. `None` restores the default.
+
+        The file is parsed before it is accepted, so a wrong pick fails here
+        rather than half way through a write.
+        """
+        chosen = Path(path).resolve() if path else None
+        if chosen is not None:
+            savegame.load(chosen)                    # raises SaveError if it is not one
+        self._save_path = chosen
+        self._save = None
+        if remember:
+            gamepath.remember_save_path(chosen)
+        return chosen
 
     def save_game(self, reload: bool = False) -> savegame.SaveFile:
-        """The user's parsed save file. Raises SaveError when there is none."""
+        """The parsed save file. Raises SaveError when there is none."""
         if self._save is None or reload:
-            self._save = savegame.load()
+            self._save = savegame.load(self._save_path)
         return self._save
 
     def has_save_game(self) -> bool:
-        return savegame.find_save() is not None
+        return self.save_path is not None
 
     def character_experience(self) -> dict[str, int]:
         """`{"C059": 200, ...}`, empty when there is no save file."""
@@ -798,7 +841,9 @@ class ModManager:
         source = Path(backup_path)
         if not source.is_file():
             raise ModManagerError(f"{source} is not a save backup")
-        target = savegame.save_dir() / savegame.SAVE_NAME
+        target = self.configured_save_path
+        if target is None:
+            raise ModManagerError("there is no save file to restore over")
         if target.is_file():
             savegame.backup(target, self.save_backups_dir)
         target.parent.mkdir(parents=True, exist_ok=True)

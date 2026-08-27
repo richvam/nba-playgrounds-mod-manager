@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from nbapg import savegame
+from nbapg import gamepath, savegame
 
 FAILURES: list[str] = []
 
@@ -157,8 +157,11 @@ def check_real_save(tmp: Path) -> None:
     check("ids look like the assets' UID",
           all(c.character_id.startswith("C") for c in save.characters))
 
+    # Anything but what this character already has - a save from someone who
+    # has used "Max all players' XP" is already sitting at the gold total.
     sample = save.characters[0]
-    save.set_experience(sample.character_id, 1600)
+    target = 1600 if sample.experience != 1600 else 123
+    save.set_experience(sample.character_id, target)
     save.write(backup_dir=tmp / "backups")
     check("a backup was taken",
           len(list((tmp / "backups").glob("*.sav"))) == 1)
@@ -166,7 +169,7 @@ def check_real_save(tmp: Path) -> None:
           next((tmp / "backups").glob("*.sav")).read_bytes() == original)
 
     again = savegame.load(copy)
-    check("the edit is in the file", again.experience_of(sample.character_id) == 1600)
+    check("the edit is in the file", again.experience_of(sample.character_id) == target)
     check("the file is the same size", copy.stat().st_size == len(original))
     differing = sum(a != b for a, b in zip(original, copy.read_bytes()))
     check("only that one integer changed", 0 < differing <= 4, f"{differing} bytes")
@@ -190,11 +193,74 @@ def check_real_save(tmp: Path) -> None:
             os.environ["LOCALAPPDATA"] = old
 
 
+def check_save_choice(tmp: Path) -> None:
+    """A save anywhere on disk can be edited, and the choice is remembered."""
+    print("\nchoosing which save file to edit")
+    profile = tmp / "choice" / "profile"
+    (profile / savegame.SAVE_DIR).mkdir(parents=True)
+    default = profile / savegame.SAVE_DIR / savegame.SAVE_NAME
+    default.write_bytes(synthetic_save([("C001", "One", 0)]))
+
+    elsewhere = tmp / "choice" / "from another PC"
+    elsewhere.mkdir(parents=True)
+    other = elsewhere / "NBAPlaygrounds.sav"
+    other.write_bytes(synthetic_save([("C001", "One", 5), ("C002", "Two", 5)]))
+
+    not_a_save = tmp / "choice" / "notes.txt"
+    not_a_save.write_text("hello", encoding="utf-8")
+
+    check("a save is recognised by its magic", savegame.looks_like_save(other))
+    check("anything else is not", not savegame.looks_like_save(not_a_save))
+    check("a missing file is not", not savegame.looks_like_save(tmp / "nope.sav"))
+
+    save = savegame.load(other)
+    check("a save outside the profile loads", len(save) == 2, f"{len(save)} characters")
+    check("it knows where it came from", save.path == other)
+
+    save.set_all_experience(1600)
+    save.write(backup_dir=tmp / "choice" / "backups")
+    check("the chosen save is the one written",
+          savegame.load(other).characters[0].experience == 1600)
+    check("the default save is left alone",
+          savegame.load(default).characters[0].experience == 0)
+    check("its backup went to the app's folder",
+          len(list((tmp / "choice" / "backups").glob("*.sav"))) == 1)
+
+    missing = savegame.load(other).path
+    other.unlink()
+    try:
+        savegame.load(missing)
+        check("a save that has gone is reported", False)
+    except savegame.SaveError as exc:
+        check("a save that has gone is reported", "no longer there" in str(exc),
+              str(exc).splitlines()[0])
+
+    # The choice is stored in the app's config, which follows LOCALAPPDATA.
+    old = os.environ.get("LOCALAPPDATA")
+    os.environ["LOCALAPPDATA"] = str(tmp / "choice" / "appdata")
+    try:
+        check("nothing is remembered to begin with",
+              gamepath.remembered_save_path() is None)
+        gamepath.remember_save_path(default)
+        check("the chosen save is remembered across runs",
+              gamepath.remembered_save_path() == default.resolve(),
+              str(gamepath.remembered_save_path()))
+        gamepath.remember_save_path(None)
+        check("clearing it goes back to the default",
+              gamepath.remembered_save_path() is None)
+    finally:
+        if old is None:
+            os.environ.pop("LOCALAPPDATA", None)
+        else:
+            os.environ["LOCALAPPDATA"] = old
+
+
 def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="nbapg-save-"))
     try:
         check_levels()
         check_synthetic()
+        check_save_choice(tmp)
         check_real_save(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
