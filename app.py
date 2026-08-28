@@ -36,6 +36,7 @@ from nbapg import APP_NAME, __version__, catalog, gamepath, modmanager
 from ui_audio import AudioTab
 from ui_models import ModelsTab
 from ui_roster import RosterTab
+from ui_sliders import SlidersTab
 
 CHECK = "✓"
 PREVIEW_MIN = 360
@@ -173,6 +174,9 @@ class App(tk.Tk):
 
         self.roster_tab = RosterTab(self.notebook, self)
         self.notebook.add(self.roster_tab, text="  Roster  ")
+
+        self.sliders_tab = SlidersTab(self.notebook, self)
+        self.notebook.add(self.sliders_tab, text="  Gameplay  ")
         self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
 
         # --- left: filters + table
@@ -298,6 +302,9 @@ class App(tk.Tk):
         tab = self.notebook.tab(self.notebook.select(), "text").strip()
         if tab == "Roster":
             self.roster_tab.load()
+        elif tab == "Gameplay":
+            self.audio_tab._stop()
+            self.sliders_tab.load()
         elif tab == "Audio":
             self.audio_tab.load()
         elif tab == "Models":
@@ -355,6 +362,7 @@ class App(tk.Tk):
             self.roster_tab.invalidate()
             self.audio_tab.invalidate()
             self.models_tab.invalidate()
+            self.sliders_tab.invalidate()
             self._report_startup_repairs(manager)
             self._load_index()
 

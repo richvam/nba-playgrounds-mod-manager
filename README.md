@@ -5,8 +5,9 @@
 [![Platform: Windows](https://img.shields.io/badge/platform-Windows-lightgrey.svg)](#requirements)
 
 A desktop app for modding **NBA Playgrounds** (Unreal Engine 4.14, Steam app
-`545270`): swap textures, replace sounds, view and replace the 3D models, and
-edit the roster's ratings, heights and weights.
+`545270`): swap textures, replace sounds, view and replace the 3D models, edit
+the roster's ratings, heights and weights, and tune how the game plays with a
+2K-style gameplay slider screen.
 
 It reads the game's `.pak` archives directly and ships every change as a small
 override pak. **The shipped 11 GB paks are never modified**, so restoring an
@@ -80,7 +81,28 @@ original is instant and needs no backup.
 - **Mod column** shows a `✓` next to every edited player.
 - **Restore** one player or every edited player, leaving texture mods alone.
 
-All four share one override pak, and the game folder is **auto-detected** with
+### Gameplay sliders
+
+- **178 sliders across 14 categories**, covering every gameplay number the game
+  keeps in its data: CPU shot selection and shot success, on-fire behaviour,
+  passing and dribbling, blocks and steals, pushes and elbows, rebounding,
+  defensive positioning, tempo and strategy, plus the global movement, block and
+  rebound reach, ball physics, shot-meter and Crazy Event tuning.
+- **Difficulty presets with 2K naming** — Rookie, Pro, All-Star, Superstar and
+  Hall of Fame. Pick one as a starting point, then adjust individual sliders
+  from there. Nothing is invented: the middle three *are* the game's shipped
+  Easy, Normal and Hard CPU configs, and the outer two continue the same line.
+- **Apply to Game / Restore Stock** — one button writes the set into the game,
+  the other drops it and puts the shipped tuning back.
+- **Save Set / Load Set** — keep your own slider combinations, reload them
+  later, or send the file to a friend running the mod manager.
+- **Search across every category**, reset a single slider or a whole category,
+  and see at a glance which sliders you have moved off the preset and how many
+  changes are still unapplied.
+- Optionally **apply to the tournament AI** as well, not just the three
+  difficulty settings.
+
+All five share one override pak, and the game folder is **auto-detected** with
 manual selection as a fallback.
 
 ![Audio tab](docs/audio.png)
@@ -359,6 +381,49 @@ inherits. In practice **84% of all player/field combinations are directly
 editable**: 78 players expose all 40 fields and 294 expose at least 30. For a
 player whose height is locked, edit the base player they inherit from.
 
+## Tuning gameplay
+
+Open the **Gameplay** tab.
+
+1. Pick a **difficulty preset** — Rookie, Pro, All-Star, Superstar or Hall of
+   Fame — and press **Load preset**. That fills all 178 sliders with a coherent
+   starting point. All-Star is the game's stock tuning.
+2. Choose a category on the left, or type in **Find** to search every category
+   at once, and drag a slider or type an exact number next to it.
+3. Anything you move off the preset turns orange and shows what it was. **Reset**
+   puts one slider back; **Reset this category** puts the visible ones back.
+4. Press **Apply to Game**. Restart the game if it is running.
+
+The set is written into all three of the game's difficulty configs, so the
+Easy/Normal/Hard buttons on the Customize Match screen no longer change how the
+CPU plays — your sliders do. Tick **Also apply to tournament AI** to cover the
+52 tournament round configs too; leave it off and tournaments keep their own
+shipped difficulty ramp.
+
+**Restore Stock** drops the set and puts the game's own tuning back. Your values
+stay on screen, so you can put them back with one more press of Apply.
+
+**Save Set** writes a small `.json` holding every slider value. **Load Set**
+reads one back. The file is plain text and portable, so it is the thing to send
+someone who wants to play with your tuning. A set saved by a newer version still
+loads here — anything this version does not recognise is reported and skipped.
+
+### What the sliders reach
+
+| Group | What it changes |
+|---|---|
+| The nine **CPU** categories | The computer opponent only — 113 of the 114 properties in the game's AI configs |
+| Movement & Stamina | Every player on the court, yours included |
+| Blocks & Rebounds - Reach | Both sides |
+| Ball Physics | The ball itself |
+| Shot Meter & Scoring Rules | Both sides — including the width of the perfect-release window |
+| Crazy Events | The event economy for both sides |
+
+Two of the shipped values are worth knowing about before you drag them.
+`AirControl` and `GravityScale` are both zero: the game drives jumps by
+animation rather than by physics, so raising them changes how every jump in the
+game lands. Restore Stock puts them back.
+
 ## Where things are stored
 
 | What | Where |
@@ -372,6 +437,7 @@ player whose height is locked, edit the base player they inherit from.
 | Model index cache | `%LOCALAPPDATA%\NBAPlaygroundsModManager\mesh_index.json` |
 | Game folder, and the save file you chose | `%LOCALAPPDATA%\NBAPlaygroundsModManager\config.json` |
 | Save backups taken before an XP edit | `%LOCALAPPDATA%\NBAPlaygroundsModManager\savegames\` |
+| The applied gameplay slider set | `…\mods\sliders.json` |
 
 The **Open mods folder** button opens that folder.
 
@@ -436,6 +502,31 @@ one byte left, so `Weight` decodes as 56320 rather than 220.
 
 Values are compared as float32, not as doubles. A stored `66.8` reads back as
 `66.80000305`, so a double comparison would report untouched fields as edited.
+
+**Gameplay sliders.** The game's play-balance is data, not code, which is the
+only reason a slider screen is possible at all. `Characters/AI/AIConfig_*.uasset`
+holds 56 instances of the native `NBAIConfig` class, each a flat list of 114
+tagged properties - block and steal frequency, marking distances, how long the
+CPU holds the ball, the probability it sinks each kind of shot. Three of them
+(`Easy`, `Normal`, `Hard`) back the difficulty buttons on the Customize Match
+screen and 52 more drive the tournament rounds. Four further assets hold the
+global numbers: `NBCharacter` (block and rebound reach, jump, friction),
+`Ball` (rim and wall bounce), `NBBasket_01` (the rebound area) and
+`NBDefaultContent` (the shot-meter perfect window and the Crazy Event economy).
+
+`nbapg/sliders.py` exposes 113 of the 114 CPU properties - `Level` is left
+alone, since it names which config the file is rather than how the CPU plays -
+alongside 62 global ones. One detail shapes the whole module: a cooked package
+only serialises properties that *differ* from the native class default, so a
+given config can simply be missing one. `AIConfig_Easy` has no
+`PushProbabilities` at all, and its value is recorded nowhere in the file. The
+only way to set it is to append a new tagged property before the list's
+terminating `None` and let the package be rebuilt around it.
+
+The five difficulty presets are derived rather than authored: Rookie, All-Star
+and Superstar are the shipped Easy, Normal and Hard configs verbatim, Pro is the
+midpoint of the first two, and Hall of Fame continues the Normal-to-Hard gap one
+step further and clamps to each slider's range.
 
 **Rewriting packages.** Numbers are fixed-width, but a name, a piece of trivia
 or a team reference is not, so those edits resize the export and can need new
@@ -595,6 +686,16 @@ edits reading back through the pak, lossless JSON and CSV export/import,
 copy-between-players and apply-to-all.
 
 ```bash
+python tests/test_sliders.py
+```
+
+Checks that every slider names a real property and that every CPU property is
+exposed, that the five presets match the game's own Easy/Normal/Hard data, that
+a rebuilt config round-trips and correctly gains a property the shipped asset
+omitted, that slider sets save and reload, and that apply/restore leaves the
+install byte-for-byte as it found it.
+
+```bash
 python tests/test_savegame.py
 ```
 
@@ -721,11 +822,28 @@ diagnose. Worth knowing if mods behave oddly.
   whose material this app cannot follow — an effect, a shader with no diffuse
   parameter — is drawn untextured rather than not drawn.
 - Meshes are drawn in their reference pose. There is no animation playback.
+- Applying a slider set writes the same values into all three difficulty
+  configs, so the Easy/Normal/Hard buttons on the Customize Match screen stop
+  making a difference. That is the point of a slider system — it overrides the
+  preset — but it does mean **Restore Stock** is how you get the three
+  difficulties back, not the in-game button.
+- The CPU sliders only reach the computer opponent. Your own player's ratings
+  live in the roster, not here; the Movement, Reach, Ball Physics, Shot Meter
+  and Crazy Event categories are global and change both sides at once.
+- Each slider's minimum and maximum are this app's judgement, not the game's.
+  UE4 records no range for these properties, so the limits are set wide enough
+  to be useful and narrow enough to stay sane. The shipped value is always
+  inside its range, and Restore Stock always works.
+- `Level` is the one CPU property left uneditable: it identifies which config a
+  file is rather than describing how the CPU plays, and rewriting it would make
+  two configs claim to be the same difficulty.
 - Mods were verified structurally — the override pak parses, resolves ahead of
   the shipped paks, and reads back with exactly the intended texture data,
-  attribute values and mesh geometry. Behaviour inside a running game was not
-  tested here, and that goes double for replaced meshes: the engine is stricter
-  about geometry than it is about pixels.
+  attribute values, mesh geometry and slider values. Behaviour inside a running
+  game was not tested here. That goes double for replaced meshes, where the
+  engine is stricter about geometry than it is about pixels, and it is worth
+  keeping in mind for the two physics sliders (`AirControl`, `GravityScale`)
+  that the game ships at zero.
 - This title had online multiplayer. Client-side texture swaps do not normally
   affect gameplay, but the publisher's terms may still treat a modified client
   as a violation. Use mods offline if that matters to you.
