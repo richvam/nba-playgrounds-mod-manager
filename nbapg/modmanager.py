@@ -23,14 +23,15 @@ from typing import Callable
 from PIL import Image
 
 from . import (audio, catalog, gamepath, material, mesh, meshbuild,
-               meshexport, meshimport, meshindex, roster, savegame, uasset,
-               upackage, upak)
+               meshexport, meshimport, meshindex, roster, savegame, sliders,
+               uasset, upackage, upak)
 
 
 TEXTURE = "texture"
 ROSTER = "roster"
 AUDIO = "audio"
 MESH = "mesh"
+SLIDERS = "sliders"
 
 # Holds the XP awarded per match and the two character level thresholds.
 DEFAULT_CONTENT_ASSET = "NBAPlaygrounds/Content/NBDefaultContent.uasset"
@@ -124,6 +125,10 @@ class ModManager:
         self._lowercase_assets: dict[str, str] | None = None
         self._mesh_cache: tuple[tuple[str, bool], mesh.MeshAsset] | None = None
         self._save: savegame.SaveFile | None = None
+        self._sliders: dict[str, float] = {}
+        self._slider_preset = ""
+        self._slider_tournaments = False
+        self._slider_presets: dict[str, dict[str, float]] | None = None
         # An explicit save file wins; otherwise use whichever one the user
         # last chose, and fall back to the game's own when there is none.
         self._save_path: Path | None = (
@@ -136,6 +141,7 @@ class ModManager:
         self.startup_notes: list[str] = []
         self._load_state()
         self._load_audio_state()
+        self._load_slider_state()
         self._reconcile()
 
     # ------------------------------------------------------- startup repair
@@ -220,6 +226,13 @@ class ModManager:
         """Work out what kind of mod a stored file is, by parsing it."""
         applied_at = path.stat().st_mtime if path.exists() else time.time()
         label = asset.rsplit("/", 1)[-1].removesuffix(".uasset")
+
+        # Slider mods are recognised by which asset they replace: an AI config
+        # or one of the four gameplay assets is never modded for any other
+        # reason, and parsing tells the kinds apart no better than the path.
+        if sliders.is_slider_asset(asset):
+            return ModRecord(asset=asset, applied_at=applied_at, kind=SLIDERS,
+                             label=label, pixel_format=self._slider_preset)
 
         clip = audio.parse_soundwave(data, asset)
         if clip is not None:
@@ -1101,7 +1114,152 @@ class ModManager:
             "total": len(rows),
         }
 
-    # -------------------------------------------------------------- restore
+    # -------------------------------------------------------------- sliders
+    #
+    # A slider set is one thing the user tunes, but it lands in up to 59
+    # separate assets. The set itself therefore lives in its own file and the
+    # rebuilt assets are ordinary mods, so the pak builder, the recovery pass
+    # and "Restore All" all keep working without knowing what a slider is.
+
+    @property
+    def _slider_state_path(self) -> Path:
+        return self.data_dir / "mods" / "sliders.json"
+
+    def _load_slider_state(self) -> None:
+        try:
+            blob = json.loads(self._slider_state_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        values = blob.get("values")
+        if not isinstance(values, dict):
+            return
+        self._sliders = {k: float(v) for k, v in values.items()
+                         if k in sliders.ALL_SLIDERS and isinstance(v, (int, float))}
+        self._slider_preset = str(blob.get("preset") or "")
+        self._slider_tournaments = bool(blob.get("tournaments"))
+
+    def _save_slider_state(self) -> None:
+        if not self._sliders:
+            try:
+                self._slider_state_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return
+        blob = {
+            "values": self._sliders,
+            "preset": self._slider_preset,
+            "tournaments": self._slider_tournaments,
+        }
+        tmp = self._slider_state_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(blob, indent=2), encoding="utf-8")
+        os.replace(tmp, self._slider_state_path)
+
+    @property
+    def slider_mod_count(self) -> int:
+        return sum(1 for m in self._mods.values() if m.kind == SLIDERS)
+
+    @property
+    def sliders_active(self) -> bool:
+        return self.slider_mod_count > 0
+
+    @property
+    def slider_preset(self) -> str:
+        return self._slider_preset
+
+    @property
+    def slider_tournaments(self) -> bool:
+        return self._slider_tournaments
+
+    def slider_presets(self) -> dict[str, dict[str, float]]:
+        """The five difficulty tiers, derived from the game's shipped data."""
+        if self._slider_presets is None:
+            self._slider_presets = sliders.presets(self.read_original)
+        return self._slider_presets
+
+    def slider_stock(self) -> dict[str, float]:
+        """What the sliders read with no mods applied."""
+        return self.slider_presets()[sliders.DEFAULT_PRESET]
+
+    def slider_values(self) -> dict[str, float]:
+        """The working set: the applied one, or the stock starting point.
+
+        The stored set is authoritative when there is one. When there is not -
+        a fresh install, or a state file lost between runs - the values are
+        read back out of the assets the game will actually load, so what the
+        screen shows is always what is installed.
+        """
+        if self._sliders:
+            return dict(self._sliders)
+        if self.sliders_active:
+            try:
+                return sliders.read_current(self.read_effective)
+            except Exception:
+                pass
+        return dict(self.slider_stock())
+
+    def slider_targets(self, tournaments: bool) -> list[str]:
+        """Which AI configs a set is written into."""
+        targets = list(sliders.DIFFICULTY_ASSETS)
+        if tournaments:
+            targets += sliders.tournament_assets(self.archive.names())
+        return targets
+
+    def apply_sliders(self, values: dict[str, float], preset: str = "",
+                      tournaments: bool = False, apply: bool = True) -> int:
+        """Write a slider set into the game. Returns the asset count.
+
+        Every asset is rebuilt from the shipped original, never from a previous
+        slider mod, so applying twice is the same as applying once.
+        """
+        clean = {k: sliders.clamp(sliders.ALL_SLIDERS[k], v)
+                 for k, v in values.items() if k in sliders.ALL_SLIDERS}
+        if not clean:
+            raise ModManagerError("no slider values to apply")
+
+        try:
+            built = sliders.build_assets(self.read_original, clean,
+                                         self.slider_targets(tournaments))
+        except (sliders.SliderError, upackage.PackageError, ValueError) as exc:
+            raise ModManagerError(f"could not build the slider mods: {exc}") from exc
+
+        # Drop slider assets this set no longer touches before writing the
+        # new ones, so switching from a tournament-wide set to a narrow one
+        # does not leave the old files behind.
+        for asset in [a for a in self._mods
+                      if self._mods[a].kind == SLIDERS and a not in built]:
+            self.restore(asset, apply=False)
+
+        now = time.time()
+        for asset, data in built.items():
+            self._mod_file(asset).write_bytes(data)
+            self._mods[asset] = ModRecord(
+                asset=asset, applied_at=now, kind=SLIDERS,
+                label=asset.rsplit("/", 1)[-1].removesuffix(".uasset"),
+                pixel_format=preset)
+
+        self._sliders = clean
+        self._slider_preset = preset
+        self._slider_tournaments = bool(tournaments)
+        self._save_slider_state()
+        self._save_state()
+        self._level_xp = None      # NBDefaultContent may have been rewritten
+        if apply:
+            self.rebuild_mod_pak()
+        return len(built)
+
+    def restore_sliders(self, apply: bool = True) -> int:
+        """Drop every slider mod and forget the set. Returns the count."""
+        assets = [a for a, m in self._mods.items() if m.kind == SLIDERS]
+        for asset in assets:
+            self.restore(asset, apply=False)
+        self._sliders = {}
+        self._slider_preset = ""
+        self._slider_tournaments = False
+        self._save_slider_state()
+        self._level_xp = None
+        if apply:
+            self.rebuild_mod_pak()
+        return len(assets)
 
     # ---------------------------------------------------------------- audio
 
@@ -1550,6 +1708,11 @@ class ModManager:
         count = len(self._mods)
         for asset in list(self._mods):
             self.restore(asset, apply=False)
+        self._sliders = {}
+        self._slider_preset = ""
+        self._slider_tournaments = False
+        self._save_slider_state()
+        self._level_xp = None
         self.rebuild_mod_pak()
         return count
 
