@@ -1,0 +1,171 @@
+"""Home tab - what is active, a health check, Play, and Restore everything.
+
+Mods live in three places: the override pak (textures, audio, models, roster,
+sliders, campaign), the player's own Game.ini (rules, camera) and the save
+file (XP, unlocks). This page shows all three at once.
+
+The host app supplies `worker`, `manager`, `set_status()` and `report_error()`.
+"""
+
+from __future__ import annotations
+
+import tkinter as tk
+from tkinter import messagebox, ttk
+
+from nbapg import __version__, gamepath, updates
+
+OK_COLOUR = "#2e7d32"
+BAD_COLOUR = "#c62828"
+WARN_COLOUR = "#a06000"
+QUIET_COLOUR = "#888"
+
+KIND_LABELS = {
+    "texture": "texture(s)", "audio": "sound(s)", "mesh": "model(s)",
+    "roster": "player edit(s)", "roster_list": "roster list", "material": "material(s)",
+    "sliders": "slider asset(s)", "config": "config override", "campaign": "campaign asset(s)",
+}
+
+
+class HomeTab(ttk.Frame):
+    def __init__(self, parent, app):
+        super().__init__(parent, padding=14)
+        self.app = app
+
+        head = ttk.Frame(self)
+        head.pack(fill="x")
+        ttk.Label(head, text="NBA Playgrounds Mod Manager",
+                  font=("Segoe UI", 14, "bold")).pack(side="left")
+        ttk.Label(head, text=f"  v{__version__}", foreground=QUIET_COLOUR).pack(side="left")
+        self.update_label = ttk.Label(head, text="", foreground=WARN_COLOUR, cursor="hand2")
+        self.update_label.pack(side="right")
+        self.update_label.bind("<Button-1>", lambda e: self._open_release())
+        self.release_url = ""
+
+        self.running = ttk.Label(self, text="", foreground=WARN_COLOUR,
+                                 font=("Segoe UI", 10, "bold"))
+        self.running.pack(anchor="w", pady=(8, 0))
+
+        self.sections: dict[str, ttk.Label] = {}
+        for key, title in (("pak", "Mod pak"), ("config", "Game.ini (rules and camera)"),
+                           ("save", "Save file")):
+            box = ttk.LabelFrame(self, text=title, padding=8)
+            box.pack(fill="x", pady=(10, 0))
+            label = ttk.Label(box, text="...", wraplength=700, justify="left")
+            label.pack(anchor="w")
+            self.sections[key] = label
+
+        buttons = ttk.Frame(self)
+        buttons.pack(fill="x", pady=(14, 0))
+        ttk.Button(buttons, text="Play", command=self._play).pack(side="left")
+        ttk.Button(buttons, text="Refresh", command=self.load).pack(side="left", padx=6)
+        ttk.Button(buttons, text="Restore everything...",
+                   command=self._restore_everything).pack(side="left")
+        self._checked_update = False
+
+    # ------------------------------------------------------------- loading
+
+    def invalidate(self) -> None:
+        pass
+
+    def load(self) -> None:
+        manager = self.app.manager
+        self._show_running()
+        if not self._checked_update:
+            self._checked_update = True
+            self.app.worker.submit(updates.check, self._show_update, lambda *a: None)
+        if manager is None:
+            for label in self.sections.values():
+                label.configure(text="Pick the game folder first.", foreground=QUIET_COLOUR)
+            return
+        self.app.worker.submit(manager.overview, self._show, self.app.report_error)
+
+    def _show_running(self) -> None:
+        if gamepath.game_running():
+            self.running.configure(
+                text="The game is running. Changes are read when it starts - "
+                     "close it before applying, then press Play.")
+        else:
+            self.running.configure(text="")
+
+    def _show(self, o: dict) -> None:
+        mods = o["mods"]
+        if mods:
+            parts = ", ".join(f"{n} {KIND_LABELS.get(k, k)}" for k, n in sorted(mods.items()))
+            text = f"{sum(mods.values())} active: {parts}.\n"
+        else:
+            text = "No pak mods active.\n"
+        text += ("OK - " if o["pak_ok"] else "Problem - ") + o["pak_note"]
+        self.sections["pak"].configure(
+            text=text, foreground=OK_COLOUR if o["pak_ok"] else BAD_COLOUR)
+
+        lines = []
+        if o["rules"]:
+            lines.append("Rules: " + ", ".join(f"{k}={v}" for k, v in o["rules"].items()))
+        if o["camera"]:
+            lines.append(f"Camera: {len(o['camera'])} setting(s) changed")
+        self.sections["config"].configure(
+            text="\n".join(lines) or "Shipped rules and camera.", foreground="")
+
+        s = o["save"]
+        if s["error"]:
+            text, colour = f"Could not read the save: {s['error']}", BAD_COLOUR
+        elif not s["path"]:
+            text, colour = "No save found yet - play the game once.", QUIET_COLOUR
+        else:
+            text = f"{s['characters']} unlocked character(s) in {s['path']}."
+            colour = ""
+            if s["locked"]:
+                text += (f"\n{s['locked']} player(s) are not unlocked yet - "
+                         "Roster tab > Unlock all players.")
+                colour = WARN_COLOUR
+        self.sections["save"].configure(text=text, foreground=colour)
+
+    def _show_update(self, result) -> None:
+        if result and result.get("newer"):
+            self.release_url = result["url"]
+            self.update_label.configure(
+                text=f"Version {result['version']} is available - click to download")
+
+    # ------------------------------------------------------------- actions
+
+    def _open_release(self) -> None:
+        if self.release_url:
+            import webbrowser
+            webbrowser.open(self.release_url)
+
+    def _play(self) -> None:
+        if gamepath.game_running():
+            messagebox.showinfo("Play", "The game is already running.")
+            return
+        try:
+            gamepath.launch_game()
+            self.app.set_status("Starting NBA Playgrounds through Steam...")
+        except OSError as exc:
+            messagebox.showerror("Play", f"Could not start the game through Steam:\n{exc}")
+
+    def _restore_everything(self) -> None:
+        manager = self.app.manager
+        if manager is None:
+            return
+        if gamepath.game_running():
+            messagebox.showwarning("Restore everything", "Close the game first.")
+            return
+        if not messagebox.askyesno(
+                "Restore everything",
+                "Put back the game's own textures, audio, models, player edits, "
+                "sliders, campaign, rules and camera?\n\n"
+                "Added players and their own art are kept - removing a player the "
+                "save has seen crashes the game; remove them on the Roster tab. "
+                "Your save file is not touched."):
+            return
+
+        def done(result):
+            self.app.set_status(f"Restored {result['mods']} pak mod(s), kept "
+                                f"{result['kept']} for added players"
+                                + (", rules" if result["rules"] else "")
+                                + (", camera" if result["camera"] else "") + ".")
+            if hasattr(self.app, "refresh_all"):
+                self.app.refresh_all()
+            self.load()
+
+        self.app.worker.submit(manager.restore_everything, done, self.app.report_error)

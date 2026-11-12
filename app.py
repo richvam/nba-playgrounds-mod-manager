@@ -38,6 +38,7 @@ from ui_campaign import CampaignTab
 from ui_camera import CameraPage
 from ui_rules import RulesPage
 from ui_modes import ModesPage
+from ui_home import HomeTab
 from ui_models import ModelsTab
 from ui_pg2 import PG2Tab
 from ui_roster import RosterTab
@@ -167,6 +168,9 @@ class App(tk.Tk):
 
         self.notebook = ttk.Notebook(root)
         self.notebook.pack(fill="both", expand=True, pady=(8, 0))
+
+        self.home_tab = HomeTab(self.notebook, self)
+        self.notebook.add(self.home_tab, text="  Home  ")
 
         body = ttk.Frame(self.notebook, padding=8)
         self.notebook.add(body, text="  Textures  ")
@@ -320,9 +324,11 @@ class App(tk.Tk):
     report_error = _error
 
     def _on_tab_changed(self, _event=None) -> None:
+        tab = self.notebook.tab(self.notebook.select(), "text").strip()
+        if tab == "Home":
+            self.home_tab.load()
         if self.manager is None:
             return
-        tab = self.notebook.tab(self.notebook.select(), "text").strip()
         if tab == "Roster":
             self.roster_tab.load()
         elif tab == "Gameplay":
@@ -403,6 +409,8 @@ class App(tk.Tk):
             self.campaign_tab.invalidate()
             self._report_startup_repairs(manager)
             self._load_index()
+            if self.notebook.tab(self.notebook.select(), "text").strip() == "Home":
+                self.home_tab.load()
 
         self.worker.submit(work, done, self._error)
 

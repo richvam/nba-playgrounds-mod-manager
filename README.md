@@ -154,6 +154,16 @@ manual selection as a fallback.
 
 ![Roster tab](docs/roster.png)
 
+### Home
+
+The first tab shows what is active in all three places mods live - the mod
+pak, your `Game.ini` (rules and camera) and the save - with a health check of
+the pak, a warning while the game is running (changes are read at startup),
+**Play** (starts the game through Steam) and **Restore everything**. Restore
+everything keeps added players and their own art: removing a player the save
+has already seen crashes the game, so they are removed one by one on the
+Roster tab. The save itself is never touched by it.
+
 ### Match rules
 
 **Gameplay > Rules** sets the game length (`RoundTime`, shipped 300 seconds),
@@ -996,11 +1006,21 @@ test-only name, then asserts the real override pak was never touched. Set
 
 ## Distributing it
 
-To produce a single `.exe` that does not need Python installed:
+**Releases are built by GitHub Actions.** Pushing a tag such as `v1.1.0`
+(matching `__version__` in `nbapg/__init__.py`, which the workflow checks)
+builds the app on Windows and attaches
+`NBA-Playgrounds-Mod-Manager-v1.1.0-win64.zip` to a GitHub release. Unzip it
+and run `NBA Playgrounds Mod Manager.exe` - no Python needed. It is a
+one-folder build rather than one file: one-file builds unpack themselves on
+every start and trip antivirus far more often. The Home tab checks the
+releases page once per start and says when a newer version is out (set
+`NBAPG_NO_UPDATE_CHECK=1` to turn that off).
+
+To build the same thing by hand:
 
 ```bash
 python -m pip install pyinstaller
-pyinstaller --noconfirm --onefile --windowed --name "NBA Playgrounds Mod Manager" app.py
+pyinstaller --noconfirm --onedir --windowed --name "NBA Playgrounds Mod Manager" app.py
 ```
 
 The result lands in `dist\`. Nothing is hard-coded to one machine — the game

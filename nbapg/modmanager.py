@@ -3738,6 +3738,62 @@ class ModManager:
             raise ModManagerError(f"could not write {target}: {exc}") from exc
         return target
 
+    # ------------------------------------------------------------- home
+
+    def mods_by_kind(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for record in self._mods.values():
+            counts[record.kind] = counts.get(record.kind, 0) + 1
+        return counts
+
+    def overview(self) -> dict:
+        """Everything that is active, in the three places mods live."""
+        ok, pak_note = self.verify_mod_pak()
+        save = {"path": None, "characters": 0, "locked": None, "error": ""}
+        try:
+            game = self.save_game()
+            save.update(path=str(game.path) if game.path else None,
+                        characters=len(game))
+            save["locked"] = len(self.locked_players())
+        except Exception as exc:
+            save["error"] = str(exc)
+        return {
+            "pak_ok": ok, "pak_note": pak_note, "pak_path": str(self.mod_pak_path),
+            "mods": self.mods_by_kind(),
+            "rules": self.user_rules(), "camera": self.user_camera(),
+            "config_path": str(gameconfig.user_config_path()),
+            "save": save,
+        }
+
+    def restore_everything(self) -> dict[str, int | bool]:
+        """Every edit back to shipped, rules and camera included.
+
+        Added players and everything that exists only for them (their own
+        textures, materials, head and the roster list) are KEPT: once a match
+        has been played with one, the save holds their UID, and removing them
+        crashes the game at the title screen. They are removed one at a time
+        on the Roster tab instead. The save file itself is left alone.
+        """
+        keep = {a for a, r in self._mods.items() if r.is_added}
+        removed = 0
+        for asset in [a for a in self._mods if a not in keep
+                      and a != DEFAULT_CONTENT_ASSET]:
+            self.restore(asset, apply=False)
+            removed += 1
+        self._sliders = {}
+        self._slider_preset = ""
+        self._slider_tournaments = False
+        self._save_slider_state()
+        self._campaign = {}
+        self._save_campaign_state()
+        self._rebuild_default_content()      # keeps only the roster list, if any
+        self._level_xp = None
+        self._save_state()
+        self.rebuild_mod_pak()
+        return {"mods": removed, "kept": len(keep),
+                "rules": self.restore_rules(),
+                "camera": self.restore_user_camera()}
+
     def verify_mod_pak(self) -> tuple[bool, str]:
         """Check the installed override pak matches the current mod set."""
         target = self.mod_pak_path
