@@ -525,3 +525,109 @@ head's owner and the new player are on court together. (3) The neck seam and
 lighting at the collar. If (1) fails, write the donor head unchanged under
 the new path (`appearance._rename_self` only, no vertex rewrite) to separate
 "renamed head package" from "rewritten vertices".
+
+---
+
+## Feature workshop — 2026-11-12 (draft for discussion)
+
+*Planning only; nothing here is built. Written from the code and docs at
+`93949a6` without access to the game files, so anything marked **data check**
+has to be confirmed against the paks or the save before it is scoped, and
+anything marked **in-game** needs to be seen running. The audience is a public
+community, so sharing, safety and ease of install weigh more than they did
+when the tool had one user.*
+
+### Where the tool stands
+
+The manager can already change almost every kind of content: textures, audio,
+static meshes, 351 players plus added and PG2-imported ones, 178 gameplay
+sliders, the 13-tournament bracket, the match camera and player XP. What it
+lacks is mostly around those editors rather than inside them:
+
+- **Nothing bundles a set of mods.** Roster, sliders, bracket and camera each
+  export their own file; textures and audio export none. A community member
+  cannot hand another one "my mod".
+- **Mods live in three places** (the override pak, the user `Game.ini`, the
+  save) with three separate restores and no single view of what is active.
+- **Running it needs Python.** The README describes a PyInstaller build but no
+  release ships one.
+- **Several finished features are unverified in game**, and two known gaps
+  block added players from being usable by a stranger: unlocking, and card art.
+
+### A. Sharing and tool quality of life
+
+| # | Feature | What the user gets | Builds on | Unknowns |
+|---|---|---|---|---|
+| A1 | **Mod packs** — one `.pgmod` file (a zip with a manifest) | Export everything active, or a chosen subset, as one file; someone else installs it with one click and sees what it will change first | The existing roster / slider / bracket / camera files; the stored import sources for textures, audio and models | Added players must travel as a *recipe* (donor, parts, edits) and be rebuilt on the receiving PC, so a pack never carries game assets. PG2 imports can only be replayed where PG2 is installed |
+| A2 | **Profiles** | Named mod setups ("Stock+", "Community night", "2026 roster") switched from a dropdown; the pak, `Game.ini` section and optionally the save follow | The mod store is already one folder with one list; a profile is a folder per setup and a rebuild | Disk use for profiles with many own-art players (~15 MB each) |
+| A3 | **Home tab** | One screen: what is active in the pak, in `Game.ini` and in the save; a health check; **Restore everything**; **Play** (launches through Steam); a warning when the game is running, since applies are read only at startup | `summary()`, `verify_mod_pak()`, the launch-time repair | None |
+| A4 | **Release builds** | A downloadable `.exe` per version built by CI, and an in-app "new version available" notice | The PyInstaller recipe in the README | Antivirus false positives on one-file PyInstaller builds; a one-folder build may be the safer default |
+| A5 | **Change log and undo** | A list of what was applied and when, with undo of the last apply | Per-feature edit files already store edits rather than built bytes | None |
+| A6 | **Pack conflict report** | Installing a pack over existing mods shows which players, textures or sliders both touch, and lets the user pick | A1 | None |
+
+A1 is the feature the audience answer points at most directly, and A2, A5 and
+A6 fall out of the same manifest. Recommended first.
+
+### B. Rosters and teams
+
+| # | Feature | What the user gets | Builds on | Unknowns |
+|---|---|---|---|---|
+| B1 | **Unlock added players** | An added or imported player is playable straight away, with an **Unlock all players** button beside it | `savegame.py` already parses `UnlockedCharacters`; today it only patches XP in place | Appending a struct resizes the save, and the save carries a checksum the tool does not recompute — **in-game**, first test of the session |
+| B2 | **Team editor, part 1** | Rename a team; move a filtered set of players to a team in one step; boost a whole team | Roadmap section 3; all existing code paths | None |
+| B3 | **Custom team** | A 33rd team with its own name and logos, assignable to players | `rosteradd.clone_player`-style clone of a team blueprint | Team picker grid and saved team indexes — **in-game** |
+| B4 | **Card art generator** | An added or PG2 player gets his own card, round portrait and nameplate instead of the donor's | `render3d` figure preview, own-art texture clones, the jersey lettering code | Matching the shipped card style closely enough; needs a card template per team (**data check**: how uniform the shipped cards are) |
+| B5 | **Batch PG2 import** | Tick many PG2-only players and import them in one run, with a progress list | `import_pg2_player` | Pak size (each is ~15 MB plus a head); lobby grid beyond 351 entries — **in-game** |
+| B6 | **Rating tools** | Sync card stats from gameplay ratings (they are independent today and confuse people); a sortable overall-rating view; a seeded roster randomizer | Roster fields, apply-to-all | The formula for a card value from a 0-100 rating; PG2 import already has one direction of it |
+| B7 | **Roster update sheets** | A community-maintained CSV (trades, retirements, rating changes) applied on top of the shipped roster, as a pack | Existing CSV import | None |
+| B8 | **Name callouts for added players** | The announcer says something sensible for a new player | Audio tab | **Data check**: where a player is tied to his narrator clips is not known yet |
+
+### C. Match rules and feel
+
+| # | Feature | What the user gets | Builds on | Unknowns |
+|---|---|---|---|---|
+| C1 | **Rules page** | Game length, shot clock, winning score, what a two and a three are worth | `gameconfig.py` and the proven user-`Game.ini` delivery | Whether Customize Match's own time setting overrides `RoundTime` — **in-game** |
+| C2 | **Game modes** | One-click bundles of rules, sliders and camera: "First to 21", "Simulation", "Arcade chaos", "Threes count four". Saved and shared like slider sets | C1, slider sets, camera presets | None beyond C1 |
+| C3 | **Extended physics** | Rim bounce ranges, dunk distance, alley-oop flight time and the other INI keys the sliders do not reach | The 49 `NBBall` / 23 `NBBasket` / 94 `NBCharacter` keys already listed | Where an INI key and a `.uasset` slider overlap, which one wins — **in-game** |
+| C4 | **Loading tips editor** | Rewrite the 30 loading-screen tips | `NBDefaultContent` text edits | None |
+| C5 | **Per-court camera tuning** | Drive preset values per arena | Camera presets | The config is global, so this means applying before a session, not per match |
+
+### D. Campaign and progression
+
+| # | Feature | What the user gets | Builds on | Unknowns |
+|---|---|---|---|---|
+| D1 | **Campaign extras** | Arena per tournament, pack rewards per tournament, XP payouts | The deferred list in section 1 | Tournament reorder — **in-game** |
+| D2 | **Progression sliders** | XP per action, level thresholds, pack prices and odds | Plain ints and floats in `NBDefaultContent`, same layering as sliders | None |
+| D3 | **Bracket generator** | A themed or random campaign (all legends, one team per tournament, rising difficulty curve) produced as a bracket file | `apply_campaign` and bracket files | None |
+| D4 | **Save manager** | Named save slots, swap between them, reset or complete tournament progress, tied to a profile | Save backups and the save picker | **Data check**: tournament progress and currency fields in the save have not been decoded; checksum as in B1 |
+| D5 | **Fresh-start campaign** | Pair a modded bracket with a clean save so the new campaign is playable from round one | D4, A2 | Same as D4 |
+
+### Recommended order
+
+1. **B1 Unlock added players** — smallest piece of work, largest fix for
+   anyone who downloads the tool, and its in-game test also settles whether
+   the save can be resized at all (which D4 depends on).
+2. **C1 Rules page, then C2 Game modes** — delivery is already proven, and
+   modes are the most visible "new way to play" for the least code.
+3. **A3 Home tab and A4 Release builds** — what a first-time public user
+   meets before any editor.
+4. **A1 Mod packs**, then A6 and A2 on the same manifest.
+5. **B2 Team editor part 1, D2 Progression sliders, C4 Loading tips** — all
+   existing code paths.
+6. **B4 Card art, B3 Custom team, B5 Batch import, D1, D3, D4** — each waits
+   on a data check or an in-game result.
+
+### In-game checks that unblock the most
+
+Ordered so one session answers as many planning questions as possible. The
+first four need only what the tool does today.
+
+1. Add a player, start the game: is he selectable, or locked? (B1)
+2. Does the character-select grid show a 352nd entry, and scroll? (B5)
+3. Play the edited T001 round from section 1's test list. (D1, D3)
+4. Does an imported PG2 player's transplanted head load beside its donor's
+   owner? (roadmap, PG2 head meshes)
+5. Hand-add `RoundTime=60` to the user `Game.ini` under the section it has in
+   `DefaultGame.ini`, play a Customize Match game. (C1; needs the section name
+   read from the pak first)
+6. Once B1 has a build: does the game accept a save with an appended
+   `UnlockedCharacters` entry? (B1, D4)
