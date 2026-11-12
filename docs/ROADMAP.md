@@ -558,7 +558,7 @@ lacks is mostly around those editors rather than inside them:
 
 | # | Feature | What the user gets | Builds on | Unknowns |
 |---|---|---|---|---|
-| A1 | **Mod packs** — one `.pgmod` file (a zip with a manifest) | Export everything active, or a chosen subset, as one file; someone else installs it with one click and sees what it will change first | The existing roster / slider / bracket / camera files; the stored replacement WAVs for audio | **Decided 2026-11-12: of the media, only replacement audio goes in a pack.** Repainted textures and replacement models stay out, since they start from game art. Added players travel as a *recipe* (donor, parts, edits) and are rebuilt on the receiving PC. PG2 imports can only be replayed where PG2 is installed |
+| A1 | **Mod packs** — one `.pgmod` file (a zip with a manifest) | Export everything active, or a chosen subset, as one file; someone else installs it with one click and sees what it will change first | The existing roster / slider / bracket / camera files; the stored import sources for textures, audio and models | **Decided 2026-11-12 (final): packs may carry replacement audio, repainted textures and replacement models** - the author's imported source files, never files extracted unchanged from the game. Added players travel as a *recipe* (donor, parts, edits) and are rebuilt on the receiving PC. PG2 imports can only be replayed where PG2 is installed |
 | A2 | **Profiles** | Named mod setups ("Stock+", "Community night", "2026 roster") switched from a dropdown; the pak, `Game.ini` section and optionally the save follow | The mod store is already one folder with one list; a profile is a folder per setup and a rebuild | Disk use for profiles with many own-art players (~15 MB each) |
 | A3 | **Home tab** | One screen: what is active in the pak, in `Game.ini` and in the save; a health check; **Restore everything**; **Play** (launches through Steam); a warning when the game is running, since applies are read only at startup | `summary()`, `verify_mod_pak()`, the launch-time repair | None |
 | A4 | **Release builds** | A downloadable `.exe` per version built by CI, and an in-app "new version available" notice | The PyInstaller recipe in the README | Antivirus false positives on one-file PyInstaller builds; a one-folder build may be the safer default |
@@ -636,11 +636,8 @@ first four need only what the tool does today.
 
 The recommended order stands. Three things changed or were added.
 
-**Mod packs carry replacement audio only** (A1 above). A consequence worth
-knowing now: a court or jersey repaint cannot be shared as a pack. If that
-becomes a problem later, the option that stays inside the rule is a *recolour
-recipe* - hue shifts, overlays of the author's own images - applied to the
-receiver's own copy of the texture.
+**Mod packs carry textures, models and audio** (A1 above). An earlier
+audio-only answer was withdrawn the same day.
 
 ### E. One edit model: stage, Save, back up, undo
 
@@ -679,29 +676,53 @@ up for free. Revised order: B1, C1/C2, A3/A4, **E**, A1, then the rest.
 
 | # | Feature | Plan | Unknowns |
 |---|---|---|---|
-| G1 | **Court reskins** | Group a court's textures and static meshes into one editable "court" view; possible today piece by piece on the Textures and Models tabs | Not shareable as a pack under the audio-only rule |
+| G1 | **Court reskins** | Group a court's textures and static meshes into one editable "court" view; possible today piece by piece on the Textures and Models tabs | None; shareable as a pack |
 | G2 | **A 14th court** | Clone an arena blueprint and its map under a new name and append it to the `Arenas` registry (13 today), the same way players are added | Maps (`.umap`) have never been parsed or renamed by the tool; whether the court picker accepts a 14th entry - **in-game**, test with an unmodified clone first |
 | G3 | **PG2 courts (experiment)** | Not a map conversion - a 4.20 level will not load in 4.14. Instead: clone a PG1 court (G2), then replace its static meshes and textures with ones read from the user's PG2 install, as the player import does | Needs a 4.20 static mesh reader, moving and adding actors inside a cooked map, lighting (baked lightmaps will not match new geometry), and the hoop, floor markings and camera bounds lining up with gameplay code. The largest research item on this list |
 
-### H. Far down the road: stats, season and playoffs
+### H. Game plugins (decided 2026-11-12: in scope)
 
-A data mod cannot see what happens in a match, so this splits by where the
-information comes from:
+The owner has lifted the "data only" rule: the tool's scope has outgrown it,
+and code running inside the game is now allowed. **"Never modify the shipped
+paks" still stands** - a plugin loader does not need to touch them.
+
+| # | Piece | Plan | Unknowns |
+|---|---|---|---|
+| H1 | **Loader** | A small DLL the manager installs beside the game exe and removes on Restore everything; it loads plugin DLLs from a folder the manager owns. Shown on the Home tab like any other mod, with its own on/off switch | Which proxy DLL name the game loads cleanly (the README already notes `version.dll` hooks exist in the wild and would collide); antivirus reaction |
+| H2 | **Engine access** | Find the UE 4.14 object and name tables in the exe so a plugin can read and set properties and call functions by name. The exe's name table has already been read by hand for the camera work | Whether an existing UE4 scripting loader supports an engine this old, or this is written from scratch - **research first** |
+| H3 | **First plugin: Drive camera flip** | Rotate `NBSideCamera` 180 degrees on a change of possession using `IsLeft`, which the roadmap proved data cannot do. Small, visible, and proves the whole chain | Smoothing the turn |
+| H4 | **Plugin API and pack support** | Document the interface so others can write plugins; a mod pack can name a plugin it needs | Plugins in packs are executable code from strangers - packs must show this plainly and never enable one silently |
+
+Consequences to state in the README when H1 ships: plugin builds are
+offline-only, the CONTRIBUTING ground rules need rewriting, and the tool gains
+a compiled component (C or C++) and a build step for the first time.
+
+### I. Far down the road: stats, season and playoffs as an in-game menu
+
+Decided 2026-11-12: this is a **menu inside the game**, not a screen in the
+manager. That makes it a game plugin from the start, built on H.
 
 | Stage | What it is | Needs |
 |---|---|---|
-| H1 | **Season in the manager, results typed in** | Schedule, standings and a playoff bracket kept by the manager for the 30+ teams. Before each fixture the manager writes the matchup into a campaign round (opponents, AI level, length) with the existing bracket code, so the game serves the right game | Only existing code; the user plays a 2-on-2 pair per team, so "team" lineups need a design |
-| H2 | **Results read automatically** | After the game closes, read the outcome from the save or the game's log | **Data check**: whether either records a score. Tournament `Played` flags are in the save; scores are not known to be |
-| H3 | **Box-score stat tracking** | Points, dunks, blocks and steals per player, season leaders | A component running inside the game (see plugins below). Nothing in the data offers this |
+| I1 | **Match events** | The plugin watches a match: final score, and per player points, dunks, threes, blocks, steals. Written to a stats file the manager can also show | H2; finding the game-state and scoring functions |
+| I2 | **Season menu** | A new entry on the main menu: pick a team (a pair of players), schedule, standings, next game. Starting a fixture launches a normal match with the right opponents, court, length and AI level | Two routes for the screens: an overlay the plugin draws itself (quicker, will not look native), or real game-style widgets cooked with the UE 4.14 editor and shipped in the mod pak (native look, needs an editor project that mirrors the game's classes). Recommend overlay first |
+| I3 | **Playoffs** | Seeded bracket from the standings, series, a champion screen | I2 |
+| I4 | **Leaders and records** | Season leaders, career totals, box scores after each game | I1 |
 
-**Plugins - needs one answer.** "Workable plugins" can mean two things, and
-both are recorded until it is settled:
+Design question for later: teams field two players a game, so a season needs
+a rule for lineups (fixed pair, or pick two from a team's roster per game).
 
-1. *Manager plugins*: third parties add tabs or editors to the Mod Manager
-   through a small Python API over `ModManager`. Cheap, safe, and a natural
-   fit once the staged-edit model (E) exists for them to write through.
-2. *Game plugins*: code injected into the running game (a DLL loader) to do
-   what data cannot - flip the Drive camera by possession, track stats, drive
-   a season. Powerful, but a real change of character for a tool whose rule
-   is "data only, nothing but an override pak": antivirus flags, crash risk,
-   and a clear offline-only stance. H3 requires this; nothing else does.
+### J. Restyle the app to match the game
+
+The manager is stock Tkinter. The aim is for it to look like it belongs to
+the game: its colours, type and street-court feel.
+
+| # | Step | Plan | Unknowns |
+|---|---|---|---|
+| J1 | **Theme** | One theme module: dark asphalt background, the game's accent colours, larger tab bar, styled buttons, tables and sliders. Applied through `ttk` styles so the tab modules barely change | How far `ttk` can be pushed; if not far enough, a themed widget library is a new dependency to weigh |
+| J2 | **Game art at runtime** | Team logos beside team names, player card art in the roster and bracket editors, court cards in the campaign tab - read from the user's own paks through the texture code, so no game art ships with the app | Load time; cache thumbnails |
+| J3 | **Layout pass** | Home tab as a game-style main menu; player editor laid out like a player card; consistent Save / undo bar from section E on every tab | Best done together with E, since both touch every tab |
+| J4 | **Light touches** | App icon, splash, optional menu sounds from the user's install | **Data check**: the game's UI font is inside the paks and cannot be bundled; pick a free look-alike |
+
+Fits the order alongside A3 Home tab: the theme (J1) first, since everything
+built after it inherits the look.
