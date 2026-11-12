@@ -651,7 +651,7 @@ before a write. The request is one rule everywhere:
 | Rule | Meaning |
 |---|---|
 | Nothing reaches the game until **Save** | Every tab stages its edits; one Save (Ctrl+S) writes the pak, `Game.ini` and the save file together. An unsaved-changes marker and a prompt on exit |
-| Every Save is backed up first | A snapshot of the mod store, the `Game.ini` section and the save file is taken before writing, kept as a dated restore point with a cap on how many are kept |
+| Every Save is backed up first — *built 2026-11-12 as restore points (after every write, deduplicated, on the Home tab)* | A snapshot of the mod store, the `Game.ini` section and the save file is taken before writing, kept as a dated restore point with a cap on how many are kept |
 | **Ctrl+Z** undoes, **Ctrl+Y** (or **Ctrl+Shift+Z**) redoes | One history across all tabs, for staged edits; each entry names what it did ("Curry: 3PT 9 to 10") |
 | Undo past a Save | Stepping back beyond the last Save restages the earlier state and marks it unsaved; Save writes it. Restore points cover everything older |
 
