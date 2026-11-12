@@ -13,7 +13,9 @@ import csv
 import hashlib
 import io
 import json
+import math
 import os
+import re
 import shutil
 import time
 from dataclasses import dataclass, field, fields, replace
@@ -22,9 +24,11 @@ from typing import Callable
 
 from PIL import Image
 
-from . import (audio, catalog, gamepath, material, mesh, meshbuild,
-               meshexport, meshimport, meshindex, roster, savegame, sliders,
-               uasset, upackage, upak)
+from . import (animations, appearance, audio, campaign, catalog, gameconfig, gamepath, material,
+               mesh, meshbuild,
+               meshexport, meshimport, meshindex, render3d, roster, rosteradd,
+               savegame, sliders, uasset, upackage, upak)
+from . import jersey as jersey_art
 
 
 TEXTURE = "texture"
@@ -32,11 +36,28 @@ ROSTER = "roster"
 AUDIO = "audio"
 MESH = "mesh"
 SLIDERS = "sliders"
+# The roster list itself, rewritten whenever a player is added or removed.
+ROSTER_LIST = "roster_list"
+# A material instance belonging to an added player. Textures belonging to one
+# keep the ordinary TEXTURE kind, so the Textures tab handles them unchanged.
+MATERIAL = "material"
+# A shipped config file (DefaultGame.ini) overridden in the mod pak. The camera
+# and the match rules live there rather than in any .uasset.
+CONFIG = "config"
+# Campaign edits. Like the roster list and some sliders, they land in
+# NBDefaultContent, which is why that one asset has a single rebuild path.
+CAMPAIGN = "campaign"
 
-# Holds the XP awarded per match and the two character level thresholds.
-DEFAULT_CONTENT_ASSET = "NBAPlaygrounds/Content/NBDefaultContent.uasset"
+# Holds the roster, the XP awarded per match and the two character level
+# thresholds.
+DEFAULT_CONTENT_ASSET = rosteradd.DEFAULT_CONTENT_ASSET
 LEVEL_2_KEY = "CharacterExperienceForLevel2"
 LEVEL_3_KEY = "CharacterExperienceForLevel3"
+
+# Cloned for everything a PG2 import does not supply. Hardaway stores every
+# card, gameplay, bio and season field plus PlayerArchetype.
+DEFAULT_PLAYER_ASSET = "NBAPlaygrounds/Content/Characters/Blueprints/Parameters/_Default.uasset"
+PG2_DEFAULT_DONOR = "NBAPlaygrounds/Content/Characters/Blueprints/Parameters/003_Anfernee_Hardaway.uasset"
 
 ROSTER_FORMAT = "nbapg-roster"
 ROSTER_FORMAT_VERSION = 1
@@ -54,6 +75,30 @@ class ModRecord:
     edits: dict = field(default_factory=dict)     # roster mods: field -> value
     identity: dict = field(default_factory=dict)  # roster mods: name/team/facts
     label: str = ""                               # roster mods: player name
+    added: dict = field(default_factory=dict)     # set when the player is new
+    # roster mods: action ("Dunk", ...) -> the player asset its array came from
+    animations: dict = field(default_factory=dict)
+
+    @property
+    def is_added(self) -> bool:
+        """True for anything this app created that the game never shipped."""
+        return bool(self.added)
+
+    @property
+    def is_added_player(self) -> bool:
+        """A player this app put in the roster, rather than art serving one.
+
+        The kind is the discriminator rather than the owner field, because a
+        record recovered from its own file has no owner until it is matched
+        back to its player - and until then it must still not be mistaken for
+        a roster entry.
+        """
+        return self.is_added and self.kind == ROSTER
+
+    @property
+    def is_added_art(self) -> bool:
+        """A texture or material that exists only to serve an added player."""
+        return self.is_added and self.kind != ROSTER
 
     @property
     def applied_text(self) -> str:
@@ -61,6 +106,8 @@ class ModRecord:
 
     @property
     def summary(self) -> str:
+        if self.kind == ROSTER_LIST:
+            return "roster list"
         if self.kind == AUDIO:
             rate = f"{self.width} Hz" if self.width else ""
             channels = {1: "mono", 2: "stereo"}.get(self.height, "")
@@ -69,22 +116,39 @@ class ModRecord:
             return f"{self.height:,} triangles, {self.width:,} vertices"
         if self.kind == ROSTER:
             parts = []
+            if self.is_added:
+                parts.append(f"added as {self.added.get('uid', 'a new player')}")
             if self.edits:
                 parts.append(f"{len(self.edits)} attribute(s)")
             if self.identity:
                 parts.append(f"{len(self.identity)} detail(s)")
+            if self.animations:
+                parts.append(f"{len(self.animations)} animation set(s)")
             return ", ".join(parts) or "no changes"
         return f"{self.pixel_format} {self.width}x{self.height}"
 
     @property
     def change_count(self) -> int:
-        return len(self.edits) + len(self.identity)
+        return (len(self.edits) + len(self.identity) + len(self.animations)
+                + (1 if self.is_added else 0))
 
 
 class ModManagerError(RuntimeError):
     pass
 
 
+
+
+def _pg2_chest(details: dict) -> str:
+    """The home jersey material path a PG2 Parameters blueprint names."""
+    value = details.get("DefaultOutfitChestMaterial")
+    return str(value.get("HomeMaterialInstanceAP", "")) if isinstance(value, dict) else ""
+
+
+def _pg2_kit(material_path: str) -> str:
+    """'CHI_1992' out of '..._CHI_1992_Shirt_Assoc...', or ''."""
+    m = re.search(r"_([A-Z]{3}_\d{4})_", material_path or "")
+    return m.group(1) if m else ""
 
 
 class ModManager:
@@ -109,9 +173,12 @@ class ModManager:
         self.sources_dir = self.data_dir / "mods" / "sources"
         self.queue_dir = self.data_dir / "mods" / "queue"
         self.backups_dir = self.data_dir / "mods" / "backups"
+        # An added player has no shipped original to compare against, so the
+        # clone it started life as is kept here and stands in for one.
+        self.added_dir = self.data_dir / "mods" / "added"
         self.save_backups_dir = self.data_dir / "savegames"
         for folder in (self.files_dir, self.sources_dir, self.queue_dir,
-                       self.backups_dir, self.save_backups_dir):
+                       self.backups_dir, self.added_dir, self.save_backups_dir):
             folder.mkdir(parents=True, exist_ok=True)
 
         self._mods: dict[str, ModRecord] = {}
@@ -124,8 +191,10 @@ class ModManager:
         self._key_map: dict[str, str] | None = None
         self._lowercase_assets: dict[str, str] | None = None
         self._mesh_cache: tuple[tuple[str, bool], mesh.MeshAsset] | None = None
+        self._anim_index: dict[str, list[str]] | None = None
         self._save: savegame.SaveFile | None = None
         self._sliders: dict[str, float] = {}
+        self._campaign: dict[str, dict] = {}
         self._slider_preset = ""
         self._slider_tournaments = False
         self._slider_presets: dict[str, dict[str, float]] | None = None
@@ -142,6 +211,7 @@ class ModManager:
         self._load_state()
         self._load_audio_state()
         self._load_slider_state()
+        self._load_campaign_state()
         self._reconcile()
 
     # ------------------------------------------------------- startup repair
@@ -191,8 +261,10 @@ class ModManager:
         game and matching. Its kind is worked out by parsing the file.
         """
         try:
-            orphans = [p for p in self.files_dir.glob("*.uasset")
-                       if p.stem not in {self._key(a) for a in self._mods}]
+            known = {self._key(a) for a in self._mods}
+            orphans = [p for p in (*self.files_dir.glob("*.uasset"),
+                                   *self.files_dir.glob("*.ini"))
+                       if p.stem not in known]
         except OSError:
             return []
         if not orphans:
@@ -201,12 +273,20 @@ class ModManager:
         by_key = self._asset_by_key()
         adopted: list[str] = []
         for path in orphans:
-            asset = by_key.get(path.stem)
-            if asset is None or asset in self._mods:
-                continue
             try:
                 data = path.read_bytes()
             except OSError:
+                continue
+            asset = by_key.get(path.stem)
+            if asset is None:
+                # Not an asset the game ships, so it can only be a player this
+                # app added. A parameters package names its own class, so the
+                # file itself says which asset it is.
+                asset = (rosteradd.own_asset_of(data)
+                         or appearance.own_asset_of(data))
+                if not asset or self._key(asset) != path.stem:
+                    continue
+            if asset in self._mods:
                 continue
             record = self._describe_stored_mod(asset, data, path)
             if record is None:
@@ -215,17 +295,47 @@ class ModManager:
             adopted.append(asset)
 
         if adopted:
+            self._relink_added_assets()
+            if any(self._mods[a].is_added_player for a in adopted):
+                self._sync_roster_list()
             self._save_state()
             self._invalidate_roster()
             self._sounds = None
             self.recovered.extend(adopted)
         return adopted
 
+    def _relink_added_assets(self) -> None:
+        """Match recovered textures and materials back to the player they serve.
+
+        Nothing inside a texture records who it belongs to, but an added
+        player's art is named after them, so the owner can be recovered from
+        the file name rather than kept in a second state file that could
+        disagree with this one.
+        """
+        players = {a: m for a, m in self._mods.items() if m.is_added_player}
+        if not players:
+            return
+        stems = sorted(
+            ((a.rsplit("/", 1)[-1].removesuffix(".uasset"), a) for a in players),
+            key=lambda pair: -len(pair[0]))
+        for asset, record in self._mods.items():
+            if not record.is_added_art or record.added.get("owner"):
+                continue
+            name = asset.rsplit("/", 1)[-1].removesuffix(".uasset")
+            for stem, owner in stems:
+                if stem in name:
+                    record.added["owner"] = owner
+                    break
+
     def _describe_stored_mod(self, asset: str, data: bytes,
                              path: Path) -> ModRecord | None:
         """Work out what kind of mod a stored file is, by parsing it."""
         applied_at = path.stat().st_mtime if path.exists() else time.time()
         label = asset.rsplit("/", 1)[-1].removesuffix(".uasset")
+
+        if asset.lower().endswith(".ini"):
+            return ModRecord(asset=asset, applied_at=applied_at, kind=CONFIG,
+                             label=asset.rsplit("/", 1)[-1])
 
         # Slider mods are recognised by which asset they replace: an AI config
         # or one of the four gameplay assets is never modded for any other
@@ -242,12 +352,47 @@ class ModManager:
                              width=clip.sample_rate, height=clip.channels,
                              pixel_format=audio.format_duration(clip.duration))
 
+        if asset == DEFAULT_CONTENT_ASSET:
+            # Only ever modded to carry an added player, and rebuilt from the
+            # original on the next sync anyway.
+            return ModRecord(asset=asset, applied_at=applied_at, kind=ROSTER_LIST,
+                             label=label)
+
         player = roster.parse_player(data, asset)
         if player is not None:
+            if asset not in self.archive:
+                # A player this app added, recovered from its own file. The
+                # donor it came from is not recorded anywhere in the package, so
+                # the file stands in as its own baseline.
+                base = self._added_base_file(asset)
+                if not base.is_file():
+                    try:
+                        base.write_bytes(data)
+                    except OSError:
+                        pass
+                index = player.get(roster.CHARACTER_INDEX)
+                first, last = roster.split_name(player.get(roster.FULL_NAME) or "")
+                return ModRecord(
+                    asset=asset, applied_at=applied_at, kind=ROSTER,
+                    label=player.get(roster.FULL_NAME) or label,
+                    added={"donor": "", "index": index if index is not None else -1,
+                           "uid": player.get(roster.UID) or "",
+                           "first_name": first, "last_name": last,
+                           "short_name": player.get(roster.SHORT_NAME) or "",
+                           "team": player.team()})
             edits, identity = self._diff_against_original(asset, player)
             return ModRecord(asset=asset, applied_at=applied_at, kind=ROSTER,
                              edits=edits, identity=identity,
                              label=player.get(roster.FULL_NAME) or label)
+
+        # An asset the game never shipped can only belong to an added player.
+        # Its owner is worked out once every orphan has been adopted.
+        owned = {"owner": "", "part": ""} if asset not in self.archive else {}
+        if owned and not self._added_base_file(asset).is_file():
+            try:
+                self._added_base_file(asset).write_bytes(data)
+            except OSError:
+                pass
 
         try:
             texture = uasset.parse_texture(data)
@@ -256,7 +401,23 @@ class ModManager:
         if texture is not None:
             return ModRecord(asset=asset, applied_at=applied_at, kind=TEXTURE,
                              pixel_format=texture.pixel_format,
-                             width=texture.top_width, height=texture.top_height)
+                             width=texture.top_width, height=texture.top_height,
+                             added=owned, label=label if owned else "")
+        if owned:
+            # An added player's own head mesh (a PG2 import) is a mesh.
+            try:
+                model = mesh.parse_mesh(data, asset)
+            except Exception:
+                model = None
+            if model is not None:
+                return ModRecord(asset=asset, applied_at=applied_at, kind=MESH,
+                                 label=label, pixel_format=model.kind,
+                                 width=model.vertex_count, height=model.triangle_count,
+                                 added=owned)
+            # A material instance: not a texture, not a mesh, and only here
+            # because an added player needed its own copy of one.
+            return ModRecord(asset=asset, applied_at=applied_at, kind=MATERIAL,
+                             label=label, added=owned)
 
         try:
             model = mesh.parse_mesh(data, asset)
@@ -385,7 +546,10 @@ class ModManager:
         return f"{digest}_{stem}"
 
     def _mod_file(self, asset: str) -> Path:
-        return self.files_dir / f"{self._key(asset)}.uasset"
+        # Config mods keep their own extension: the recovery pass tells a
+        # stored mod's kind from its file, and a .ini is not a package.
+        suffix = ".ini" if asset.lower().endswith(".ini") else ".uasset"
+        return self.files_dir / f"{self._key(asset)}{suffix}"
 
     def _source_file(self, asset: str, suffix: str = ".png") -> Path:
         return self.sources_dir / f"{self._key(asset)}{suffix}"
@@ -393,7 +557,37 @@ class ModManager:
     # -------------------------------------------------------------- queries
 
     def textures(self, progress=None, force: bool = False) -> list[catalog.TextureEntry]:
-        return catalog.get_index(self.pak_paths, self.archive, progress, force)
+        """Every texture in the game, plus the ones added players own.
+
+        An added player's art is the whole point of adding them, so it is
+        listed with everything else rather than being invisible to the tab that
+        exists to repaint textures.
+        """
+        found = list(catalog.get_index(self.pak_paths, self.archive, progress, force))
+        found.extend(self.added_texture_entries())
+        found.sort(key=lambda t: t.name.lower())
+        return found
+
+    def added_texture_entries(self) -> list[catalog.TextureEntry]:
+        """Catalogue rows for textures that exist only because of an added player."""
+        rows: list[catalog.TextureEntry] = []
+        for asset, record in self._mods.items():
+            if record.kind != TEXTURE or not record.is_added_art:
+                continue
+            try:
+                data = self.read_effective(asset)
+                peeked = uasset.peek_texture(data)
+            except Exception:
+                peeked = None
+            if peeked is None:
+                continue
+            pixel_format, width, height = peeked
+            folder, _, filename = asset.rpartition("/")
+            rows.append(catalog.TextureEntry(
+                asset=asset, name=filename.removesuffix(".uasset"), folder=folder,
+                category="Added Players", pixel_format=pixel_format,
+                width=width, height=height, size=len(data)))
+        return rows
 
     def is_modded(self, asset: str) -> bool:
         return asset in self._mods
@@ -427,9 +621,41 @@ class ModManager:
         return gamepath.mod_pak_path(self.game_root)
 
     def read_original(self, asset: str) -> bytes:
+        """The unmodded asset - or, for an added player, the clone it began as.
+
+        Nothing outside this method needs to know that an added player has no
+        shipped version, so every diff, revert and inheritance walk keeps
+        working on players the game never had.
+        """
+        base = self._added_base(asset)
+        if base is not None:
+            return base
         if asset not in self.archive:
             raise ModManagerError(f"{asset} is not in the game paks")
         return self.archive.read(asset)
+
+    def _added_base_file(self, asset: str) -> Path:
+        return self.added_dir / f"{self._key(asset)}.uasset"
+
+    def _added_base(self, asset: str) -> bytes | None:
+        """The pristine clone behind an added player, or None if not added."""
+        record = self._mods.get(asset)
+        if record is None or not record.is_added:
+            return None
+        path = self._added_base_file(asset)
+        if path.is_file():
+            return path.read_bytes()
+        # The base was lost. The built file is still the player, so adopt it
+        # as the baseline rather than leaving every field looking edited.
+        current = self._mod_file(asset)
+        if current.is_file():
+            data = current.read_bytes()
+            try:
+                path.write_bytes(data)
+            except OSError:
+                pass
+            return data
+        raise ModManagerError(f"the files behind added player {asset} are missing")
 
     def read_effective(self, asset: str) -> bytes:
         """The modded asset if one is active, otherwise the shipped one."""
@@ -515,6 +741,7 @@ class ModManager:
         except OSError:
             source_copy = Path(image_path)
 
+        existing = self._mods.get(asset)
         record = ModRecord(
             asset=asset,
             source_image=str(source_copy),
@@ -522,6 +749,10 @@ class ModManager:
             width=tex.top_width,
             height=tex.top_height,
             applied_at=time.time(),
+            # Repainting an added player's face must not sever the texture from
+            # the player, or removing them would leave it behind in the pak.
+            added=dict(existing.added) if existing is not None else {},
+            label=existing.label if existing is not None else "",
         )
         self._mods[asset] = record
         self._save_state()
@@ -556,7 +787,8 @@ class ModManager:
         """Every player parameter asset, sorted by name."""
         if self._players is not None:
             return self._players
-        assets = sorted(n for n in self.archive.names() if roster.is_player_asset(n))
+        assets = sorted({n for n in self.archive.names() if roster.is_player_asset(n)}
+                        | set(self.added_assets()))
         found: list[roster.PlayerEntry] = []
         for i, asset in enumerate(assets):
             try:
@@ -650,11 +882,17 @@ class ModManager:
 
     def edit_player(self, asset: str, edits: dict[str, float] | None = None,
                     identity: dict | None = None, label: str = "",
-                    apply: bool = True) -> ModRecord | None:
+                    apply: bool = True, animations: dict | None = None
+                    ) -> ModRecord | None:
         """Write attribute and identity changes into a player's blueprint.
 
         Numbers are patched over their existing 4-byte payloads; names, trivia
         and team references resize the package, which `upackage` rebuilds.
+
+        `animations` (action -> source player) replaces the player's copied
+        animation sets; None keeps whatever he has. On a shipped player they
+        are re-copied over every rebuild, since the rebuild starts from the
+        shipped file. An added player's sets live in his baseline instead.
         """
         edits = edits or {}
         identity = identity or {}
@@ -687,7 +925,22 @@ class ModManager:
             if v is not None and str(v) != str(shipped_identity.get(k, ""))
         }
 
-        if not changed and not changed_identity:
+        existing = self._mods.get(asset)
+        if animations is None:
+            animations = dict(existing.animations) if existing is not None else {}
+        regraft = {} if (existing is not None and existing.is_added) else animations
+        if not changed and not changed_identity and not regraft:
+            if existing is not None and existing.is_added:
+                # An added player with no edits left still has to ship, so put
+                # the clone back instead of deleting the player outright.
+                self._mod_file(asset).write_bytes(original)
+                existing.edits, existing.identity = {}, {}
+                existing.animations = animations
+                self._save_state()
+                self._invalidate_roster(asset)
+                if apply:
+                    self.rebuild_mod_pak()
+                return existing
             # Everything matches the shipped values, so drop any existing mod
             # rather than storing an identical copy of the original asset.
             self.restore(asset, apply=apply)
@@ -714,7 +967,10 @@ class ModManager:
         except roster.RosterEditError as exc:
             raise ModManagerError(str(exc)) from exc
 
-        self._mod_file(asset).write_bytes(editor.to_bytes())
+        built = editor.to_bytes()
+        if regraft:
+            built = self._graft_animations(built, asset, regraft)
+        self._mod_file(asset).write_bytes(built)
 
         record = ModRecord(
             asset=asset,
@@ -724,6 +980,8 @@ class ModManager:
                    for k, v in changed.items()},
             identity=changed_identity,
             label=label or asset.rsplit("/", 1)[-1].removesuffix(".uasset"),
+            added=dict(existing.added) if existing is not None else {},
+            animations=dict(animations),
         )
         self._mods[asset] = record
         self._save_state()
@@ -731,6 +989,1396 @@ class ModManager:
         if apply:
             self.rebuild_mod_pak()
         return record
+
+    # -------------------------------------------------- animation sets
+
+    def _default_property_order(self) -> list[str]:
+        player = roster.parse_player(self.read_original(DEFAULT_PLAYER_ASSET))
+        return [p.name for p in player.properties] if player is not None else []
+
+    def _graft_animations(self, data: bytes, asset: str, sets: dict[str, str]) -> bytes:
+        """Copy each action's array from its source player into `data`."""
+        sources = {}
+        for action, source in sets.items():
+            sources[action] = self.read_original(source)
+            self._check_montages(sources[action], action, source)
+        try:
+            return animations.copy_sets(data, sources, self._default_property_order(),
+                                        asset)
+        except animations.AnimationError as exc:
+            raise ModManagerError(str(exc)) from exc
+
+    def _check_montages(self, data: bytes, action: str, source: str) -> None:
+        """Refuse a set that names a montage the paks do not have (case-blind)."""
+        missing = [pkg for pkg in animations.package_paths(animations.montages(data, action))
+                   if not self.resolve_asset(animations.asset_of_package(pkg))]
+        if missing:
+            raise ModManagerError(
+                f"{source.rsplit('/', 1)[-1]}'s {action} set names montages that are not "
+                f"in the game paks: {', '.join(missing[:3])}")
+
+    def animation_sources(self, action: str) -> list[roster.PlayerEntry]:
+        """Shipped players whose own blueprint stores a set for `action`."""
+        prop = animations.property_for(action)
+        if self._anim_index is None:
+            index: dict[str, list[str]] = {}
+            added = set(self.added_assets())
+            for entry in self.players():
+                if entry.asset in added or entry.asset == DEFAULT_PLAYER_ASSET:
+                    continue
+                try:
+                    player = roster.parse_player(self.read_original(entry.asset))
+                except Exception:
+                    continue
+                for p in (player.properties if player else []):
+                    if p.name in animations.ACTIONS.values():
+                        index.setdefault(p.name, []).append(entry.asset)
+            self._anim_index = index
+        wanted = set(self._anim_index.get(prop, []))
+        return [e for e in self.players() if e.asset in wanted]
+
+    def player_animations(self, asset: str) -> dict[str, str]:
+        """action -> where the player's set comes from.
+
+        The source player's asset for a copied set, "own" for a set his
+        shipped blueprint stores itself, "" for the stock `_Default` set.
+        """
+        record = self._mods.get(asset)
+        copied = dict(record.animations) if record is not None else {}
+        own = set(animations.overridden_actions(self.read_original(asset)))
+        return {action: copied.get(action) or ("own" if action in own else "")
+                for action in animations.ACTIONS}
+
+    def copy_animation_set(self, target_asset: str, source_asset: str | None,
+                           actions: list[str], apply: bool = True) -> ModRecord | None:
+        """Give `target_asset` the `actions` sets of `source_asset`.
+
+        Grafts each `*Variations` array (tag, struct elements, montage imports
+        with their package outers, and names) into the target's CDO, or
+        replaces the one it stores. `source_asset` None/"" puts the target
+        back on his shipped set (an added player: the stock `_Default` set).
+        """
+        actions = list(actions)
+        for action in actions:
+            if action not in animations.ACTIONS:
+                raise ModManagerError(f"unknown animation action {action}")
+        if source_asset:
+            have = animations.overridden_actions(self.read_original(source_asset))
+            for action in actions:
+                if action not in have:
+                    raise ModManagerError(
+                        f"{source_asset.rsplit('/', 1)[-1]} has no {action} set of his own")
+        existing = self._mods.get(target_asset)
+        sets = dict(existing.animations) if existing is not None else {}
+        for action in actions:
+            if source_asset:
+                sets[action] = source_asset
+            else:
+                sets.pop(action, None)
+
+        if existing is not None and existing.is_added:
+            # Part of who the added player is: baseline and current file both,
+            # as with his jersey, so reverting his attributes keeps them.
+            def regraft(data: bytes) -> bytes:
+                if source_asset:
+                    return self._graft_animations(
+                        data, target_asset, {a: source_asset for a in actions})
+                return animations.remove_sets(data, actions, target_asset)
+            current = regraft(self.read_effective(target_asset))
+            base = regraft(self.read_original(target_asset))
+            self._added_base_file(target_asset).write_bytes(base)
+            self._mod_file(target_asset).write_bytes(current)
+            existing.animations = sets
+            self._save_state()
+            self._invalidate_roster(target_asset)
+            if apply:
+                self.rebuild_mod_pak()
+            return existing
+
+        if target_asset not in self.archive:
+            raise ModManagerError(f"{target_asset} is not in the game paks")
+        return self.edit_player(target_asset,
+                                dict(existing.edits) if existing is not None else {},
+                                dict(existing.identity) if existing is not None else {},
+                                label=existing.label if existing is not None else "",
+                                apply=apply, animations=sets)
+
+    # ------------------------------------------------------- adding players
+
+    def added_assets(self) -> list[str]:
+        """Assets for players this app put in the roster, not shipped ones.
+
+        An added player's textures and materials are added assets too, but they
+        are not players and must never reach the roster array, so they are told
+        apart by the owner they name.
+        """
+        return [a for a, m in self._mods.items() if m.is_added_player]
+
+    def added_player_count(self) -> int:
+        return len(self.added_assets())
+
+    def added_players(self) -> list[roster.PlayerEntry]:
+        """The added players, described the same way shipped ones are."""
+        added = set(self.added_assets())
+        return [p for p in self.players() if p.asset in added]
+
+    def taken_slots(self) -> set[int]:
+        """Every character index in use, shipped and added alike."""
+        return rosteradd.used_slots(self.players())
+
+    def next_character_slot(self) -> int:
+        return rosteradd.next_free_slot(self.players())
+
+    def cut_players(self) -> list[tuple[rosteradd.CutPlayer, bool]]:
+        """Players the game shipped art for but never listed, and whether each
+        one is already in the roster."""
+        taken = self.taken_slots()
+        return [(cut, cut.index in taken) for cut in rosteradd.CUT_PLAYERS]
+
+    def appearance_parts(self) -> dict[str, list[appearance.Part]]:
+        """The heads, builds and outfits an added player can be assembled from."""
+        names = self.archive.names()
+        return {"heads": appearance.heads(names),
+                "builds": appearance.builds(names),
+                "outfits": appearance.outfits(names)}
+
+    def added_companions(self, player_asset: str) -> list[str]:
+        """The textures and materials that exist only for one added player."""
+        return sorted(a for a, m in self._mods.items()
+                      if m.added.get("owner") == player_asset)
+
+    def companion_owner(self, asset: str) -> str:
+        record = self._mods.get(asset)
+        return record.added.get("owner", "") if record else ""
+
+    def donor_candidates(self) -> list[roster.PlayerEntry]:
+        """Players a new one can be cloned from.
+
+        Alternate-team entries are left out: they store almost nothing of their
+        own, so a clone of one would inherit its ratings from a base player and
+        show an empty editor.
+        """
+        return [p for p in self.players() if not p.is_variant]
+
+    def add_player(self, donor_asset: str, first_name: str, last_name: str,
+                   short_name: str = "", team: str = "", index: int | None = None,
+                   rarity: str = "", archetype: str = "",
+                   models: dict | None = None, icons: dict | None = None,
+                   head_mesh: str = "", body_mesh: str = "", outfit_mesh: str = "",
+                   own_art: bool = False, apply: bool = True) -> ModRecord:
+        """Put a new player in the roster, cloned from `donor_asset`.
+
+        Two files come out of this: the player's own parameters blueprint, and
+        a rewritten `NBDefaultContent` whose roster array now lists it. Both go
+        in the override pak, and the second is always rebuilt from the shipped
+        original so that adding and removing players compose.
+        """
+        players = self.players()
+        if index is None:
+            index = rosteradd.next_free_slot(players)
+        index = int(index)
+        taken = rosteradd.used_slots(players)
+        if index in taken:
+            raise ModManagerError(
+                f"character slot {index:03d} is already taken; "
+                f"{self.next_character_slot():03d} is free")
+        if team and team not in self.teams():
+            raise ModManagerError(f"unknown team {team}")
+
+        request = rosteradd.NewPlayer(
+            index=index, first_name=first_name, last_name=last_name,
+            short_name=short_name, team=team, rarity=rarity, archetype=archetype,
+            models=dict(models or {}), icons=dict(icons or {}))
+        if request.asset in self._mods or request.asset in self.archive:
+            raise ModManagerError(f"{request.file_name} already exists")
+
+        donor_data = self.read_effective(donor_asset)
+        donor = roster.parse_player(donor_data, donor_asset)
+        if donor is None:
+            raise ModManagerError(f"{donor_asset} is not a player parameters blueprint")
+
+        # A private copy of the donor's materials and card art, so repainting
+        # this player's face never touches the player it was cloned from.
+        kit = None
+        if own_art:
+            try:
+                kit = appearance.build_kit(self.read_effective, donor,
+                                           request.file_name)
+            except appearance.AppearanceError as exc:
+                raise ModManagerError(f"could not copy the donor's art: {exc}") from exc
+            for slot, path in kit.paths.items():
+                target = request.icons if slot in roster.ICON_PROPERTIES else request.models
+                target.setdefault(slot, path)
+
+        # Chosen parts win over the donor's, and over the kit.
+        for key, chosen in ((roster.HEAD_MESH, head_mesh),
+                            (roster.BODY_MESH, body_mesh),
+                            (roster.OUTFIT_MESH, outfit_mesh)):
+            if chosen:
+                request.models[key] = (chosen if chosen.startswith("/Game/")
+                                       else appearance.soft_path(chosen))
+
+        try:
+            data = rosteradd.clone_player(donor_data, donor_asset, request)
+        except rosteradd.RosterAddError as exc:
+            raise ModManagerError(str(exc)) from exc
+
+        asset = request.asset
+        self._added_base_file(asset).write_bytes(data)
+        self._mod_file(asset).write_bytes(data)
+        self._mods[asset] = ModRecord(
+            asset=asset,
+            applied_at=time.time(),
+            kind=ROSTER,
+            label=request.full_name,
+            added={
+                "donor": donor_asset,
+                "index": index,
+                "uid": request.uid,
+                "first_name": first_name,
+                "last_name": last_name,
+                "short_name": short_name,
+                "team": team,
+                "own_art": bool(kit),
+            },
+        )
+        if kit is not None:
+            self._store_kit(asset, kit)
+        self._sync_roster_list()
+        self._save_state()
+        self._invalidate_roster(asset)
+        if apply:
+            self.rebuild_mod_pak()
+        return self._mods[asset]
+
+    def player_appearance(self, asset: str) -> dict:
+        """Which parts and materials a player wears, ready to preview or clone.
+
+        Resolves the three meshes to pak paths and the five materials to soft
+        paths, so the result can be handed straight to `figure_scene` or used
+        as the starting point for a new player's appearance.
+        """
+        player = roster.parse_player(self.read_effective(asset), asset)
+        if player is None:
+            raise ModManagerError(f"{asset} is not a player parameters blueprint")
+        editor = roster.PlayerEditor(self.read_effective(asset), asset)
+        out = {
+            "head": appearance.asset_of(player.get(roster.HEAD_MESH) or ""),
+            "body": appearance.asset_of(player.get(roster.BODY_MESH) or ""),
+            "outfit": appearance.asset_of(player.get(roster.OUTFIT_MESH) or ""),
+            "skin": player.get(roster.SKIN_MATERIAL) or "",
+        }
+        out["cloth"] = editor.struct_asset_path(appearance.HOME_OUTFIT,
+                                                appearance.CLOTH_MATERIAL)
+        out["shoes"] = editor.struct_asset_path(appearance.HOME_OUTFIT,
+                                                appearance.SHOES_MATERIAL)
+        return out
+
+    def preview_figure(self, look: dict, width: int = 240, height: int = 320,
+                       camera=None, draft: bool = False):
+        """Render one appearance to an image, for the create-a-player dialog."""
+        scene = self.figure_scene(
+            head_asset=look.get("head", ""), body_asset=look.get("body", ""),
+            outfit_asset=look.get("outfit", ""), skin_material=look.get("skin", ""),
+            cloth_material=look.get("cloth", ""), shoes_material=look.get("shoes", ""))
+        options = render3d.RenderOptions(supersample=1 if draft else 2)
+        return render3d.render(scene, camera or self.figure_camera(scene),
+                               width, height, options), scene
+
+    def figure_scene(self, head_asset: str = "", body_asset: str = "",
+                     outfit_asset: str = "", skin_material: str = "",
+                     cloth_material: str = "", shoes_material: str = ""):
+        """One renderable figure assembled from a head, a body and an outfit.
+
+        The three meshes are authored against the same skeleton in the same
+        reference pose, so their vertices already line up - the head sits above
+        the shoulders without anything being moved. They are concatenated into
+        a single scene, each triangle tagged with the texture its material slot
+        resolves to, so the preview shows a dressed player rather than three
+        untextured shapes.
+        """
+        import numpy as np
+
+        positions, normals, uvs, indices, triangle_textures = [], [], [], [], []
+        textures: list = []
+        by_material: dict[str, int] = {}
+        offset = 0
+
+        def texture_slot(material_asset: str, fallback: str) -> int:
+            """Index into `textures` for a material, loading it at most once."""
+            key = material_asset or fallback
+            if key in by_material:
+                return by_material[key]
+            image = None
+            try:
+                texture_asset = self.resolve_added(appearance.asset_of(key)) if key else ""
+                if texture_asset:
+                    read = lambda path: self.read_effective(self.resolve_added(path))
+                    found = material.base_colour_texture(read, texture_asset)
+                    if found:
+                        image = self.load_image(self.resolve_added(found))
+            except Exception:
+                image = None
+            by_material[key] = len(textures)
+            textures.append(None if image is None
+                            else np.asarray(image.convert("RGB"), dtype=np.uint8))
+            return by_material[key]
+
+        # An outfit mesh names placeholder materials - `Default_Outfit_Cloth_Mat`
+        # and `Default_Outfit_Shoes_Mat` - which the game swaps for the player's
+        # own at runtime, and a body mesh names whichever player it was authored
+        # from. The preview does the same swap so it shows this player's kit
+        # rather than the placeholders'.
+        for asset in (body_asset, head_asset, outfit_asset):
+            if not asset:
+                continue
+            try:
+                parsed = self.mesh(asset)
+            except Exception:
+                continue
+            lod = parsed.lods[0]
+            positions.append(lod.positions)
+            normals.append(lod.normals if lod.normals is not None
+                           else np.zeros_like(lod.positions))
+            uvs.append(lod.uvs[0] if lod.uvs else np.zeros((len(lod.positions), 2),
+                                                           dtype=np.float32))
+            for section in lod.drawn_sections:
+                slot_name = ""
+                slot_material = ""
+                if 0 <= section.material_index < len(parsed.materials):
+                    slot = parsed.materials[section.material_index]
+                    slot_name = slot.name or ""
+                    resolved = self.resolve_asset(
+                        material.package_to_asset(slot.asset)) if slot.asset else ""
+                    slot_material = appearance.soft_path(resolved) if resolved else ""
+
+                chosen = slot_material
+                if asset == outfit_asset:
+                    if "shoes" in slot_name.lower():
+                        chosen = shoes_material or slot_material
+                    else:
+                        chosen = cloth_material or slot_material
+                elif "eye" not in slot_name.lower():
+                    # Everything on the head and body wears the skin material,
+                    # except the eyes, which have one of their own.
+                    chosen = skin_material or slot_material
+                tris = lod.indices[section.first_triangle:
+                                   section.first_triangle + section.num_triangles]
+                if not tris.size:
+                    continue
+                indices.append(tris.astype(np.int64) + offset)
+                triangle_textures.append(
+                    np.full(len(tris), texture_slot(chosen, slot_material),
+                            dtype=np.int32))
+            offset += len(lod.positions)
+
+        if not positions:
+            raise ModManagerError("nothing to preview")
+        return render3d.Scene(
+            positions=np.concatenate(positions).astype(np.float32),
+            indices=np.concatenate(indices).astype(np.uint32),
+            normals=np.concatenate(normals).astype(np.float32),
+            uvs=np.concatenate(uvs).astype(np.float32),
+            textures=textures,
+            triangle_textures=np.concatenate(triangle_textures))
+
+    @staticmethod
+    def figure_camera(scene) -> render3d.Camera:
+        """A camera looking the player in the face, framed on the whole figure."""
+        camera = render3d.Camera()
+        camera.yaw = math.radians(35.0)
+        camera.pitch = math.radians(6.0)
+        camera.frame(*scene.bounds)
+        return camera
+
+    def resolve_added(self, asset: str) -> str:
+        """Like `resolve_asset`, but an added player's own art counts too."""
+        if asset in self._mods:
+            return asset
+        return self.resolve_asset(asset)
+
+    def add_cut_player(self, cut: rosteradd.CutPlayer, donor_asset: str,
+                       apply: bool = True) -> ModRecord:
+        """Restore one of the players the game shipped art for but never listed.
+
+        Whatever survived of their own art is used - skin material, and cards
+        where they exist - and the donor supplies the rest, head mesh included.
+        """
+        request = rosteradd.cut_player_request(cut)
+        return self.add_player(
+            donor_asset=donor_asset,
+            first_name=request.first_name, last_name=request.last_name,
+            short_name=request.short_name, team=request.team, index=request.index,
+            models=request.models, icons=request.icons, apply=apply)
+
+    # ------------------------------------------------------------ PG2 import
+
+    def pg2_players(self, archive) -> list:
+        """PG2's players, each flagged `in_pg1` when PG1's roster has the name."""
+        from . import pg2
+        players = archive.players()
+        pg2.mark_in_pg1(players, [p.name for p in self.players()])
+        return players
+
+    def head_skin_textures(self, head_asset: str) -> dict[str, str]:
+        """The skin material a head mesh wears and its `_D`/`_N`/`_Mars` maps.
+
+        Returns {"material": asset, "D": asset, "N": asset, "Mars": asset},
+        leaving out whatever is not found. Eye slots are ignored.
+        """
+        parsed = self.mesh(head_asset, modded=False)
+        out: dict[str, str] = {}
+        for slot in parsed.materials:
+            if "eye" in (slot.name or "").lower() or not slot.asset:
+                continue
+            out["material"] = material.package_to_asset(slot.asset)
+            break
+        if not out:
+            return out
+        try:
+            params = material.texture_parameters(self.read_original(out["material"]))
+        except Exception:
+            params = []
+        for _, texture in params:
+            stem = texture.removesuffix(".uasset").lower()
+            for suffix, role in (("_d", "D"), ("_n", "N"), ("_mars", "Mars")):
+                if stem.endswith(suffix) and role not in out:
+                    out[role] = texture
+        return out
+
+    def head_tone(self, head_asset: str) -> tuple[float, float, float] | None:
+        """Median linear skin colour of a head's base-colour map (small mip)."""
+        cache = self.__dict__.setdefault("_head_tones", {})
+        if head_asset in cache:
+            return cache[head_asset]
+        tone = None
+        try:
+            texture = self.head_skin_textures(head_asset).get("D")
+            if texture:
+                import numpy as np
+                data = self.read_original(texture)
+                tex = uasset.parse_texture(data)
+                mip = min((m for m in tex.mips if m.width >= 32), key=lambda m: m.width,
+                          default=tex.mips[0])
+                img = np.asarray(uasset.decode_mip(data, tex, mip).convert("RGB"),
+                                 np.float32) / 255.0
+                px = img.reshape(-1, 3)
+                px = px[px.sum(1) > 0.05]
+                lin = np.where(px <= 0.04045, px / 12.92, ((px + 0.055) / 1.055) ** 2.4)
+                tone = tuple(float(v) for v in np.median(lin, axis=0))
+        except Exception:
+            tone = None
+        cache[head_asset] = tone
+        return tone
+
+    def suggest_pg2_head(self, skin_linear, limit: int = 1) -> list[str]:
+        """PG1 heads whose complexion is closest to a PG2 skin colour.
+
+        Matching tone matters because the head mesh carries its own material:
+        the body is recoloured to match, but a far-off tone shows at the seams.
+        """
+        import numpy as np
+        target = np.log(np.maximum(np.asarray(skin_linear, np.float32), 1e-4))
+        scored = []
+        for part in appearance.heads(self.archive.names()):
+            tone = self.head_tone(part.asset)
+            if tone is None:
+                continue
+            diff = np.log(np.maximum(np.asarray(tone, np.float32), 1e-4)) - target
+            scored.append((float((diff ** 2).sum()), part.asset))
+        scored.sort()
+        return [asset for _, asset in scored[:limit]]
+
+    def head_users(self, head_asset: str) -> list[str]:
+        """Names of roster players whose blueprint wears this head."""
+        soft = appearance.soft_path(head_asset)
+        users = []
+        for p in self.players():
+            try:
+                player = roster.parse_player(self.read_effective(p.asset), p.asset)
+            except Exception:
+                continue
+            if player is not None and player.get(roster.HEAD_MESH) == soft:
+                users.append(p.name)
+        return users
+
+    def _pg2_head(self, archive, pg2_player):
+        from . import pg2
+        if not pg2_player.head_mesh:
+            raise ModManagerError(f"{pg2_player.name} has no head mesh in PG2 to project from")
+        try:
+            return pg2.read_skeletal_lod0(archive.package(pg2_player.head_mesh))
+        except pg2.PG2Error as exc:
+            raise ModManagerError(f"could not read {pg2_player.name}'s PG2 head: {exc}") from exc
+
+    def port_pg2_head_mesh(self, archive, pg2_player, head_asset: str,
+                           dst_asset: str = "", method: str = "transplant"):
+        """A PG1 head package with a PG2 head's shape. Writes nothing.
+
+        `method`:
+
+        * "transplant" (default): PG2's own skin geometry - exact shape, closed
+          lids, PG2's mouth - re-UV'd into the donor head's UV islands of the
+          shared skin/body sheet, cut at and welded to the donor's neck ring
+          (every ring vertex is the donor's, exactly), with the donor's eyeballs
+          and teeth moved into PG2's sockets and mouth (`pg2port.transplant_head`).
+          Pass the result to `port_pg2_face(transplant=...)` to bake the face
+          for those UVs.
+        * "morph": the older fallback. The donor's topology, UVs and weights are
+          kept and pulled onto the PG2 surface by closest point
+          (`pg2port.morph_head`). It cannot match features: in game the lids
+          read as pulled open and the mouth as gaping.
+
+        Either way the material slots are the donor's (materials are never
+        cloned). With `dst_asset` the package is renamed to that path, so the
+        donor's owner keeps his own head shape.
+
+        Returns (package bytes, TransplantResult or MorphResult).
+        """
+        import numpy as np
+        from . import pg2port, skelmesh
+
+        pg2_mesh = self._pg2_head(archive, pg2_player)
+        data = self.read_original(head_asset)
+        try:
+            pkg, index, skel = skelmesh.read_package_mesh(data)
+        except (skelmesh.SkelError, mesh.MeshError, upackage.PackageError) as exc:
+            raise ModManagerError(f"{head_asset} could not be read for a mesh port: {exc}") from exc
+        if skel.to_bytes() != pkg.export_blobs[index]:
+            raise ModManagerError(f"{head_asset} does not round-trip; refusing to rewrite it")
+        lod = skelmesh.decode_lod(skel.lods[0])
+        parsed = mesh.parse_mesh(data, head_asset).lods[0]
+
+        if method == "transplant":
+            lod["sign"] = np.where(skel.lods[0].vertices[:, 7] > 127, 1, -1)
+            try:
+                result = pg2port.transplant_head(lod, skel.lods[0].sections, pg2_mesh)
+                new = skelmesh.replace_lod0(skel, result.sections)
+            except (pg2port.PortError, skelmesh.SkelError) as exc:
+                raise ModManagerError(f"could not transplant the PG2 head: {exc}") from exc
+            if not result.ring_exact:
+                raise ModManagerError("the neck ring could not be matched; refusing to write the head")
+            if not all(np.isfinite(s.positions).all() for s in result.sections):
+                raise ModManagerError("the transplanted head has invalid vertices")
+        elif method == "morph":
+            result = pg2port.morph_head(parsed.positions, parsed.normals, parsed.tangents,
+                                        parsed.indices, pg2_mesh)
+            if result.neck_moved > 1e-4:
+                raise ModManagerError("the neck seam moved; refusing to write the head")
+            if not np.isfinite(result.positions).all():
+                raise ModManagerError("the reshaped head has invalid vertices")
+            new = skelmesh.with_lod0_positions(skel, result.positions, result.normals,
+                                               result.tangents)
+        else:
+            raise ModManagerError(f"unknown head port method {method!r}")
+        pkg.set_export_blob(index, new.to_bytes())
+        if dst_asset:
+            appearance._rename_self(pkg, head_asset, dst_asset)
+        out = pkg.to_bytes()
+        # The result must parse back to the topology just written.
+        check = mesh.parse_mesh(out, dst_asset or head_asset).lods[0]
+        want = new.lods[0]
+        if (check.vertex_count != want.num_vertices
+                or not np.array_equal(np.asarray(check.indices).ravel().astype(np.int64),
+                                      np.asarray(want.indices).ravel().astype(np.int64))):
+            raise ModManagerError("the rewritten head did not parse back")
+        return out, result
+
+    def port_pg2_face(self, archive, pg2_player, head_asset: str,
+                      port_normals: bool = True, positions=None, transplant=None):
+        """Re-project a PG2 face onto a PG1 head's maps. Writes nothing.
+
+        Each texel of the head's skin sheet is mapped through 3D to the closest
+        point on the PG2 head (`pg2port.correspond`). Pass `positions` - the
+        head's vertices after `port_pg2_head_mesh` reshaped it - and the map is
+        exact; without them the PG2 head is fitted onto the PG1 head's shape
+        (scale + translation ICP on the face) first.
+
+        With `transplant` (the result of `port_pg2_head_mesh(method=
+        "transplant")`) the head region of the sheet is instead baked for the
+        transplanted head's own UVs (`pg2port.bake_transplant`): exact, since
+        that head is PG2's geometry.
+
+        Returns (PortedTextures, {"D"/"N"/"Mars": pg1 texture asset}).
+        """
+        import numpy as np
+        from . import pg2port
+
+        targets = self.head_skin_textures(head_asset)
+        if "D" not in targets:
+            raise ModManagerError(f"could not find the skin textures of {head_asset}")
+        if transplant is not None:
+            donor = {role: self.load_image(asset, modded=False)
+                     for role, asset in targets.items() if role in ("D", "N", "Mars")}
+            parsed = self.mesh(head_asset, modded=False)
+            face = pg2port.load_face(archive, pg2_player, size=1024)
+            ported = pg2port.bake_transplant(face, transplant, parsed.lods[0].uvs[0],
+                                             donor.get("D"), donor.get("N"), donor.get("Mars"),
+                                             port_normals=port_normals)
+            return ported, {k: v for k, v in targets.items() if k != "material"}
+        pg2_mesh = self._pg2_head(archive, pg2_player)
+
+        parsed = self.mesh(head_asset, modded=False)
+        lod = parsed.lods[0]
+        tris = [lod.indices[s.first_triangle:s.first_triangle + s.num_triangles]
+                for s in lod.drawn_sections
+                if 0 <= s.material_index < len(parsed.materials)
+                and "eye" not in (parsed.materials[s.material_index].name or "").lower()]
+        if not tris or not lod.uvs:
+            raise ModManagerError(f"{head_asset} has no skin section to paint")
+        verts = lod.positions if positions is None else np.asarray(positions, np.float32)
+        # Teeth, tongue and eyes are separate shells; leave the donor's own there.
+        skin_tris = pg2port.main_surface(verts, np.concatenate(tris))
+        donor = {role: self.load_image(asset, modded=False)
+                 for role, asset in targets.items() if role in ("D", "N", "Mars")}
+        size = donor["D"].width
+        corr = pg2port.correspond(verts, lod.uvs[0], skin_tris, pg2_mesh, size,
+                                  align=positions is None)
+        face = pg2port.load_face(archive, pg2_player, size=max(512, min(size, 1024)))
+        ported = pg2port.port_textures(face, corr, donor.get("D"), donor.get("N"),
+                                       donor.get("Mars"), port_normals=port_normals)
+        return ported, {k: v for k, v in targets.items() if k != "material"}
+
+    def team_outfit_sources(self, team: str) -> list[roster.PlayerEntry]:
+        """PG1 players on `team` who wear their own outfit (variants skipped)."""
+        return [p for p in self.players() if p.team == team and not p.is_variant]
+
+    def pg2_team_outfit(self, team: str, size: str = "", frame: str = "",
+                        kit_hint: str = "", source_asset: str = "",
+                        prefer: set | None = None) -> dict:
+        """The outfit an imported player should wear, borrowed from a PG1 player.
+
+        PG1 dresses a player through his blueprint: the outfit mesh (which must
+        fit the build) and the home / away cloth and shoe materials. A player
+        on the same team is picked - same build first, then one named in
+        `prefer` (players whose PG2 counterpart wears the same kit), then one
+        whose cloth material names `kit_hint`, then by name - unless
+        `source_asset` names one. Returns {"player": name,
+        "asset": blueprint, "outfit": mesh asset, "models": {struct.field: path}}
+        or {} when the team has nobody to borrow from.
+        """
+        if source_asset:
+            candidates = [p for p in self.players() if p.asset == source_asset]
+        else:
+            candidates = self.team_outfit_sources(team) if team else []
+        parts = self.appearance_parts()
+        scored = []
+        for p in candidates:
+            try:
+                look = self.player_appearance(p.asset)
+            except ModManagerError:
+                continue
+            outfit_part = next((o for o in parts["outfits"] if o.asset == look.get("outfit")), None)
+            body_part = appearance.build_of(look.get("body", ""), parts["builds"])
+            if not look.get("cloth"):
+                continue
+            score = 0
+            if body_part is not None and body_part.size == size and body_part.frame == frame:
+                score += 4
+            elif body_part is not None and body_part.frame == frame:
+                score += 2
+            if prefer and p.name in prefer:
+                score += 3
+            if kit_hint and kit_hint.lower() in (look.get("cloth") or "").lower():
+                score += 1
+            scored.append((-score, p.name, p, look, outfit_part))
+        if not scored:
+            return {}
+        scored.sort(key=lambda s: (s[0], s[1]))
+        _, _, p, look, outfit_part = scored[0]
+        editor = roster.PlayerEditor(self.read_effective(p.asset), p.asset)
+        models = {}
+        for struct_key in appearance.OUTFIT_STRUCTS:
+            for field_key in appearance.OUTFIT_FIELDS:
+                try:
+                    value = editor.struct_asset_path(struct_key, field_key)
+                except Exception:
+                    value = ""
+                if value:
+                    models[f"{struct_key}.{field_key}"] = value
+        outfit = look.get("outfit", "")
+        # The outfit mesh has to fit the new player's build; take the same
+        # family in the right size when the source wears a different build.
+        if outfit_part is not None and size and frame:
+            fits = appearance.outfits_for(parts["outfits"], size, frame)
+            same = next((o for o in fits if o.family == outfit_part.family), None)
+            outfit = same.asset if same is not None else outfit
+        return {"player": p.name, "asset": p.asset, "outfit": outfit, "models": models}
+
+    def import_pg2_player(self, archive, pg2_player, donor_asset: str = "",
+                          head_asset: str = "", port_textures: bool = True,
+                          port_normals: bool = True, port_stats: bool = True,
+                          port_mesh: bool = True, outfit_source: str = "",
+                          index: int | None = None, apply: bool = True,
+                          mesh_method: str = "transplant", jersey_number: str = "",
+                          jersey_route: str = "child", face_route: str = "own",
+                          animations: dict[str, str] | None = None) -> ModRecord:
+        """Add a PG2 player to PG1: name, team, stats, kit, head shape and face.
+
+        `donor_asset` is the blueprint cloned for every property PG2 does not
+        supply (defaults to Anfernee Hardaway, who stores every field).
+
+        `head_asset` is the PG1 head used as the base. With `port_mesh` the
+        player gets his **own head package** at `Players/<file>/<file>_Head`:
+        by default (`mesh_method="transplant"`) PG2's own head geometry fitted
+        into that head's UV islands, neck ring and material slots; with
+        `mesh_method="morph"` the older fallback, the donor head reshaped onto
+        the PG2 surface. Either way the donor head's owner keeps his shape.
+
+        `face_route` says where the ported face is painted:
+
+        * "own" (default, needs the own head): new `_D`/`_N`/`_Mars` textures in
+          the player's folder and `<file>_Head_Mat`, a child instance of the
+          donor head's shipped skin material (no shader map; full material
+          clones crash PG1) overriding only those textures. His head mesh and
+          body skin (`SkinMaterialInstanceAP`) wear it, so the shared head/body
+          sheet is his alone and the donor's textures are never touched.
+        * "repaint": the older fallback. The donor head's shipped textures are
+          repainted in place, so the donor's owner shows the new face too.
+
+        The jersey: PG2's team picks a PG1 player on the same team (or
+        `outfit_source`, a PG1 blueprint) whose outfit mesh and home / away
+        cloth and shoe materials are copied. With `jersey_number` he then gets
+        a jersey of his own (`give_own_jersey`, by `jersey_route`): that kit
+        re-lettered with his surname and number.
+        """
+        import tempfile
+        from . import pg2, pg2port
+
+        donor_asset = donor_asset or PG2_DEFAULT_DONOR
+        details = pg2.player_details(archive, pg2_player)
+        full = str(details.get("CharacterName") or pg2_player.name).strip()
+        first, last = roster.split_name(full)
+        short = str(details.get("ShortCharacterName") or "")
+        team = str(details.get("Team") or "").removesuffix("_C")
+        if team not in self.teams():
+            team = ""
+        port_mesh = port_mesh and bool(pg2_player.head_mesh)
+        if face_route not in ("own", "repaint"):
+            raise ModManagerError(f"unknown face route {face_route!r}")
+        if face_route == "own" and port_textures and not port_mesh:
+            raise ModManagerError("a face of his own needs his own head mesh; "
+                                  "port the head mesh or use face_route='repaint'")
+
+        face = None
+        if not head_asset:
+            face = pg2port.load_face(archive, pg2_player, size=256)
+            picks = self.suggest_pg2_head(face.skin_linear())
+            if not picks:
+                raise ModManagerError("no PG1 head could be matched; choose one")
+            head_asset = picks[0]
+        skin = self.head_skin_textures(head_asset).get("material", "")
+
+        body = outfit = ""
+        size = frame = ""
+        parts = self.appearance_parts()
+        m = re.search(r"(Small|Medium|Tall)(Slim|Strong)", str(details.get("BodyType", "")))
+        if m:
+            size, frame = m.group(1)[0], m.group(2)
+            build = next((b for b in parts["builds"]
+                          if b.size == size and b.frame == frame), None)
+            if build is not None:
+                body = build.asset
+
+        models: dict[str, str] = {}
+        if skin:
+            models[roster.SKIN_MATERIAL] = appearance.soft_path(skin)
+        chest = _pg2_chest(details)
+        kit = _pg2_kit(chest)
+        prefer = set()
+        if kit and team and not outfit_source:
+            # Team-mates whose PG2 selves wear the same kit (e.g. CHI_1992)
+            # are the right era: Pippen rather than Wade for Jordan.
+            names = {p.name for p in self.team_outfit_sources(team)}
+            for other in archive.players():
+                if other.name in names:
+                    try:
+                        if _pg2_kit(_pg2_chest(pg2.player_details(archive, other))) == kit:
+                            prefer.add(other.name)
+                    except Exception:
+                        pass
+        kit_source = self.pg2_team_outfit(team, size, frame, kit,
+                                          source_asset=outfit_source, prefer=prefer)
+        notes: list[str] = []
+        if kit_source:
+            outfit = kit_source["outfit"]
+            models.update(kit_source["models"])
+        else:
+            notes.append(f"no PG1 player on {team or 'that team'} to borrow a kit from; "
+                         "the donor's kit is kept")
+        if body and not outfit:
+            fits = appearance.outfits_for(parts["outfits"], size, frame)
+            outfit = fits[0].asset if fits else ""
+            if not outfit:
+                body = ""          # keep the donor's matched body and outfit
+
+        index = int(index) if index is not None else rosteradd.next_free_slot(self.players())
+        file_name = rosteradd.file_name_for(index, first, last)
+
+        head_data = morph = None
+        own_head = ""
+        if port_mesh:
+            own_head = (f"NBAPlaygrounds/Content/Characters/Models/Players/{file_name}/"
+                        f"{file_name}_Head.uasset")
+            if own_head in self._mods or own_head in self.archive:
+                raise ModManagerError(f"{own_head} already exists")
+            head_data, morph = self.port_pg2_head_mesh(archive, pg2_player, head_asset,
+                                                       dst_asset=own_head, method=mesh_method)
+
+        record = self.add_player(
+            donor_asset, first, last, short_name=short, team=team, index=index,
+            models=models, head_mesh=own_head or head_asset, body_mesh=body,
+            outfit_mesh=outfit, apply=False)
+        asset = record.asset
+
+        if head_data is not None:
+            self._added_base_file(own_head).write_bytes(head_data)
+            self._mod_file(own_head).write_bytes(head_data)
+            parsed = mesh.parse_mesh(head_data, own_head)
+            self._mods[own_head] = ModRecord(
+                asset=own_head, applied_at=time.time(), kind=MESH,
+                label="Head (PG2 shape)", pixel_format=parsed.kind,
+                width=parsed.vertex_count, height=parsed.triangle_count,
+                added={"owner": asset, "part": "Head (PG2 shape)"})
+
+        if port_stats:
+            edits = pg2.pg1_stat_edits(details)
+            stored = roster.parse_player(self.read_effective(asset), asset)
+            edits = {k: v for k, v in edits.items()
+                     if stored is not None and k in stored.by_name
+                     and stored.by_name[k].editable}
+            if edits:
+                try:
+                    self.edit_player(asset, edits=edits, apply=False)
+                except ModManagerError as exc:
+                    notes.append(f"stats not applied: {exc}")
+
+        face_assets: list[str] = []
+        own_face: dict = {}
+        coverage = 0.0
+        if port_textures and pg2_player.head_mesh:
+            ported, targets = self.port_pg2_face(
+                archive, pg2_player, head_asset, port_normals=port_normals,
+                positions=morph.positions if morph is not None and mesh_method == "morph" else None,
+                transplant=morph if morph is not None and mesh_method == "transplant" else None)
+            coverage = ported.coverage
+            images = {"D": ported.diffuse, "N": ported.normal, "Mars": ported.mars}
+            if face_route == "own":
+                own_face = self._give_own_head_material(
+                    asset, own_head, skin,
+                    images={r: i for r, i in images.items() if r in targets})
+                face_assets = [own_face["textures"][r] for r in ("D", "N", "Mars")
+                               if r in own_face["textures"] and images.get(r) is not None]
+            folder = Path(tempfile.mkdtemp(prefix="nbapg_pg2_"))
+            try:
+                for role, image in (images.items() if face_route == "repaint" else ()):
+                    if image is None or role not in targets:
+                        continue
+                    png = folder / f"{role}.png"
+                    image.save(png)
+                    self.import_image(targets[role], png, apply=False)
+                    face_assets.append(targets[role])
+            finally:
+                shutil.rmtree(folder, ignore_errors=True)
+
+        jersey_info = {}
+        if jersey_number and kit_source:
+            try:
+                jersey_info = self.give_own_jersey(asset, number=jersey_number, name=last,
+                                                   route=jersey_route, apply=False)
+            except ModManagerError as exc:
+                notes.append(f"own jersey not made: {exc}")
+
+        # Optional signature moves: action -> the PG1 player to copy them from.
+        by_source: dict[str, list[str]] = {}
+        for action, source in (animations or {}).items():
+            if source:
+                by_source.setdefault(source, []).append(action)
+        for source, actions in by_source.items():
+            try:
+                self.copy_animation_set(asset, source, actions, apply=False)
+            except ModManagerError as exc:
+                notes.append(f"animations not copied from {source.rsplit('/', 1)[-1]}: {exc}")
+
+        record = self._mods[asset]
+        record.added["pg2"] = {
+            "folder": pg2_player.folder,
+            "head": head_asset,
+            "own_head": own_head,
+            "head_moved_cm": round(morph.moved, 2) if morph is not None else 0.0,
+            "head_method": mesh_method if morph is not None else "",
+            "head_users": [n for n in self.head_users(head_asset) if n != full]
+                          if face_assets and not own_face else [],
+            "face_route": ("own" if own_face else "repaint") if face_assets else "",
+            "own_face": own_face.get("material", ""),
+            "face_textures": face_assets,
+            "face_coverage": round(coverage, 3),
+            "kit_from": kit_source.get("player", "") if kit_source else "",
+            "own_jersey": bool(jersey_info),
+            "notes": notes,
+        }
+        self._save_state()
+        if apply:
+            self.rebuild_mod_pak()
+        return record
+
+    # ------------------------------------------------------------ own face
+
+    def _set_skin_material(self, asset: str, soft: str) -> None:
+        """Point an added player's body skin at `soft`, in baseline and current."""
+        def repoint(data: bytes) -> bytes:
+            editor = roster.PlayerEditor(data, asset)
+            editor.set_asset_path(roster.SKIN_MATERIAL, soft)
+            return editor.to_bytes()
+
+        current = repoint(self.read_effective(asset))
+        base = repoint(self.read_original(asset))
+        self._added_base_file(asset).write_bytes(base)
+        self._mod_file(asset).write_bytes(current)
+        self._invalidate_roster(asset)
+
+    def _give_own_head_material(self, asset: str, own_head: str, skin_material: str,
+                                images: dict | None = None) -> dict:
+        """Give an added player's own head a skin material of his own.
+
+        The head (and the body, through `SkinMaterialInstanceAP`) wears the
+        donor head's skin material, whose `_D`/`_N`/`_Mars` sheet holds both
+        the head and the body islands. This clones those three textures into
+        the player's folder and makes `<file>_Head_Mat`, a child instance of the
+        donor's shipped material (no shader map, `jersey.child_material`) that
+        overrides only the textures. The player's head mesh and body skin are
+        repointed at it, so the donor's shipped textures are left alone.
+
+        `images` ({"D"/"N"/"Mars": PIL image}) is painted into the new
+        textures. Without it they start as the donor's *current* textures
+        (lossless), which is how an earlier repaint is moved over.
+        Returns {"material": asset, "textures": {role: asset}}.
+        """
+        import tempfile
+
+        targets = {k: v for k, v in self.head_skin_textures(own_head).items()
+                   if k in ("D", "N", "Mars")}
+        if not targets:
+            raise ModManagerError(f"could not find the skin textures of {skin_material}")
+        stem = asset.rsplit("/", 1)[-1].removesuffix(".uasset")
+        folder = f"{appearance.PLAYER_MODELS_DIR}{stem}/"
+        dst_mat = f"{folder}{stem}_Head_Mat.uasset"
+        owned = {role: f"{folder}{stem}_Head_{role}.uasset" for role in targets}
+        for dst in [dst_mat, *owned.values()]:
+            if dst in self._mods or dst in self.archive:
+                raise ModManagerError(f"{dst} already exists")
+        if own_head not in self._mods:
+            raise ModManagerError(f"{own_head} is not the player's own head")
+
+        texture_map = {targets[role]: owned[role] for role in targets}
+        try:
+            mat_data = jersey_art.child_material(self.read_original(skin_material),
+                                                 skin_material, dst_mat, texture_map)
+            head_base = jersey_art.repoint_import(self.read_original(own_head),
+                                                  skin_material, dst_mat)
+            head_current = jersey_art.repoint_import(self.read_effective(own_head),
+                                                     skin_material, dst_mat)
+        except (jersey_art.JerseyError, appearance.AppearanceError) as exc:
+            raise ModManagerError(f"own head material: {exc}") from exc
+
+        files = {dst_mat: (mat_data, mat_data)}
+        for role, src in targets.items():
+            base = appearance.clone_texture(self.read_original(src), src, owned[role])
+            current = (base if images is not None
+                       else appearance.clone_texture(self.read_effective(src), src, owned[role]))
+            files[owned[role]] = (base, current)
+        for dst, (base, current) in files.items():
+            self._added_base_file(dst).write_bytes(base)
+            self._mod_file(dst).write_bytes(current)
+            label = "Head material" if dst == dst_mat else "Head texture"
+            self._mods[dst] = ModRecord(
+                asset=dst, applied_at=time.time(),
+                kind=MATERIAL if dst == dst_mat else TEXTURE, label=label,
+                added={"owner": asset, "part": label})
+
+        self._added_base_file(own_head).write_bytes(head_base)
+        self._mod_file(own_head).write_bytes(head_current)
+        self._mesh_cache = None
+        self._set_skin_material(asset, appearance.soft_path(dst_mat))
+
+        if images:
+            tmp = Path(tempfile.mkdtemp(prefix="nbapg_face_"))
+            try:
+                for role, image in images.items():
+                    if image is None or role not in owned:
+                        continue
+                    png = tmp / f"{role}.png"
+                    image.save(png)
+                    self.import_image(owned[role], png, apply=False)
+            finally:
+                shutil.rmtree(tmp, ignore_errors=True)
+        return {"material": dst_mat, "textures": owned}
+
+    def move_face_to_own_material(self, asset: str, apply: bool = True) -> dict:
+        """Move an earlier PG2 import's repainted face onto a material of his own.
+
+        For a player imported before own head materials existed: his face was
+        painted over the donor head's shipped textures. Those repaints are
+        copied byte for byte into new textures of his own, his head and body
+        are pointed at a child material that uses them, and the donor's three
+        textures are restored to the shipped ones. Nothing else changes - not
+        his slot, UID, stats or jersey.
+        """
+        record = self._mods.get(asset)
+        info = (record.added.get("pg2") if record is not None else None) or {}
+        own_head = info.get("own_head", "")
+        if not own_head or own_head not in self._mods:
+            raise ModManagerError("the player has no head mesh of his own")
+        if info.get("own_face"):
+            raise ModManagerError("the player already has his own head material")
+        skin = self.head_skin_textures(own_head).get("material", "")
+        if not skin or skin not in self.archive:
+            raise ModManagerError("the player's head does not wear a shipped skin material")
+        shared = list(info.get("face_textures") or [])
+        result = self._give_own_head_material(asset, own_head, skin, images=None)
+        for texture in shared:
+            if texture in self._mods and texture in self.archive:
+                self.restore(texture, apply=False)
+        info.update({"own_face": result["material"],
+                     "face_textures": list(result["textures"].values()),
+                     "head_users": [], "face_route": "own"})
+        record.added["pg2"] = info
+        self._save_state()
+        self._invalidate_roster(asset)
+        if apply:
+            self.rebuild_mod_pak()
+        return {**result, "restored": shared}
+
+    def _store_kit(self, player_asset: str, kit: appearance.AppearanceKit) -> None:
+        """Register an added player's own textures and materials as mods.
+
+        Each one is stored twice, as every added asset is: the clone it began
+        as, which stands in for a shipped original, and the current version the
+        pak is built from. Repainting a face then reads and reverts exactly the
+        way editing a shipped texture does.
+        """
+        for companion, data in kit.files.items():
+            if companion in self._mods or companion in self.archive:
+                raise ModManagerError(f"{companion} already exists")
+            self._added_base_file(companion).write_bytes(data)
+            self._mod_file(companion).write_bytes(data)
+            self._mods[companion] = ModRecord(
+                asset=companion,
+                applied_at=time.time(),
+                kind=MATERIAL if companion in kit.materials else TEXTURE,
+                label=kit.labels.get(companion, ""),
+                added={"owner": player_asset, "part": kit.labels.get(companion, "")},
+            )
+
+    # ------------------------------------------------------------ own jersey
+
+    def _cloth_textures(self, material_asset: str) -> dict[str, str]:
+        """A jersey material's textures by role: "D" colour, "N" normal, "M" MARS."""
+        roles: dict[str, str] = {}
+        for _, texture in material.texture_parameters(self.read_effective(material_asset)):
+            leaf = texture.rsplit("/", 1)[-1].removesuffix(".uasset").lower()
+            role = "N" if leaf.endswith("_n") else "M" if "mars" in leaf else "D"
+            roles.setdefault(role, texture)
+        return roles
+
+    def _kit_art(self, material_asset: str, name: str = "",
+                 number: str = "") -> "jersey_art.KitArt | None":
+        try:
+            roles = self._cloth_textures(material_asset)
+            if set(roles) != {"D", "N", "M"}:
+                return None
+            images = {role: self.load_image(texture, modded=texture in self._mods)
+                      for role, texture in roles.items()}
+        except Exception:
+            return None
+        return jersey_art.KitArt.from_images(images, name=name, number=number)
+
+    def _cloth_materials(self, asset: str) -> dict[str, str]:
+        """A player's {"home": material asset, "away": material asset}."""
+        editor = roster.PlayerEditor(self.read_effective(asset), asset)
+        out = {}
+        for side, struct_key in (("home", appearance.HOME_OUTFIT),
+                                 ("away", appearance.AWAY_OUTFIT)):
+            try:
+                path = editor.struct_asset_path(struct_key, appearance.CLOTH_MATERIAL)
+            except Exception:
+                path = ""
+            if path:
+                out[side] = appearance.asset_of(path)
+        return out
+
+    def own_jersey_art(self, asset: str, number: str = "", name: str = "",
+                       numbers: dict[str, str] | None = None) -> dict:
+        """The player's current home and away kits re-lettered; nothing is stored.
+
+        Glyphs are borrowed from team-mates on the same jersey template (every
+        player on the team, labelled by surname; digits only from those whose
+        number is in `numbers` or `jersey.KNOWN_NUMBERS`), so the new name and
+        number come out in the kit's own font. A digit nobody supplies is
+        drawn. Returns {side: (KitArt, notes)}.
+        """
+        known = dict(jersey_art.KNOWN_NUMBERS)
+        known.update(numbers or {})
+        entry = next((p for p in self.players() if p.asset == asset), None)
+        if entry is None:
+            raise ModManagerError(f"{asset} is not in the roster")
+        materials = self._cloth_materials(asset)
+        team = [p for p in self.players() if p.team == entry.team and p.asset != asset]
+        worn = {p.asset: self._cloth_materials(p.asset) for p in team}
+        result = {}
+        for side, material_asset in materials.items():
+            owner = next((p for p in team if worn[p.asset].get(side) == material_asset), None)
+            donor = self._kit_art(material_asset,
+                                  name=owner.last_name if owner else "",
+                                  number=known.get(owner.name, "") if owner else "")
+            if donor is None:
+                raise ModManagerError(f"{material_asset} is not a three-texture jersey")
+            others = []
+            for p in team:
+                other = worn[p.asset].get(side)
+                if not other or other == material_asset:
+                    continue
+                art = self._kit_art(other, name=p.last_name, number=known.get(p.name, ""))
+                if art is not None:
+                    others.append(art)
+            try:
+                result[side] = jersey_art.make(donor, others, name=name, number=number)
+            except jersey_art.JerseyError as exc:
+                raise ModManagerError(f"{side} jersey: {exc}") from exc
+        return result
+
+    def _swap_cloth(self, asset: str, materials: dict[str, str]) -> None:
+        """Point a player's cloth slots at `materials`, in baseline and current file.
+
+        Both, so the jersey is part of who the added player is rather than an
+        edit that reverting his attributes would undo.
+        """
+        def repoint(data: bytes) -> bytes:
+            editor = roster.PlayerEditor(data, asset)
+            for side, mat in materials.items():
+                struct_key = appearance.HOME_OUTFIT if side == "home" else appearance.AWAY_OUTFIT
+                editor.set_struct_asset_path(struct_key, appearance.CLOTH_MATERIAL,
+                                             appearance.soft_path(mat))
+            return editor.to_bytes()
+
+        current = repoint(self.read_effective(asset))
+        base = repoint(self.read_original(asset))
+        self._added_base_file(asset).write_bytes(base)
+        self._mod_file(asset).write_bytes(current)
+        self._invalidate_roster(asset)
+
+    def give_own_jersey(self, asset: str, number: str = "", name: str = "",
+                        route: str = "child", single_side: str = "away",
+                        numbers: dict[str, str] | None = None,
+                        art: dict | None = None, apply: bool = True) -> dict:
+        """Give an added player a jersey of his own, with his name and number.
+
+        The player's current home and away kits (usually a team-mate's) are
+        re-lettered by `own_jersey_art`, then worn one of two ways
+        (`jersey.ROUTES`):
+
+        - "child": new texture packages in the player's folder plus, per side,
+          a small material instance whose parent is the kit he wore before.
+          No shader map is copied. Not yet proven in game.
+        - "commentator": the courtside commentator's shipped jersey textures
+          are repainted with the `single_side` kit and both of the player's
+          cloth slots point at the commentator's shipped material. Nothing new
+          is created, so it loads like any texture mod.
+
+        `art` may carry a ready `own_jersey_art` result. Returns a summary,
+        also kept as the player's `added["jersey"]`.
+        """
+        import tempfile
+
+        record = self._mods.get(asset)
+        if record is None or not record.is_added_player:
+            raise ModManagerError("only an added player can be given his own jersey")
+        if route not in jersey_art.ROUTES:
+            raise ModManagerError(f"unknown jersey route {route!r}")
+        if record.added.get("jersey"):
+            raise ModManagerError("the player already has his own jersey")
+        entry = next((p for p in self.players() if p.asset == asset), None)
+        name = name or record.added.get("last_name") or (entry.last_name if entry else "")
+        materials = self._cloth_materials(asset)
+        if not materials:
+            raise ModManagerError("the player has no jersey materials to start from")
+        if any(m not in self.archive for m in materials.values()):
+            # A cloned jersey (own_art) is a full copy of a shipped one, shader
+            # map and all - the kind that crashed the game. Start from the
+            # donor's shipped jersey instead, so the clone is never worn.
+            donor = record.added.get("donor", "")
+            shipped = self._cloth_materials(donor) if donor else {}
+            for side, mat in list(materials.items()):
+                if mat not in self.archive:
+                    if shipped.get(side) not in self.archive:
+                        raise ModManagerError(f"no shipped {side} jersey to start from")
+                    materials[side] = shipped[side]
+            self._swap_cloth(asset, materials)
+            art = None
+        art = art or self.own_jersey_art(asset, number=number, name=name, numbers=numbers)
+
+        stem = asset.rsplit("/", 1)[-1].removesuffix(".uasset")
+        folder = f"{appearance.PLAYER_MODELS_DIR}{stem}/"
+        worn: dict[str, str] = {}
+        kit = appearance.AppearanceKit()
+        paint: dict[str, Image.Image] = {}
+
+        if route == "child":
+            for side, parent in materials.items():
+                if side not in art:
+                    continue
+                texture_map = {}
+                for role, src in self._cloth_textures(parent).items():
+                    suffix = {"D": "D", "N": "N", "M": "Mars"}[role]
+                    dst = f"{folder}{stem}_Cloth_{side.title()}_{suffix}.uasset"
+                    kit.files[dst] = appearance.clone_texture(self.read_effective(src), src, dst)
+                    kit.textures.append(dst)
+                    kit.labels[dst] = f"{side.title()} jersey texture"
+                    texture_map[src] = dst
+                    paint[dst] = art[side][0].images()[role]
+                mat = f"{folder}{stem}_Cloth_{side.title()}_Mat.uasset"
+                try:
+                    kit.files[mat] = jersey_art.child_material(
+                        self.read_effective(parent), parent, mat, texture_map)
+                except jersey_art.JerseyError as exc:
+                    raise ModManagerError(f"{side} jersey material: {exc}") from exc
+                kit.materials.append(mat)
+                kit.labels[mat] = f"{side.title()} jersey material"
+                worn[side] = mat
+            for dst in kit.files:
+                if dst in self._mods or dst in self.archive:
+                    raise ModManagerError(f"{dst} already exists")
+        else:
+            single = single_side if single_side in art else next(iter(art))
+            for role, dst in self._cloth_textures(jersey_art.COMMENTATOR_MATERIAL).items():
+                paint[dst] = art[single][0].images()[role]
+            worn = {side: jersey_art.COMMENTATOR_MATERIAL for side in materials}
+
+        if kit.files:
+            self._store_kit(asset, kit)
+        painted = []
+        tmp = Path(tempfile.mkdtemp(prefix="nbapg_jersey_"))
+        try:
+            for i, (dst, image) in enumerate(paint.items()):
+                png = tmp / f"{i}.png"
+                image.save(png)
+                self.import_image(dst, png, apply=False)
+                painted.append(dst)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        self._swap_cloth(asset, worn)
+        summary = {
+            "route": route,
+            "number": str(number),
+            "name": name.upper(),
+            "materials": worn,
+            "worn_before": materials,
+            "textures": painted,
+            "notes": sorted({n for _, notes in art.values() for n in notes}),
+        }
+        record = self._mods[asset]
+        record.added["jersey"] = summary
+        self._save_state()
+        self._invalidate_roster(asset)
+        if apply:
+            self.rebuild_mod_pak()
+        return summary
+
+    def remove_own_jersey(self, asset: str, apply: bool = True) -> bool:
+        """Undo `give_own_jersey`: back into the kit he wore before.
+
+        The child route's textures and materials are deleted; the commentator
+        route's repainted textures go back to the shipped ones.
+        """
+        record = self._mods.get(asset)
+        info = record.added.get("jersey") if record is not None else None
+        if not info:
+            return False
+        self._swap_cloth(asset, info["worn_before"])
+        if info["route"] == "child":
+            for owned in list(info["materials"].values()) + list(info["textures"]):
+                if owned in self._mods:
+                    self.restore(owned, apply=False, _cascade=True)
+        else:
+            for shipped in info["textures"]:
+                if shipped in self._mods:
+                    self.restore(shipped, apply=False)
+        del record.added["jersey"]
+        if "pg2" in record.added:
+            record.added["pg2"]["own_jersey"] = False
+        self._save_state()
+        if apply:
+            self.rebuild_mod_pak()
+        return True
+
+    def _sync_roster_list(self) -> None:
+        """Kept as the name the added-player paths call; the work is shared."""
+        self._rebuild_default_content()
+
+    def _rebuild_default_content(self) -> None:
+        """Rebuild `NBDefaultContent` from every feature that contributes to it.
+
+        Three features write this one package: the roster list an added player
+        needs, the Crazy Event and shot-meter sliders, and campaign edits.
+        Each of them builds from the shipped original - which is what makes
+        them individually re-appliable - so they have to be layered here in one
+        pass. Doing it anywhere else means the last feature applied silently
+        undoes the others, which looks exactly like a mod that stopped working.
+        """
+        asset = DEFAULT_CONTENT_ASSET
+        paths = [rosteradd.package_path_of(a) for a in sorted(self.added_assets())]
+        slider_values = self._sliders if self._content_sliders_active() else {}
+        edits = self._campaign
+
+        if not paths and not slider_values and not edits:
+            record = self._mods.get(asset)
+            if record is not None and record.kind in (ROSTER_LIST, SLIDERS, CAMPAIGN):
+                self._mods.pop(asset)
+                try:
+                    self._mod_file(asset).unlink(missing_ok=True)
+                except OSError:
+                    pass
+            self._level_xp = None
+            return
+
+        data = self.archive.read(asset)
+        try:
+            if paths:
+                data = rosteradd.build_roster_list(data, paths)
+            if slider_values:
+                built = sliders.build_assets(
+                    lambda a, current=data: current if a == asset else self.read_original(a),
+                    slider_values, [])
+                data = built.get(asset, data)
+            if edits:
+                data = campaign.apply_campaign(data, edits)
+        except (rosteradd.RosterAddError, sliders.SliderError,
+                campaign.CampaignError, upackage.PackageError, ValueError) as exc:
+            raise ModManagerError(f"could not rebuild {asset.rsplit('/', 1)[-1]}: {exc}") from exc
+
+        # One file, so one record: whichever contributor a user would name it
+        # by, most specific first.
+        if paths:
+            kind, label = ROSTER_LIST, f"Roster list ({len(paths)} added)"
+        elif edits:
+            kind, label = CAMPAIGN, f"Campaign ({len(edits)} tournament(s))"
+        else:
+            kind, label = SLIDERS, "NBDefaultContent"
+        self._mod_file(asset).write_bytes(data)
+        self._mods[asset] = ModRecord(
+            asset=asset, applied_at=time.time(), kind=kind, label=label,
+            pixel_format=self._slider_preset if kind == SLIDERS else "")
+        self._level_xp = None
+
+    def _content_sliders_active(self) -> bool:
+        """True when the applied slider set moves anything NBDefaultContent holds."""
+        if not self._sliders:
+            return False
+        content = {name for name, spec in sliders.ALL_SLIDERS.items()
+                   if spec.group == sliders.GROUP_CONTENT}
+        stock = self.slider_stock()
+        return any(name in content and stock.get(name) != value
+                   for name, value in self._sliders.items())
 
     # --------------------------------------------------- save game: player XP
 
@@ -1222,11 +2870,16 @@ class ModManager:
         except (sliders.SliderError, upackage.PackageError, ValueError) as exc:
             raise ModManagerError(f"could not build the slider mods: {exc}") from exc
 
+        # NBDefaultContent is shared with added players and campaign edits, so
+        # it is not written here - `_rebuild_default_content` layers all three.
+        built.pop(DEFAULT_CONTENT_ASSET, None)
+
         # Drop slider assets this set no longer touches before writing the
         # new ones, so switching from a tournament-wide set to a narrow one
         # does not leave the old files behind.
         for asset in [a for a in self._mods
-                      if self._mods[a].kind == SLIDERS and a not in built]:
+                      if self._mods[a].kind == SLIDERS and a not in built
+                      and a != DEFAULT_CONTENT_ASSET]:
             self.restore(asset, apply=False)
 
         now = time.time()
@@ -1241,25 +2894,246 @@ class ModManager:
         self._slider_preset = preset
         self._slider_tournaments = bool(tournaments)
         self._save_slider_state()
+        self._rebuild_default_content()
         self._save_state()
-        self._level_xp = None      # NBDefaultContent may have been rewritten
         if apply:
             self.rebuild_mod_pak()
-        return len(built)
+        return len(built) + (1 if DEFAULT_CONTENT_ASSET in self._mods else 0)
 
     def restore_sliders(self, apply: bool = True) -> int:
         """Drop every slider mod and forget the set. Returns the count."""
-        assets = [a for a, m in self._mods.items() if m.kind == SLIDERS]
+        assets = [a for a, m in self._mods.items()
+                  if m.kind == SLIDERS and a != DEFAULT_CONTENT_ASSET]
         for asset in assets:
             self.restore(asset, apply=False)
+        shared = DEFAULT_CONTENT_ASSET in self._mods
         self._sliders = {}
         self._slider_preset = ""
         self._slider_tournaments = False
         self._save_slider_state()
-        self._level_xp = None
+        # Leaves the roster list and any campaign edits in place; the shared
+        # asset only goes away if the sliders were the only reason for it.
+        self._rebuild_default_content()
+        self._save_state()
         if apply:
             self.rebuild_mod_pak()
-        return len(assets)
+        return len(assets) + (1 if shared and DEFAULT_CONTENT_ASSET not in self._mods
+                              else 0)
+
+    # ------------------------------------------------------------- campaign
+    #
+    # The bracket is one array in NBDefaultContent, so - like the sliders - the
+    # edits themselves are the state and the rebuilt asset is an ordinary mod.
+    # Keeping the edits rather than the built bytes is what lets a campaign
+    # edit, an added player and a slider set share the file.
+
+    @property
+    def _campaign_state_path(self) -> Path:
+        return self.data_dir / "mods" / "campaign.json"
+
+    def _load_campaign_state(self) -> None:
+        try:
+            blob = json.loads(self._campaign_state_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        edits = blob.get("edits")
+        if not isinstance(edits, dict):
+            return
+        # Round numbers survive JSON as strings; the writer takes either, but
+        # normalising here keeps every reader of the state simple.
+        clean: dict[str, dict] = {}
+        for uid, edit in edits.items():
+            if not isinstance(edit, dict):
+                continue
+            rounds = edit.get("rounds")
+            if isinstance(rounds, dict):
+                edit = dict(edit)
+                edit["rounds"] = {int(k): v for k, v in rounds.items()
+                                  if str(k).isdigit() and isinstance(v, dict)}
+            clean[str(uid)] = edit
+        self._campaign = clean
+
+    def _save_campaign_state(self) -> None:
+        if not self._campaign:
+            try:
+                self._campaign_state_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return
+        tmp = self._campaign_state_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"edits": self._campaign}, indent=2),
+                       encoding="utf-8")
+        os.replace(tmp, self._campaign_state_path)
+
+    def campaign(self) -> campaign.Campaign:
+        """The bracket the game will actually play, added players included."""
+        return campaign.read_campaign(self.read_effective(DEFAULT_CONTENT_ASSET))
+
+    def shipped_campaign(self) -> campaign.Campaign:
+        """The bracket as it ships, for "restore this tournament" and diffs."""
+        return campaign.read_campaign(self.archive.read(DEFAULT_CONTENT_ASSET))
+
+    def campaign_edits(self) -> dict[str, dict]:
+        """A copy of the edits, not the state itself.
+
+        Round numbers come back as ints, not the strings a JSON round trip
+        would leave behind - callers index rounds by number.
+        """
+        copy = json.loads(json.dumps(self._campaign))
+        for edit in copy.values():
+            rounds = edit.get("rounds")
+            if isinstance(rounds, dict):
+                edit["rounds"] = {int(k): v for k, v in rounds.items()}
+        return copy
+
+    @property
+    def campaign_mod_count(self) -> int:
+        return len(self._campaign)
+
+    def apply_campaign(self, edits: dict[str, dict], apply: bool = True) -> int:
+        """Replace the campaign edits with `edits`. Returns the tournament count.
+
+        The whole edit set is written each time rather than merged, so the
+        caller's model is what lands - and dropping a tournament from the set
+        restores it.
+        """
+        clean = {uid: edit for uid, edit in (edits or {}).items() if edit}
+        try:
+            campaign.apply_campaign(self.archive.read(DEFAULT_CONTENT_ASSET), clean)
+        except campaign.CampaignError as exc:
+            raise ModManagerError(f"could not apply the campaign edits: {exc}") from exc
+
+        previous, self._campaign = self._campaign, clean
+        try:
+            self._rebuild_default_content()
+        except ModManagerError:
+            self._campaign = previous
+            raise
+        self._save_campaign_state()
+        self._save_state()
+        self._invalidate_roster()
+        if apply:
+            self.rebuild_mod_pak()
+        return len(clean)
+
+    def restore_campaign(self, uid: str = "", apply: bool = True) -> bool:
+        """Drop one tournament's edits, or all of them. True if anything changed."""
+        if uid:
+            if uid not in self._campaign:
+                return False
+            edits = {k: v for k, v in self._campaign.items() if k != uid}
+        else:
+            if not self._campaign:
+                return False
+            edits = {}
+        self.apply_campaign(edits, apply=apply)
+        return True
+
+    # --------------------------------------------------------------- config
+    #
+    # The match camera and the match rules are INI keys, not package
+    # properties, so this feature ships a whole shipped file as an override
+    # entry in the same pak everything else goes in. Whether a cooked build
+    # honours that is what `camera_spike` exists to answer.
+
+    def config_original(self) -> bytes:
+        """The shipped DefaultGame.ini."""
+        return self.read_original(gameconfig.CONFIG_ASSET)
+
+    def config_modded(self) -> bool:
+        return gameconfig.CONFIG_ASSET in self._mods
+
+    def config_preset(self) -> str:
+        record = self._mods.get(gameconfig.CONFIG_ASSET)
+        return record.pixel_format if record else ""
+
+    def camera_values(self) -> dict[str, str]:
+        """The camera keys the game will actually read."""
+        return gameconfig.read_camera(self.read_effective(gameconfig.CONFIG_ASSET))
+
+    def camera_presets(self) -> dict[str, dict[str, str]]:
+        return gameconfig.camera_presets(self.config_original())
+
+    def apply_camera(self, values: dict[str, str], preset: str = "",
+                     apply: bool = True) -> Path | None:
+        """Override DefaultGame.ini with a camera set. Returns the mod pak."""
+        try:
+            built = gameconfig.apply_camera(self.config_original(), values)
+        except gameconfig.ConfigError as exc:
+            raise ModManagerError(f"could not build the camera mod: {exc}") from exc
+
+        asset = gameconfig.CONFIG_ASSET
+        self._mod_file(asset).write_bytes(built)
+        self._mods[asset] = ModRecord(
+            asset=asset, applied_at=time.time(), kind=CONFIG,
+            label=asset.rsplit("/", 1)[-1], pixel_format=preset)
+        self._save_state()
+        return self.rebuild_mod_pak() if apply else None
+
+    def camera_spike(self, apply: bool = True) -> Path | None:
+        """The pak-side spike. Kept for the record: the game ignored it."""
+        return self.apply_camera(gameconfig.SPIKE_CAMERA, preset="Spike", apply=apply)
+
+    # The route that reaches the game. The user config layer is a file in the
+    # player's Saved folder, not the mod pak, so it is not a mod record and
+    # "Restore All" does not touch it - it has its own restore.
+
+    def user_camera_path(self) -> Path:
+        return gameconfig.user_config_path()
+
+    def user_camera(self) -> dict[str, str]:
+        """The camera keys the user config layer overrides, if any."""
+        return gameconfig.user_camera()
+
+    def user_camera_active(self) -> bool:
+        return bool(self.user_camera())
+
+    def effective_camera(self) -> dict[str, str]:
+        """What the game will actually use: the shipped set, merged over."""
+        values = gameconfig.read_camera(self.config_original())
+        values.update(self.user_camera())
+        return values
+
+    def apply_user_camera(self, values: dict[str, str]) -> Path | None:
+        """Write a camera set into the user `Game.ini`. Returns the file.
+
+        Only keys that differ from the shipped camera are written: the layer
+        merges, so anything left out keeps coming from the game and a later
+        patch that retunes the camera still moves it. A set identical to the
+        shipped one therefore writes nothing and clears the override instead.
+        """
+        shipped = gameconfig.read_camera(self.config_original())
+        changed = {key: str(value) for key, value in values.items()
+                   if str(value) != shipped.get(key)}
+        if not changed:
+            self.restore_user_camera()
+            return None
+        try:
+            return gameconfig.write_user_camera(changed)
+        except gameconfig.ConfigError as exc:
+            raise ModManagerError(f"could not write the camera settings: {exc}") from exc
+
+    def camera_preset_name(self) -> str:
+        """Which preset the installed camera matches, or Custom / Broadcast."""
+        current = self.effective_camera()
+        for name, values in self.camera_presets().items():
+            if values == current:
+                return name
+        return gameconfig.CUSTOM
+
+    def user_camera_spike(self) -> Path:
+        return self.apply_user_camera(gameconfig.SPIKE_CAMERA)
+
+    def restore_user_camera(self) -> bool:
+        """Take our section out of the user `Game.ini`. True if there was one."""
+        try:
+            return gameconfig.clear_user_camera()
+        except gameconfig.ConfigError as exc:
+            raise ModManagerError(f"could not write the camera settings: {exc}") from exc
+
+    def restore_config(self, apply: bool = True) -> bool:
+        """Drop the config override so the shipped DefaultGame.ini applies again."""
+        return self.restore(gameconfig.CONFIG_ASSET, apply=apply)
 
     # ---------------------------------------------------------------- audio
 
@@ -1680,8 +3554,38 @@ class ModManager:
                 break
         return written, errors
 
-    def restore(self, asset: str, apply: bool = True) -> bool:
-        """Drop one mod so the game falls back to its shipped original."""
+    def restore(self, asset: str, apply: bool = True,
+                _cascade: bool = False) -> bool:
+        """Drop one mod so the game falls back to its shipped original.
+
+        Two kinds of added asset need something other than deletion. A texture
+        or material belonging to an added player has no shipped original to
+        fall back to, so restoring it puts back the clone it started as and
+        keeps it in the pak - deleting it would leave the player pointing at
+        nothing. Removing the player itself takes its whole set of art with it.
+        """
+        record = self._mods.get(asset)
+        if record is None:
+            return False
+
+        if record.is_added_art and not _cascade:
+            base = self._added_base_file(asset)
+            if not base.is_file():
+                return False
+            self._mod_file(asset).write_bytes(base.read_bytes())
+            record.edits, record.identity = {}, {}
+            record.source_image = ""
+            self._save_state()
+            if record.kind == MESH:
+                self._mesh_cache = None
+            if apply:
+                self.rebuild_mod_pak()
+            return True
+
+        companions = self.added_companions(asset) if record.is_added_player else []
+        for companion in companions:
+            self.restore(companion, apply=False, _cascade=True)
+
         record = self._mods.pop(asset, None)
         if record is None:
             return False
@@ -1690,13 +3594,19 @@ class ModManager:
         # rather than by guessing the suffix.
         paths = [self._mod_file(asset)]
         paths += list(self.sources_dir.glob(f"{self._key(asset)}.*"))
+        if record.is_added:
+            paths.append(self._added_base_file(asset))
         for path in paths:
             try:
                 path.unlink(missing_ok=True)
             except OSError:
                 pass
+        if record.is_added_player:
+            # The player no longer exists, so it must leave the roster array as
+            # well - otherwise the game loads a reference to a missing package.
+            self._sync_roster_list()
         self._save_state()
-        if record.kind == ROSTER:
+        if record.kind in (ROSTER, ROSTER_LIST):
             self._invalidate_roster(asset)
         if record.kind == MESH:
             self._mesh_cache = None
@@ -1712,6 +3622,11 @@ class ModManager:
         self._slider_preset = ""
         self._slider_tournaments = False
         self._save_slider_state()
+        self._campaign = {}
+        self._save_campaign_state()
+        # Everything that contributes to NBDefaultContent is now gone, but a
+        # stale entry here would otherwise keep the pak alive with nothing in it.
+        self._rebuild_default_content()
         self._level_xp = None
         self.rebuild_mod_pak()
         return count

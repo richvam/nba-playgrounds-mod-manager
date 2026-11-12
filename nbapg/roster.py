@@ -143,6 +143,25 @@ TEAM = "Team"
 
 TEXT_PROPERTIES = ("Facts", "DidYouKnow")
 
+# Soft object paths stored as plain FStrings. Between them they decide what a
+# player looks like on court and on their card, which is what makes a cloned
+# player able to stand on its own rather than mirror the one it came from.
+BODY_MESH = "BodyMeshAP"
+HEAD_MESH = "HeadMeshAP"
+OUTFIT_MESH = "OutfitMeshAP"
+SKIN_MATERIAL = "SkinMaterialInstanceAP"
+LOBBY_ICON = "LobbyIcon"
+ROUND_ICON = "RoundIcon"
+LEVELUP_ICON = "LevelupIcon"
+
+MODEL_PROPERTIES = (BODY_MESH, HEAD_MESH, OUTFIT_MESH, SKIN_MATERIAL)
+ICON_PROPERTIES = (LOBBY_ICON, ROUND_ICON, LEVELUP_ICON)
+ASSET_PATH_PROPERTIES = MODEL_PROPERTIES + ICON_PROPERTIES
+
+CHARACTER_INDEX = "CharacterIndex"
+RARITY = "Rarity"
+ARCHETYPE = "PlayerArchetype"
+
 IDENTITY_FIELDS = (
     (FIRST_NAME, "First name"),
     (LAST_NAME, "Last name"),
@@ -236,7 +255,7 @@ def read_value(data: bytes, prop: Property, names: list[str] | None = None):
         return struct.unpack_from("<f", data, prop.value_at)[0]
     if prop.type == "BoolProperty":
         return bool(prop.extra)
-    if prop.type == "StrProperty":
+    if prop.type in ("StrProperty", "AssetObjectProperty"):
         return upackage.decode_fstring(data, prop.value_at)[0]
     if prop.type == "ByteProperty":
         # An enum-backed byte stores the literal as an FName, not a raw index.
@@ -430,6 +449,94 @@ class PlayerEditor:
         if prop.type != "StrProperty":
             raise RosterEditError(f"{key} is a {prop.type}, not a string")
         self._edits[self._index_of(key)] = upackage.encode_fstring(text)
+
+    def set_asset_path(self, key: str, path: str) -> None:
+        """Repoint a soft object path such as `HeadMeshAP` or `LobbyIcon`."""
+        prop = self.player.by_name.get(key)
+        if prop is None:
+            raise RosterEditError(f"{key} is not stored in this player's asset")
+        if prop.type != "AssetObjectProperty":
+            raise RosterEditError(f"{key} is a {prop.type}, not an asset path")
+        self._edits[self._index_of(key)] = upackage.encode_fstring(path)
+
+    def set_struct_asset_path(self, struct_key: str, field_key: str,
+                              path: str) -> None:
+        """Repoint a soft object path nested inside a struct.
+
+        The jersey and shoe materials live one level down, in
+        `HomeOutfitMaterials` and `AwayOutfitMaterials`. A struct's payload is
+        itself a tagged property list, so it is rebuilt the same way the export
+        is: every field re-emitted with its own tag, and the one being changed
+        given a new length.
+        """
+        prop = self.player.by_name.get(struct_key)
+        if prop is None or prop.type != "StructProperty":
+            raise RosterEditError(f"{struct_key} is not a struct in this player's asset")
+
+        # Home and away each hold two paths, so the second edit has to build on
+        # the first rather than on the shipped bytes - otherwise setting the
+        # shoes would quietly undo the jersey.
+        staged = self._edits.get(self._index_of(struct_key))
+        if staged is None:
+            blob, start, end = self.player.blob, prop.value_at, prop.value_at + prop.size
+        else:
+            blob, start, end = staged, 0, len(staged)
+        fields = walk_properties(blob, self.player.names, start)
+        if not fields:
+            raise RosterEditError(f"{struct_key} could not be read")
+        target = next((f for f in fields if f.name == field_key), None)
+        if target is None:
+            raise RosterEditError(f"{struct_key} has no {field_key}")
+        if target.type != "AssetObjectProperty":
+            raise RosterEditError(f"{field_key} is a {target.type}, not an asset path")
+
+        parts: list[bytes] = []
+        for sub in fields:
+            payload = (upackage.encode_fstring(path) if sub is target
+                       else blob[sub.value_at:sub.value_at + sub.size])
+            tag = bytearray(blob[sub.tag_at:sub.value_at])
+            struct.pack_into("<i", tag, 16, len(payload))
+            parts.append(bytes(tag))
+            parts.append(payload)
+        last = fields[-1]
+        parts.append(blob[last.value_at + last.size:end])
+        self._edits[self._index_of(struct_key)] = b"".join(parts)
+
+    def struct_asset_path(self, struct_key: str, field_key: str) -> str:
+        """Read one of those nested soft object paths back."""
+        prop = self.player.by_name.get(struct_key)
+        if prop is None or prop.type != "StructProperty":
+            return ""
+        staged = self._edits.get(self._index_of(struct_key))
+        blob, start = ((self.player.blob, prop.value_at) if staged is None
+                       else (staged, 0))
+        for sub in walk_properties(blob, self.player.names, start) or []:
+            if sub.name == field_key and sub.type == "AssetObjectProperty":
+                return upackage.decode_fstring(blob, sub.value_at)[0]
+        return ""
+
+    def set_enum(self, key: str, literal: str) -> None:
+        """Set an enum-backed byte, e.g. `Rarity` to `EPlayerRarity::PR_Epic`.
+
+        The literal is stored as an FName, so an unfamiliar one grows the
+        package's name table rather than being rejected.
+        """
+        prop = self.player.by_name.get(key)
+        if prop is None:
+            raise RosterEditError(f"{key} is not stored in this player's asset")
+        if prop.type != "ByteProperty" or prop.size != 8:
+            raise RosterEditError(f"{key} is not an enum-backed byte")
+        index, number = self.player.package.fname(literal)
+        self._edits[self._index_of(key)] = struct.pack("<ii", index, number)
+        self._touched_imports = True     # the name table grew
+
+    def touch(self) -> None:
+        """Force a rebuild even when no property value changed.
+
+        Renaming a package edits the name table rather than any property, and
+        without this the editor would hand back the untouched original.
+        """
+        self._touched_imports = True
 
     def set_text(self, key: str, source: str) -> None:
         """Replace the source string of an FText property such as `Facts`."""

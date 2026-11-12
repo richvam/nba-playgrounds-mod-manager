@@ -37,6 +37,9 @@ class PakEntry:
     blocks: list = field(default_factory=list)  # (start, end) absolute offsets
     encrypted: bool = False
     block_size: int = 0
+    # Pak v5 (PakFile_Version_RelativeChunkOffsets, UE 4.20+) stores block
+    # offsets relative to the entry's own header; v3/v4 store them absolute.
+    version: int = PAK_VERSION
 
 
 class _Reader:
@@ -103,7 +106,8 @@ def read_index(path: str) -> tuple[str, dict[str, PakEntry]]:
                 blocks.append((r.u64(), r.u64()))
         encrypted = r.take(1)[0] != 0
         block_size = r.u32()
-        entries[name] = PakEntry(offset, csize, usize, method, blocks, encrypted, block_size)
+        entries[name] = PakEntry(offset, csize, usize, method, blocks, encrypted, block_size,
+                                 version)
     return mount, entries
 
 
@@ -122,9 +126,10 @@ def read_entry(fh, entry: PakEntry, max_bytes: int | None = None) -> bytes:
         fh.seek(entry.offset + ENTRY_HEADER_SIZE)
         return fh.read(limit)
 
+    base = entry.offset if entry.version >= 5 else 0
     out = bytearray()
     for start, end in entry.blocks:
-        fh.seek(start)
+        fh.seek(base + start)
         out += zlib.decompress(fh.read(end - start))
         if len(out) >= limit:
             break

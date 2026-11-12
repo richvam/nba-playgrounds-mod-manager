@@ -1,0 +1,527 @@
+# Roadmap — Campaign editor, camera presets, team editor
+
+*Written 2026-09-02 against v1.4 build 289 (UE 4.14.3) and the mod manager at
+commit `425e6bd`. Everything below was checked by decoding the shipped paks
+with the project's own `upak` / `upackage` / `roster.walk_properties`; nothing
+has been verified in a running game yet, and each section says what the first
+in-game test should be.*
+
+## The one finding that shapes all three features
+
+The game keeps far more in data than the slider work assumed. Two containers
+hold almost everything the next features need, and the manager already reads
+and rewrites both:
+
+| Container | What it turned out to hold | Already touched by |
+|---|---|---|
+| `NBDefaultContent.uasset` — CDO `Default__NBDefaultContent_C`, 237 tagged properties | The whole tournament mode (`TournamentsInformation`), pack rewards, XP economy, the `Teams` and `Arenas` registries, loading tips, store items | `rosteradd.py` (rewrites `Characters`), `sliders.py` (shot meter, Crazy Events), `savegame.py` (XP thresholds) |
+| `NBAPlaygrounds/Config/DefaultGame.ini` — inside `…WindowsNoEditor_P.pak` | Match rules (`RoundTime`, `ShotClock`, `MatchMaxScore`), the gameplay camera (`NBSideCamera`, 26 keys), 94 `NBCharacter` keys, 49 `NBBall` keys, 23 `NBBasket` keys, and a commented-out "NBA JAM camera" the developers left behind | Nothing yet — the manager has never shipped a config file |
+
+The consequence: the Campaign tab is a UI over one package the tool already
+round-trips byte-for-byte, and camera presets are a text file. Neither needs
+new format research. The one parsing detail that was missing is small: in 4.14
+an array of structs carries an inner `StructProperty` tag (name, type, size,
+index, struct name, 16-byte guid, has-guid byte) between the element count and
+the first element. `walk_properties` handles the elements once you skip it.
+
+---
+
+## 1. Campaign tab
+
+### What the data says
+
+`TournamentsInformation` is 13 structs, one per tournament, in play order.
+Each holds a `UID` (`T001`–`T013`), the `Tournament` enum, the `Arena` import,
+the Crazy Event it unlocks, four sets of unlock texts, and `RoundsInfo` — four
+round structs:
+
+```
+Round                 ETournamentRoundsEnum   8th / 4th / Semi / Final
+RoundAILevel          EAILevel                AIL_T1 … AIL_T13_Final (39 values → the 52 AIConfig_T* assets)
+RoundRarity           EPlayerRarity           Common / Rare / Epic / Legendary
+MatchDuration         EMatchTimeConfigs       MTC_3Mins or MTC_5Mins — nothing else exists
+Ball                  EBallsEnum              only "Ball" exists
+ChallengeType         ETournamentChallengeTypesEnum   16 kinds (below)
+ChallengeValue        int
+ChallengeDescription  Text                    "Score 2 THREE-POINTERS in one game."
+Opponents             2 × { CharacterParamsClass → <NNN>_<Name>_C import }
+Unlocked / Played / ChallengeDone             bool defaults; live state is in the save
+```
+
+Challenge kinds: AlleyOops, AwesomeDunks, AwesomeDunksShortChar, Blocks,
+BlocksOfDunkOrAlleyoop, ConsecutiveAwesomeDunks, ConsecutiveFieldScores,
+ConsecutiveTriples, CrazyEvents, FieldPoints, Scores, ScoresFromOwnField,
+Steals, Triples, WinWithMaxTriples, WinWithScoreAdvantage.
+
+The shipped bracket, for reference: T001 New York opens with Billups & Grant
+Hill on `AIL_T1` for 3 minutes with a "score 2 threes" challenge and ends with
+a 5-minute final against Carmelo & Derrick Rose; T006 Las Vegas onward is all
+Legendary-rarity rounds; T013 Miami's final is Bird & McHale, "score 50". Every
+8th/4th/Semi is 3 minutes and every Final is 5. The full decode is in the
+project doc `campaign-data-findings.md`.
+
+### Scope agreed for v1: opponents, and round rules & challenges
+
+| Edit | Mechanism | Effort |
+|---|---|---|
+| Swap either opponent in any round | Change the `CharacterParamsClass` import index. If the player is not already among the package's 1,035 imports, add an import pair (`<Name>_C` class + its package) — the same thing `rosteradd.build_roster_list` does for `Characters`. Added players work too. | Low |
+| AI level, rarity, match length, challenge type, challenge value | Fixed-width byte/int writes in place; no resize | Trivial |
+| Challenge description and the four unlock-text sets | `TextProperty` resize; `upackage` repairs offsets exactly as it does for roster trivia | Low |
+| Crazy Event unlocked by a tournament | One byte enum (`CE_Dunk/Fire/Speed/Stars/Time/Triple`, `COUNT` = none) | Trivial |
+
+Deferred (not in v1 but the data supports them): pack rewards per tournament
+(`CardsPacksConfigTournament`), XP payouts (24 `Experience*` ints), arena per
+tournament (any of the 13 arena imports), reordering tournaments.
+
+### Built 2026-09-01
+
+`nbapg/campaign.py` and `tests/test_campaign.py` are in: the array decodes,
+rebuilds byte-equal, and takes opponent swaps, all six round enums, the
+challenge value, a resizing challenge description and the Crazy Event. Enum
+literals are checked against the package's own name table, so a value the exe
+does not define cannot be written. The manager holds the edits (not the built
+bytes) in `mods/campaign.json` and exposes `campaign()`, `shipped_campaign()`,
+`apply_campaign()` and `restore_campaign()`. `ui_campaign.py` is the tab -
+tournaments, rounds, the round editor, restore per tournament or whole, and
+bracket files - with `tests/test_ui_campaign.py` driving it against the real
+install. Still to do: the deferred items below, and an in-game test of a
+played round.
+
+Found while wiring it up: **three features write `NBDefaultContent` and each
+built from the shipped original**, so applying a Crazy Events or shot-meter
+slider silently dropped every added player from the roster, and a campaign edit
+would have been a third way to lose the other two. `ModManager` now has one
+`_rebuild_default_content()` that layers roster list, sliders and campaign in
+order; `test_campaign` covers all three at once.
+
+### Proposed shape
+
+`nbapg/campaign.py` — `read_campaign(data) -> list[Tournament]`,
+`apply_campaign(original, tournaments) -> bytes`. Like the roster list, the
+array is always rebuilt from the *shipped* `NBDefaultContent` so campaign
+edits, added players, and slider edits to the same package compose instead of
+stacking. `modmanager` already treats `NBDefaultContent` as a single override
+that several features contribute to; campaign edits become one more
+contributor.
+
+`ui_campaign.py` — left: 13 tournaments; middle: the 4 rounds; right: the
+round editor with two opponent pickers (search across the roster, same widget
+as *Copy from player…*), dropdowns for AI level / rarity / length / challenge
+type, a number for the target, and the description text. A "Mod" tick per
+tournament, *Restore this tournament*, *Restore all*, and JSON export/import of
+the whole bracket so a community-night bracket can be shared.
+
+### Risks and the first in-game tests
+
+- **`ETournamentsEnum` is a 13-value C++ enum.** A 14th tournament is out of
+  scope for a data mod; the map screen and progress save almost certainly
+  index the enum. Reordering the array is *probably* safe because each entry
+  carries its own enum value, but that is the first thing to test.
+- **Tournament progress lives in the save.** Editing opponents in a tournament
+  the player has already beaten will not un-beat it; that is fine, and the
+  save side was deliberately left out of scope.
+- **Two opponents is an assumption the gameplay code makes**, not just the
+  data. Do not expose the array length.
+- **Unlock text arrays are 3 entries each** — probably one per platform or
+  per language fallback. Edit all three together until a test says otherwise.
+- First test: swap T001's 8th-round opponents to two obviously different
+  players, change the challenge to "Perform 1 BLOCK", and play the round.
+  Second test: change T001 round 1 to `MTC_5Mins`. Third: reorder T001 and
+  T002 and see which arena the map opens.
+
+---
+
+## 2. Camera presets — Broadcast, Arcade, and a 2K-style Drive
+
+### What the data says
+
+The match camera is `NBSideCamera`, configured entirely from
+`[/Script/NBAPlaygrounds.NBSideCamera]` in `DefaultGame.ini`:
+
+```
+FieldOfView=30
+bEnableCameraLag=True   CameraLagSpeed=8   CameraLagMaxDistance=500   CameraLagSideOffset=2
+DistanceToTarget=2000
+Rotation=(X=-9,Y=-90,Z=0)          ; pitch -9°, yaw -90° = looking across the court from the sideline
+FixedHeight=300   HeightOffset=190   SideTeamOffset=335
+BoundsMin=(X=-850,Y=-1100)   BoundsMax=(X=850,Y=1100)
+VOffsetPlaygroundRange=(X=-300,Y=300)   VOffsetCameraRange=(X=110,Y=215)
+UseLimits=False   OwnSideMinSoftX=0.2  OwnSideMaxSoftX=0.33  OtherSideMinSoftX=0.33  OtherSideMaxSoftX=0.66
+HardLimitWidth=0.15   XSpeed=6000   OtherSideX=550
+StopAndYawMinMaxDistance=(X=200.0,Y=2000.0)   MaxYaw=10.0   MaxYawSpeed=5.0
+MoveDotRequiredToUpdateCameraTrans=0.95
+```
+
+Directly under it, commented out, is the developers' own alternative labelled
+**"Settings for NBA JAM camera"**: `FieldOfView=35`, `Rotation=(X=-14,…)`,
+`HeightOffset=164`, `SideTeamOffset=100`, tighter bounds. That is a shipped,
+tuned second preset for free. The three-point contest uses a separate static
+class (`NBCameraThreePoint`: `StaticLocation`, `StaticRotation`, `FieldOfView=50`).
+
+### Built 2026-09-01
+
+`ui_camera.py` is the Camera page, on the Gameplay tab beside the sliders,
+with `tests/test_ui_camera.py` driving it. Broadcast and Arcade are in and
+work; Drive has now been seen in game (2026-09-05) and retuned from the
+footage - see "About Drive" below. Every key is
+editable, drawn from the shape of the shipped value (number, vector, bool)
+rather than from invented per-key ranges. Only keys that differ from the
+shipped camera are written, and applying the shipped camera clears the
+override entirely. Not done: the rules sliders (`RoundTime`, `ShotClock`,
+`MatchMaxScore`), which the same `gameconfig` machinery now unblocks.
+
+### The presets
+
+| Preset | Idea | Starting values |
+|---|---|---|
+| **Broadcast** (stock) | The shipped sideline camera | as above |
+| **Arcade / NBA JAM** | Lower, wider, closer — the devs' own commented block | FOV 35, pitch −14, HeightOffset 164, SideTeamOffset 100, bounds ±750/±1000 |
+| **Drive (2K-style)** | High behind one baseline, looking down the floor at the far basket and tracking the ball | Yaw 180, FOV 55, pitch −30, `DistanceToTarget` 1900, double height, side offsets zeroed — *seen in game, see below* |
+| **Custom** | Every key exposed as a slider, saved as a named preset | — |
+
+**About Drive.** Step 1 was done on 2026-09-05: a yaw of 180 *does* give a
+usable behind-the-play view. The camera sits behind one baseline and tracks the
+ball the length of the floor. It does **not** flip ends - `Rotation` is a fixed
+value, so the camera always faces the same hoop - which is the one part of a 2K
+camera it cannot copy. Everything else is tuning, and the first pass had two
+faults, both the same mistake in different keys:
+
+* **The near basket in the middle of the shot.** `DistanceToTarget=2600` parked
+  the camera behind the baseline and outside the arena (the court's tree is in
+  frame), with the near backboard and stanchion between the camera and the
+  play. Fixed by pulling the distance in to 1900, roughly doubling the height
+  (`FixedHeight` 620, `HeightOffset` 700) and steepening the pitch to -30, which
+  drops the near hoop to the bottom edge, and by capping `BoundsMax` so the
+  camera cannot drift back out of the arena again.
+
+* **Zooming in on a change of possession.** `SideTeamOffset`, `OtherSideX` and
+  `CameraLagSideOffset` move the camera along the court's long axis when the
+  ball changes ends. From the sideline that is a lateral pan; from down the
+  floor it is a dolly straight at the play, so after a made basket the camera
+  crowded the hoop and the far end went off screen. All three are zeroed, and
+  `UseLimits` stays `False` because the `OwnSide`/`OtherSide` soft limits move
+  the camera on the same axis.
+
+A third fault, measured off a second clip on the same day: the camera lag is
+wound the wrong way for this framing. With the ball at the far end the far
+backboard is 52px wide in open play and 101px after a basket - the camera
+closes to about half its distance, roughly 1300 units. The two possession
+offsets are 885 of that; the remaining ~400 is `CameraLagMaxDistance=500`,
+which lets the camera trail the target and then reel it back in. Sideways that
+is a soft pan; head-on it is a zoom pump. So the leash is shortened to 150,
+`CameraLagSpeed` raised to 12 and `XSpeed` to 9000, so the camera keeps up
+rather than falling behind and rushing in.
+
+A wider `FieldOfView` (55) is what puts the other end of the floor back on
+screen, and a smaller `VOffsetCameraRange` takes out a vertical bob that is far
+more obvious head-on than from the sideline.
+
+**`BoundsMin`/`BoundsMax`/`XSpeed`: tried, reverted, leave them alone.** The
+first tuned build reached the game on 2026-09-05 at 10:11 and the framing was
+right - the near hoop and the overhanging tree were both out of shot and the
+whole offensive half was visible, which is the reference framing. But on the
+first made three the camera left the court and finished buried in the concrete,
+the entire frame grey. The cause was this round's own change: widening the
+bounds to +/-2600 and raising `XSpeed` to 9000, meant to stop the camera being
+clamped into the play. Whatever else those bounds are, they are the volume that
+keeps the camera inside the arena, and a fast down-court camera is exactly the
+case that needs it. Both are back at the shipped values and a test asserts
+Drive never writes them.
+Step 3 - "report Drive as not possible from data" - is off the table; the
+remaining work is per-court tuning, since the arenas differ in length.
+
+**The tip-off dock, 2026-09-05.** With the framing fixed, a match opens with the
+camera jammed against the far hoop - close enough to read spectators' faces -
+easing back to its proper distance over about six seconds and resolving just as
+the tip-off ends. The pull-back is smooth and monotonic, so it is the follow
+logic reeling in a bad start pose rather than a cut, and the basket's screen
+position moves as it goes, so the camera is travelling rather than just widening
+its field of view.
+
+`UseLimits` was the first guess and it is wrong: tried both ways in game, both
+still dock. Off framed better on other counts, so Drive leaves it shipped. The
+A/B was still worth running, because what it bought was an **elimination**. The
+dock has survived every key this preset has ever touched, across five builds, so
+the cause has to be one Drive has always left at the shipped value:
+
+```
+bEnableCameraLag  BoundsMin  BoundsMax  VOffsetPlaygroundRange
+OwnSideMinSoftX  OwnSideMaxSoftX  OtherSideMinSoftX  OtherSideMaxSoftX
+HardLimitWidth  XSpeed  StopAndYawMinMaxDistance  MaxYaw  MaxYawSpeed
+MoveDotRequiredToUpdateCameraTrans
+```
+
+Of those, exactly one gates whether the camera updates its transform *at all*:
+`MoveDotRequiredToUpdateCameraTrans`, shipped at **0.95** - a dot product inside
+18 degrees of perfect alignment. Nobody is running before a tip-off, so the test
+never passes, the transform is never updated, and the camera holds whatever pose
+it was initialised with until the players break and the dot finally clears. That
+is the observed timing exactly. It also explains why the shipped camera never
+shows the fault: a stale transform seen from the sideline still frames the whole
+court, whereas head-on a stale transform is a stale *distance*, which reads as a
+zoom. Drive now sets it to 0.1.
+
+If that is not it either, the next candidate is `StopAndYawMinMaxDistance=(X=200,
+Y=2000)` - a distance range whose minimum of 200 is about where the camera docks.
+`tools/camera_try.py` takes arbitrary `Key=Value` overrides now, so either can be
+swept without touching the presets.
+
+**Can it flip on a change of possession? No - settled 2026-09-05 from the
+binary.** `ANBSideCamera` is a native class, so its whole config surface is its
+reflected property list, which is in the shipping exe's name table as UTF-16
+around `0x2089c68`-`0x208a408`:
+
+```
+CameraBoom  Camera  FieldOfView  bEnableCameraLag  CameraLagSpeed
+CameraLagMaxDistance  DistanceToTarget  Rotation  FixedHeight  HeightOffset
+SideTeamOffset  CameraLagSideOffset  UseLimits  DrawLimits  IsLeft
+OwnSideMinSoftX  OwnSideMaxSoftX  OtherSideMinSoftX  OtherSideMaxSoftX
+HardLimitWidth  LimitInterpolationSpeed  XSpeed  OtherSideX  BoundsMin
+BoundsMax  VOffsetPlaygroundRange  VOffsetCameraRange
+StopAndYawMinMaxDistance  MaxYaw  MaxYawSpeed
+MoveDotRequiredToUpdateCameraTrans  InitYaw  CurrentMinLimit  CurrentMaxLimit
+TargetBall  MyGameState  LocalPC
+```
+
+There is no property that rotates the camera by possession. `Rotation` is one
+static value; the only dynamic rotation in the class is the `MaxYaw` swivel.
+The camera *does* know which end play is at - that is `IsLeft`, and it is why
+`SideTeamOffset`, `OtherSideX` and the `OwnSide`/`OtherSide` soft limits exist -
+but it spends that knowledge on **position only**, never on rotation. A flip
+would have to come from C++.
+
+Three properties in that list are new, and none of them is in the shipped
+config block:
+
+| Property | Why it is interesting |
+|---|---|
+| `DrawLimits` | a debug bool sitting directly beside `UseLimits`; if it is honoured it draws the limit volume in game, which would finally settle what `BoundsMin`/`BoundsMax` clamp |
+| `LimitInterpolationSpeed` | how fast the camera slides between the soft limits - another candidate for the lurch on a change of possession |
+| `InitYaw` | the camera's starting yaw |
+
+Whether any is a `UPROPERTY(config)`, and so reachable from an INI at all, the
+name table does not say. `tools/camera_try.py` writes them so it can be tried:
+`camera_try.py drive --draw-limits`, and `camera_try.py yaw 90` for the `MaxYaw`
+experiment - a wide `MaxYaw` is the closest the class comes to a camera that
+turns to follow the ball.
+
+That tool also exists because three sessions of footage in a row came back
+showing the *old* camera: "Apply to Game" writes what the running app's
+`gameconfig` module holds, so editing the presets and applying without
+restarting the Mod Manager writes the previous values. The tool imports fresh
+each run and prints back what it wrote.
+
+### How to ship a config change
+
+Two options; the roadmap recommends A for v1 with B as the developer loop.
+
+> **Tested 2026-09-01: option A does not work.** The spike
+> (`tools/config_spike.py`, `nbapg/gameconfig.py`) shipped `FieldOfView=60` as
+> a `NBAPlaygrounds/Config/DefaultGame.ini` entry in the override pak; the
+> in-game camera was unchanged. A cooked build reads `Default*.ini` before, or
+> otherwise independently of, the mod pak, so **anything INI-based must go
+> through option B** - the user `Game.ini` layer. That applies to the camera
+> presets and to the rules sliders alike. The editor, the mod kind and the
+> round-trip test all stand; only the delivery step changes.
+>
+> **Tested 2026-09-01: option B works.** The same `FieldOfView=60`, written as a
+> `[/Script/NBAPlaygrounds.NBSideCamera]` section in the user `Game.ini`, gave a
+> visibly wider camera in game. So the user config layer is the delivery route
+> for everything INI-backed - the camera presets and the rules sliders both -
+> and it needs no pak rebuild: `write_user_camera` merges only the keys being
+> changed, `clear_user_camera` takes the section back out. The open question is
+> the one the roadmap already flagged: mods now live in two places, which
+> "why did my mod stop applying" recovery has to know about.
+
+**A — override `DefaultGame.ini` in the mod pak.** Read the shipped file from
+`…_P.pak`, replace the `[NBSideCamera]` block, write the whole file into
+`…_ZZZModManager_P.pak` under the same path. This is the model every other
+feature uses, restores the same way, and stays inside the "never modify the
+shipped paks" rule. Cooked UE4 builds read `Default*.ini` from the pak, so an
+override pak should win; **this is the single thing to verify first**, because
+if the engine reads config before mounting `_P` paks, option A silently does
+nothing.
+
+**B — user config layer.** UE4 also reads
+`%LOCALAPPDATA%\NBAPlaygrounds\Saved\Config\WindowsNoEditor\Game.ini`, which
+*merges* over `DefaultGame.ini`: write only the keys you change, no pak
+rebuild, restore by deleting the file. It is the faster loop for tuning
+presets by hand (edit, relaunch, look) and a good fallback if A fails. It is a
+file in the player's own Saved folder, like the save-game edits — not a
+shipped file — so it is within the ground rules, but it is also a second place
+mods can live, which complicates "why did my mod stop applying" recovery.
+
+`nbapg/gameconfig.py` — a small INI section reader/writer that preserves
+comments and key order (the shipped file has both and `configparser` would
+destroy them), plus `read_camera()`, `apply_camera(preset)`, and the built-in
+presets. UI: a "Camera" category on the existing Gameplay tab rather than a
+new tab — the preset dropdown, Load/Apply/Restore and Save Set/Load Set already
+exist there.
+
+---
+
+## 3. Team editor
+
+### What the data says
+
+A team blueprint's CDO is small — `Name` (Text), `Icon`, `BigIcon`,
+`SelectedIcon`, `CollectionIcon`, `CollectionSelectedIcon`,
+`CollectionStatsIcon` (soft texture paths). There is **no roster list on the
+team**: membership is the two team imports on each *player* asset, which the
+roster editor already rewrites. The registry is `NBDefaultContent.Teams`, 32
+entries: the 30 NBA franchises plus `SeattleSuperSonics_C` and
+`ThePlaygrounders_C`; `EmptyTeam` and `EmptyOldTeam` are separate properties.
+Arenas are a parallel registry (`Arenas`, 13 entries; each arena carries
+`ArenaName`, `MapLevel`, `CardIcon`, `UnlockedByTournament`).
+
+### Scope
+
+| Feature | Mechanism | Effort |
+|---|---|---|
+| Rename a team | `Name` TextProperty in the team blueprint — same code path as player trivia | Low |
+| Change logos / cards | Textures already editable on the Textures tab; the editor should just deep-link to the six icon textures | Trivial |
+| Move players between teams in bulk | Filter roster by team → *Apply to all… → Team* ; today this is per-player only | Low |
+| A real custom team | Clone a team blueprint the way `rosteradd.clone_player` clones a player (rename package, set `Name` and the six icon paths), append its import to `Teams`, then assign players to it. Cloning a logo set into the Textures tab's **Added Players**-style category is the same material/texture clone the appearance code already does | Medium |
+| Team-level "apply to all" | Boost a whole team's gameplay ratings — already possible via filter + apply-to-all; expose it as one button on the team | Trivial |
+
+### Risks
+
+- A 33rd entry in `Teams` has the same unknowns as a 352nd player: the team
+  selection grid, and anywhere a team index is saved. Test in the Customize
+  Match team picker before building the UI.
+- `TeamDefault` and `EmptyTeam` exist for a reason — check whether the game
+  uses `EmptyTeam` as a sentinel (e.g. "free agent") before repurposing it.
+
+---
+
+## Found along the way — worth a line each
+
+- **Match rules are INI keys**: `RoundTime=300`, `ShotClock=12`,
+  `MatchMaxScore=99`, `NearPointValue=2`, `FarPointValue=3`. A "Rules" slider
+  category (quarter length, shot clock, win score, 2s/3s worth) drops out of
+  the same `gameconfig.py` the camera needs.
+- **Ball, basket and character physics** — 49 + 23 + 94 INI keys — overlap
+  the slider tab's Ball Physics / Reach categories but reach further
+  (rim restitution ranges, dunk min/max distance, alley-oop fly time). The
+  existing `.uasset` sliders should stay the source of truth where both exist;
+  the INI keys extend them.
+- **XP economy and pack odds** (`Experience*`, `CardsPacksConfigLevel`,
+  `SilverCardsPackPrice=250`, `GoldCardsPackPrice=1000`) are plain ints/floats
+  in `NBDefaultContent` — a "Progression" slider category costs an afternoon.
+- **`LoadingTips` (30 Text entries)** — trivial to edit; fun for a community
+  night build.
+- **The exe reads `ETournamentsEnum`, `EAILevel` and friends by value**, so
+  every enum edit should be validated against the name table
+  (`EAILevel::AIL_T7_Semi` and so on) rather than typed freely.
+
+## Suggested order
+
+1. **Config delivery spike** (half a day): override `DefaultGame.ini` with
+   `FieldOfView=60` in the mod pak; launch; confirm the camera changed. This
+   unblocks camera presets *and* rules sliders, and tells us whether option A
+   works at all.
+2. **Camera presets** — Broadcast and Arcade are certain; Drive is the
+   experiment, budget one evening and be willing to drop it.
+3. **`campaign.py` + tests** — parse, rebuild unchanged, byte-equal; then the
+   opponent swap and the round-rule edits; then the tab.
+4. **Team editor** — rename + bulk move first (all existing code paths),
+   custom team last.
+
+## Verification standard
+
+Same as the rest of the project: every new writer gets a round-trip test that
+rebuilds the shipped asset unchanged and asserts byte equality
+(`NBDefaultContent` already has this via `test_rosteradd`; the INI writer
+needs one against the shipped `DefaultGame.ini`), plus a "read back through
+the written pak" test. In-game behaviour stays listed under *Notes and limits*
+until someone has actually seen it.
+
+---
+
+## PG2 head meshes (transplant since 2026-11-12; the reshape loaded in game)
+
+The PG2 Import tab gives an imported player **his own head package** at
+`Players/<file>/<file>_Head`, stored as a mesh companion of the player.
+"Experimental: port head mesh" is on by default for players with a PG2 head.
+`ModManager.port_pg2_head_mesh(method=...)` builds it two ways:
+
+- **"transplant" (default, `pg2port.transplant_head`).** PG2's own skin
+  triangles - exact shape, closed lids, PG2's mouth - in the donor head's
+  package. UVs: each PG2 triangle takes the donor UV at its closest donor
+  point; a triangle that straddles a donor UV seam keeps the side most of its
+  corners chose and its odd corner is re-projected on that side (vertex split
+  there); then each UV chart is re-solved as a cotangent-harmonic map pinned
+  at its border with a weak pull toward the closest-point UVs, which removes
+  most folds (3.5% of triangles left, slivers at island borders and inside the
+  mouth). Every UV stays inside the donor's head islands, so the body's islands
+  on the shared sheet are untouched. The head region of the sheet is then
+  baked from PG2's maps through those UVs (`bake_transplant`; normal-map
+  texels rotated from PG2's tangent frame to the new one), so texture and
+  geometry agree. Neck: PG2's head runs ~18 cm lower; it is cut at the plane
+  of the donor's neck ring and the cut loop moved onto that ring (up to 2.6 cm
+  for Jordan, faded out over 6 cm); all 24 donor ring vertices are reproduced
+  bit-exactly (position, packed normal, influences), PG2's 10 extra ring
+  vertices lie on the ring's edges. Weights: the nearest donor skin vertex's.
+  Eyeballs and teeth/tongue: the donor's own shells (their UVs point into the
+  donor's eye texture and skin sheet), moved and scaled into PG2's sockets and
+  mouth. `_Mars` AO is set flat at the donor's head mean, because PG2's AO is
+  already in the synthesised colour; writing it to `_Mars` too gave the dark
+  eye sockets seen in game.
+- **"morph" (fallback, `pg2port.morph_head`).** The donor's topology pulled
+  onto the PG2 surface by closest point. In game (2026-11-11) it loaded fine
+  but looked wrong: closest point does not match features, so the eyelids
+  were pulled open around bulging eyeballs, the mouth gaped over the teeth,
+  and the face did not read as Jordan.
+
+Measured for Jordan on Biyombo's head (scratchpad compare_v2.png): the
+transplant's skin is within 0.012 cm (mean) of PG2's skin, and PG2's head above
+the neck is covered to 0.021 cm mean, 2.2 cm max (the neck blend); the morph
+left 0.29 cm mean / 1.2 cm p95 / 2.7 cm max, concentrated at lids and lips.
+
+**What is proven (tests/test_pg2.py).**
+
+- `nbapg/skelmesh.py` reads every field of a cooked 4.14 SkeletalMesh export
+  (sections, index buffer, active/required bones, import map, GPU skin vertex
+  buffer, optional colour buffer, adjacency, tail) and writes it back **byte for
+  byte on all 297 shipped heads**. Layout notes are in its docstring; two
+  details: `Size` is cooked as 0, and the colour buffer is present only when
+  `bHasVertexColors` (strip(2), stride, count, raw - no bulk header).
+- `pg2.read_skeletal_lod0` now parses 4.20 `FSkeletalMeshLODRenderData`
+  forward from the reference skeleton (sections with bone maps, skin weight
+  buffer, signed packed normals), validated on 398 of 404 PG2 heads; the
+  other six fall back to the old header-search reader (geometry only).
+- PG2 and PG1 use the *same* `Body_Type_01_Skeleton`: identical 85 bones in
+  the same order and the same reference pose. No bone remapping is needed and
+  PG2 heads have no eye bones. PG2 heads also ship the same eye (2 x 192 tris)
+  and teeth/tongue shells (104 / 498 / 510 tris) as PG1's.
+- The reshaped head parses back with the donor's vertex/triangle counts, bone
+  indices inside each section's bone map, unchanged weights / UVs / indices,
+  the neck loop exactly in place, bounds covering the new shape, and the
+  renamed package still importing the donor's material (not a clone).
+
+**Why the texture-sheet constraint shapes the transplant.** Writing PG2's vertices,
+triangles, UVs and weights into the package works too
+(`skelmesh.replace_lod0`; tested: writes, parses back, re-serialises, bones
+valid) but is not wired in, because of the texture sheet: a PG1 head's skin
+material is *also the body's* (`SkinMaterialInstanceAP` is set to it), and its
+`_D` sheet holds the body's UV islands next to the head's. PG2 UVs would land
+on top of the body's islands, and the donor player's own head (which keeps
+using the same sheet with PG1 UVs) would show garbage. Fixing that needs a
+private material (cloned materials crash PG1) or a UV repack into free sheet
+space (there is not enough). The transplant therefore keeps PG2's geometry
+but moves its UVs into the donor's head islands (above). Writing PG2's own
+topology this way loaded in game for the morph's package layout; the
+transplant changes vertex and index counts, so check it in game too.
+
+**Still shared.** The face textures are repainted in place, so the donor
+head's owner (e.g. Biyombo for Jordan) shows the new face on his own shape.
+With the transplant the face is laid out for the PG2 head's UVs, which only
+roughly follow the donor's features, so on the donor's own head it looks
+more off than it did with the morph.
+
+**First in-game checks.** (1) The added player loads into a match and his head
+is not invisible / exploded (bad vertex buffer). (2) No crash when the donor
+head's owner and the new player are on court together. (3) The neck seam and
+lighting at the collar. If (1) fails, write the donor head unchanged under
+the new path (`appearance._rename_self` only, no vertex rewrite) to separate
+"renamed head package" from "rewritten vertices".

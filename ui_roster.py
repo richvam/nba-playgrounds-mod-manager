@@ -13,10 +13,15 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from nbapg import roster, savegame
+from PIL import Image, ImageTk
+
+from nbapg import animations, appearance, roster, rosteradd, savegame
 
 CHECK = "✓"
+ADDED = "+"
+SAME_AS_DONOR = "Same as the donor"
 LOCKED_NOTE = "not stored in this asset"
+STOCK_ANIMATIONS = "Shipped set (no copy)"
 
 
 class ScrollableFrame(ttk.Frame):
@@ -235,6 +240,400 @@ class CopyDialog(tk.Toplevel):
         self.destroy()
 
 
+class AddPlayerDialog(tk.Toplevel):
+    """Create a roster slot the game never had, and decide what stands in it.
+
+    A donor supplies everything not chosen here - ratings, animations, trivia -
+    but the head, the build and the outfit are picked independently of it, and
+    the preview shows the three of them assembled before anything is written.
+
+    Giving the player their own art copies the donor's materials and textures
+    into a folder of the new player's own, so repainting the face afterwards
+    touches only this player. Without it the new player shares the donor's
+    textures, and repainting one would repaint both.
+    """
+
+    PREVIEW = (232, 300)
+
+    def __init__(self, tab, donors, teams, cut_players, slot, parts,
+                 preferred_donor=None):
+        super().__init__(tab)
+        self.title("Add player")
+        self.transient(tab)
+        self.resizable(False, False)
+        self.result = None
+        self.tab = tab
+        self.app = tab.app
+        self.parts = parts
+        self.donor_look = {}
+        self._outfit_choices = []
+        self.cut_players = [c for c, taken in cut_players if not taken]
+        self._preview_job = None
+        self._preview_busy = False
+        self._preview_pending = False
+        self._photo = None
+        self._camera = None
+
+        outer = ttk.Frame(self, padding=12)
+        outer.pack(fill="both", expand=True)
+        body = ttk.Frame(outer)
+        body.grid(row=0, column=0, sticky="nw")
+        side = ttk.Frame(outer)
+        side.grid(row=0, column=1, sticky="n", padx=(14, 0))
+
+        # ---------------------------------------------------------- identity
+        self.mode = tk.StringVar(value="new")
+        ttk.Radiobutton(body, text="A new player", value="new", variable=self.mode,
+                        command=self._mode_changed).grid(row=0, column=0, columnspan=2,
+                                                         sticky="w")
+        cut_button = ttk.Radiobutton(body, text="Bring back a player the game cut",
+                                     value="cut", variable=self.mode,
+                                     command=self._mode_changed)
+        cut_button.grid(row=1, column=0, columnspan=2, sticky="w")
+        if not self.cut_players:
+            cut_button.configure(state="disabled")
+
+        self.cut_labels = [f"{c.full_name}  (#{c.index:03d})" for c in self.cut_players]
+        self.cut_var = tk.StringVar(value=self.cut_labels[0] if self.cut_labels else "")
+        self.cut_box = ttk.Combobox(body, textvariable=self.cut_var, width=40,
+                                    state="disabled", values=self.cut_labels)
+        self.cut_box.grid(row=2, column=0, columnspan=2, sticky="ew", padx=(22, 0))
+        self.cut_box.bind("<<ComboboxSelected>>", lambda e: self._cut_picked())
+        self.cut_note = ttk.Label(body, text="", foreground="#666", wraplength=330,
+                                  justify="left")
+        self.cut_note.grid(row=3, column=0, columnspan=2, sticky="w", padx=(22, 0),
+                           pady=(2, 8))
+
+        self.first = tk.StringVar()
+        self.last = tk.StringVar()
+        self.short = tk.StringVar()
+        self.team = tk.StringVar(value=teams[0] if teams else "")
+        self.slot = tk.IntVar(value=slot)
+
+        row = 4
+        for label, var in (("First name", self.first), ("Last name", self.last),
+                           ("Short name", self.short)):
+            ttk.Label(body, text=label).grid(row=row, column=0, sticky="w", pady=2)
+            ttk.Entry(body, textvariable=var, width=30).grid(row=row, column=1,
+                                                             sticky="ew", pady=2)
+            row += 1
+
+        ttk.Label(body, text="Team").grid(row=row, column=0, sticky="w", pady=2)
+        ttk.Combobox(body, textvariable=self.team, values=teams, state="readonly",
+                     width=28).grid(row=row, column=1, sticky="ew", pady=2)
+        row += 1
+        ttk.Label(body, text="Slot").grid(row=row, column=0, sticky="w", pady=2)
+        ttk.Spinbox(body, textvariable=self.slot, from_=0, to=rosteradd.SLOT_LIMIT,
+                    width=8).grid(row=row, column=1, sticky="w", pady=2)
+        row += 1
+
+        # ------------------------------------------------------------- donor
+        ttk.Separator(body, orient="horizontal").grid(row=row, column=0, columnspan=2,
+                                                      sticky="ew", pady=8)
+        row += 1
+        ttk.Label(body, text="Copy stats from").grid(row=row, column=0, sticky="w",
+                                                     pady=2)
+        self.donor_labels = [f"{p.name}  ({p.file_name})" for p in donors]
+        self.donors = donors
+        default = 0
+        if preferred_donor is not None:
+            for i, p in enumerate(donors):
+                if p.asset == preferred_donor:
+                    default = i
+                    break
+        self.donor = tk.StringVar(
+            value=self.donor_labels[default] if self.donor_labels else "")
+        donor_box = ttk.Combobox(body, textvariable=self.donor, values=self.donor_labels,
+                                 state="readonly", width=28)
+        donor_box.grid(row=row, column=1, sticky="ew", pady=2)
+        donor_box.bind("<<ComboboxSelected>>", lambda e: self._donor_changed())
+        row += 1
+
+        # -------------------------------------------------------- appearance
+        ttk.Separator(body, orient="horizontal").grid(row=row, column=0, columnspan=2,
+                                                      sticky="ew", pady=8)
+        row += 1
+        ttk.Label(body, text="Appearance", font=("", 9, "bold")).grid(
+            row=row, column=0, columnspan=2, sticky="w")
+        row += 1
+
+        self.heads = parts["heads"]
+        self.builds = parts["builds"]
+        self.head_var = tk.StringVar(value=SAME_AS_DONOR)
+        self.build_var = tk.StringVar(value=SAME_AS_DONOR)
+        self.outfit_var = tk.StringVar(value=SAME_AS_DONOR)
+
+        for label, var, values, handler in (
+                ("Head", self.head_var, [SAME_AS_DONOR] + [p.label for p in self.heads],
+                 self._appearance_changed),
+                ("Build", self.build_var,
+                 [SAME_AS_DONOR] + [p.label for p in self.builds],
+                 self._build_changed)):
+            ttk.Label(body, text=label).grid(row=row, column=0, sticky="w", pady=2)
+            box = ttk.Combobox(body, textvariable=var, values=values,
+                               state="readonly", width=28)
+            box.grid(row=row, column=1, sticky="ew", pady=2)
+            box.bind("<<ComboboxSelected>>", lambda e, h=handler: h())
+            row += 1
+
+        ttk.Label(body, text="Outfit").grid(row=row, column=0, sticky="w", pady=2)
+        self.outfit_box = ttk.Combobox(body, textvariable=self.outfit_var,
+                                       state="readonly", width=28)
+        self.outfit_box.grid(row=row, column=1, sticky="ew", pady=2)
+        self.outfit_box.bind("<<ComboboxSelected>>", lambda e: self._appearance_changed())
+        row += 1
+
+        self.own_art = tk.BooleanVar(value=True)
+        ttk.Checkbutton(body, variable=self.own_art,
+                        text="Give this player their own textures").grid(
+            row=row, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        row += 1
+        ttk.Label(body, wraplength=340, foreground="#666", justify="left",
+                  text=("Copies the donor's skin, jerseys, shoes and card art into "
+                        "this player's own folder, where the Textures tab can "
+                        "repaint them without touching the donor. Adds about "
+                        "15 MB to the mod pak.")).grid(
+            row=row, column=0, columnspan=2, sticky="w", pady=(2, 0))
+        row += 1
+
+        ttk.Label(body, text="Own jersey number").grid(row=row, column=0, sticky="w",
+                                                       pady=(6, 0))
+        self.jersey_number = tk.StringVar()
+        ttk.Entry(body, textvariable=self.jersey_number, width=4).grid(
+            row=row, column=1, sticky="w", pady=(6, 0))
+        row += 1
+        ttk.Label(body, wraplength=340, foreground="#666", justify="left",
+                  text=("Optional. Re-letters the team kit with this player's surname "
+                        "and number, as a jersey of his own (a small material of his "
+                        "own over the donor's; not yet tried in game).")).grid(
+            row=row, column=0, columnspan=2, sticky="w", pady=(2, 0))
+        row += 1
+
+        buttons = ttk.Frame(body)
+        buttons.grid(row=row, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+        ttk.Button(buttons, text="Add", command=self._ok).pack(side="right")
+        ttk.Button(buttons, text="Cancel", command=self.destroy).pack(side="right",
+                                                                     padx=6)
+        body.columnconfigure(1, weight=1)
+
+        # ----------------------------------------------------------- preview
+        ttk.Label(side, text="Preview", font=("", 9, "bold")).pack(anchor="w")
+        self.canvas = tk.Canvas(side, width=self.PREVIEW[0], height=self.PREVIEW[1],
+                                highlightthickness=1, highlightbackground="#555",
+                                background="#22242a")
+        self.canvas.pack(pady=(4, 4))
+        self.preview_note = ttk.Label(side, text="", foreground="#666",
+                                      wraplength=self.PREVIEW[0], justify="left")
+        self.preview_note.pack(anchor="w")
+        ttk.Label(side, foreground="#666", wraplength=self.PREVIEW[0], justify="left",
+                  text=("Heads, builds and outfits are the game's own. New geometry "
+                        "cannot be imported: a skeletal mesh carries skin weights "
+                        "against its skeleton, which a model file has no way to "
+                        "supply.")).pack(anchor="w", pady=(8, 0))
+
+        self._donor_changed()
+        self.grab_set()
+        self.wait_visibility()
+        self.focus_set()
+
+    # ------------------------------------------------------------- choices
+
+    def _selected_donor(self):
+        try:
+            return self.donors[self.donor_labels.index(self.donor.get())]
+        except ValueError:
+            return None
+
+    def _selected_head(self):
+        return next((p for p in self.heads if p.label == self.head_var.get()), None)
+
+    def _selected_build(self):
+        return next((p for p in self.builds if p.label == self.build_var.get()), None)
+
+    def _selected_outfit(self):
+        return next((p for p in self._outfit_choices
+                     if p.label == self.outfit_var.get()), None)
+
+    def _mode_changed(self):
+        cut = self.mode.get() == "cut"
+        self.cut_box.configure(state="readonly" if cut else "disabled")
+        if cut:
+            self._cut_picked()
+        else:
+            self.cut_note.configure(text="")
+
+    def _selected_cut(self):
+        try:
+            return self.cut_players[self.cut_labels.index(self.cut_var.get())]
+        except ValueError:
+            return None
+
+    def _cut_picked(self):
+        cut = self._selected_cut()
+        if cut is None:
+            return
+        self.first.set(cut.first_name)
+        self.last.set(cut.last_name)
+        self.short.set(cut.short_name)
+        self.team.set(cut.team)
+        self.slot.set(cut.index)
+        self.cut_note.configure(text=cut.note)
+
+    def _donor_changed(self):
+        """Re-read the donor's own appearance; the pickers fall back to it."""
+        donor = self._selected_donor()
+        self.donor_look = {}
+        if donor is not None and self.app.manager is not None:
+            try:
+                self.donor_look = self.app.manager.player_appearance(donor.asset)
+            except Exception:
+                self.donor_look = {}
+        self._refresh_outfits()
+        self._appearance_changed()
+
+    def _build_changed(self):
+        # An outfit is modelled for one build, so changing the build changes
+        # which outfits exist at all.
+        self._refresh_outfits()
+        self._appearance_changed()
+
+    def _current_build(self):
+        chosen = self._selected_build()
+        if chosen is not None:
+            return chosen
+        return appearance.build_of(self.donor_look.get("body", ""), self.builds)
+
+    def _refresh_outfits(self):
+        build = self._current_build()
+        self._outfit_choices = ([] if build is None else
+                                appearance.outfits_for(self.parts["outfits"],
+                                                       build.size, build.frame))
+        labels = [SAME_AS_DONOR] + [p.label for p in self._outfit_choices]
+        keep = self.outfit_var.get()
+        self.outfit_box.configure(values=labels)
+        if keep not in labels:
+            self.outfit_var.set(SAME_AS_DONOR)
+
+    def chosen_look(self) -> dict:
+        """The appearance as it stands, with the donor filling every blank."""
+        look = dict(self.donor_look)
+        head, build, outfit = (self._selected_head(), self._selected_build(),
+                               self._selected_outfit())
+        if head is not None:
+            look["head"] = head.asset
+        if build is not None:
+            look["body"] = build.asset
+        if outfit is not None:
+            look["outfit"] = outfit.asset
+        elif build is not None and self._outfit_choices:
+            # The donor's outfit is cut for the donor's build. Once the build
+            # changes it no longer fits, so fall back to one that does.
+            if all(p.asset != look.get("outfit", "") for p in self._outfit_choices):
+                look["outfit"] = self._outfit_choices[0].asset
+        return look
+
+    # ------------------------------------------------------------- preview
+
+    def _appearance_changed(self):
+        if self._preview_job is not None:
+            self.after_cancel(self._preview_job)
+        self._preview_job = self.after(180, self._render_preview)
+
+    def _render_preview(self):
+        self._preview_job = None
+        manager = self.app.manager
+        if manager is None:
+            return
+        if self._preview_busy:
+            self._preview_pending = True
+            return
+        look = self.chosen_look()
+        if not look.get("body") and not look.get("head"):
+            self.preview_note.configure(text="Nothing to preview.")
+            return
+        self._preview_busy = True
+        self.preview_note.configure(text="Rendering...")
+
+        def work():
+            return manager.preview_figure(look, *self.PREVIEW, camera=self._camera)
+
+        def done(result):
+            self._preview_busy = False
+            if not self.winfo_exists():
+                return
+            pixels, scene = result
+            if self._camera is None:
+                self._camera = manager.figure_camera(scene)
+            self._photo = ImageTk.PhotoImage(Image.fromarray(pixels))
+            self.canvas.delete("all")
+            self.canvas.create_image(0, 0, anchor="nw", image=self._photo)
+            self.preview_note.configure(text=self._describe_look())
+            if self._preview_pending:
+                self._preview_pending = False
+                self._render_preview()
+
+        def failed(exc, detail=""):
+            self._preview_busy = False
+            if self.winfo_exists():
+                self.preview_note.configure(text=f"Preview unavailable: {exc}")
+
+        self.app.worker.submit(work, done, failed)
+
+    def _describe_look(self) -> str:
+        look = self.chosen_look()
+
+        def stem(path):
+            return path.rsplit("/", 1)[-1].removesuffix(".uasset") or "-"
+
+        build = self._current_build()
+        head = self._selected_head()
+        return (f"Head: {head.label if head else stem(look.get('head', ''))}"
+                f"\nBuild: {build.label if build else '-'}"
+                f"\nOutfit: {stem(look.get('outfit', ''))}")
+
+    # ------------------------------------------------------------------ ok
+
+    def _ok(self):
+        try:
+            slot = int(self.slot.get())
+        except (tk.TclError, ValueError):
+            messagebox.showerror("Add player", "The slot must be a number.", parent=self)
+            return
+        if not (self.first.get().strip() or self.last.get().strip()):
+            messagebox.showerror("Add player", "Give the player a name.", parent=self)
+            return
+        donor = self._selected_donor()
+        if donor is None:
+            messagebox.showerror("Add player", "Choose a player to copy from.",
+                                 parent=self)
+            return
+        number = self.jersey_number.get().strip()
+        if number and not (number.isdigit() and len(number) <= 2):
+            messagebox.showerror("Add player", "A jersey number is one or two digits.",
+                                 parent=self)
+            return
+        look = self.chosen_look()
+        self.result = {
+            "jersey_number": number,
+            "cut": self._selected_cut() if self.mode.get() == "cut" else None,
+            "first_name": self.first.get().strip(),
+            "last_name": self.last.get().strip(),
+            "short_name": self.short.get().strip(),
+            "team": self.team.get(),
+            "index": slot,
+            "donor": donor,
+            "own_art": bool(self.own_art.get()),
+            # Only send a part on when it actually differs, so anything left
+            # alone keeps whatever the donor stored instead of being pinned.
+            "head_mesh": look.get("head", "") if self._selected_head() else "",
+            "body_mesh": look.get("body", "") if self._selected_build() else "",
+            "outfit_mesh": (look.get("outfit", "")
+                            if look.get("outfit") != self.donor_look.get("outfit")
+                            else ""),
+        }
+        self.destroy()
+
+
 class ApplyAllDialog(tk.Toplevel):
     """Set one attribute to one value across many players."""
 
@@ -449,6 +848,7 @@ class RosterTab(ttk.Frame):
         self.tree.pack(side="left", fill="both", expand=True)
         vsb.pack(side="right", fill="y")
         self.tree.tag_configure("modded", foreground="#0a7d28")
+        self.tree.tag_configure("added", foreground="#0a5ba8")
         self.tree.bind("<<TreeviewSelect>>", lambda e: self._on_select())
 
         right = ttk.Frame(self, width=430)
@@ -478,6 +878,8 @@ class RosterTab(ttk.Frame):
         self.btn_import = ttk.Button(actions, text="Import roster...",
                                      command=self._import_roster)
         self.btn_import.grid(row=3, column=1, sticky="ew", padx=2, pady=2)
+        self.btn_add = ttk.Button(actions, text="Add player...", command=self._add_player)
+        self.btn_add.grid(row=4, column=0, columnspan=2, sticky="ew", padx=2, pady=2)
         actions.columnconfigure(0, weight=1)
         actions.columnconfigure(1, weight=1)
 
@@ -546,6 +948,32 @@ class RosterTab(ttk.Frame):
         xp_buttons.columnconfigure(0, weight=1)
         xp_buttons.columnconfigure(1, weight=1)
 
+        # Signature animations: copy one action's whole move set (the
+        # *Variations array on the blueprint) from any player who has one.
+        anim_box = ttk.LabelFrame(right, text="Signature animations", padding=6)
+        anim_box.pack(side="top", fill="x", pady=(8, 0))
+        anim_line = ttk.Frame(anim_box)
+        anim_line.pack(fill="x")
+        self.anim_action_var = tk.StringVar(value="Dunk")
+        self.anim_action_box = ttk.Combobox(anim_line, textvariable=self.anim_action_var,
+                                            state="readonly", width=10,
+                                            values=list(animations.ACTIONS))
+        self.anim_action_box.pack(side="left")
+        self.anim_action_box.bind("<<ComboboxSelected>>",
+                                  lambda e: self._show_animations(self.current))
+        ttk.Label(anim_line, text="from").pack(side="left", padx=4)
+        self.anim_source_var = tk.StringVar(value=STOCK_ANIMATIONS)
+        self.anim_source_box = ttk.Combobox(anim_line, textvariable=self.anim_source_var,
+                                            state="readonly", width=24)
+        self.anim_source_box.pack(side="left", fill="x", expand=True)
+        self.btn_anim_apply = ttk.Button(anim_line, text="Apply", width=7,
+                                         command=self._apply_animations)
+        self.btn_anim_apply.pack(side="left", padx=(4, 0))
+        self.anim_note = ttk.Label(anim_box, text="", foreground="#666", wraplength=396,
+                                   justify="left")
+        self.anim_note.pack(fill="x", pady=(4, 0))
+        self._anim_sources: dict[str, str] = {}      # combobox text -> player asset
+
         form_box = ttk.LabelFrame(right, text="Attributes", padding=4)
         form_box.pack(side="top", fill="both", expand=True, pady=(8, 0))
         self.form = ScrollableFrame(form_box)
@@ -590,8 +1018,11 @@ class RosterTab(ttk.Frame):
 
     def _set_enabled(self, enabled: bool):
         state = "normal" if enabled else "disabled"
-        for btn in (self.btn_save, self.btn_reset, self.btn_restore, self.btn_copy):
+        for btn in (self.btn_save, self.btn_reset, self.btn_restore, self.btn_copy,
+                    self.btn_anim_apply):
             btn.configure(state=state)
+        self.anim_action_box.configure(state="readonly" if enabled else "disabled")
+        self.anim_source_box.configure(state="readonly" if enabled else "disabled")
         self._set_xp_enabled(enabled and self.current is not None
                              and self.current.uid in self.experience)
 
@@ -605,7 +1036,7 @@ class RosterTab(ttk.Frame):
     def _set_roster_tools_enabled(self, enabled: bool):
         state = "normal" if enabled else "disabled"
         for btn in (self.btn_restore_all, self.btn_apply_all,
-                    self.btn_export, self.btn_import):
+                    self.btn_export, self.btn_import, self.btn_add):
             btn.configure(state=state)
         have_save = enabled and bool(self.experience)
         for btn in (self.btn_xp_all, self.btn_xp_set_all):
@@ -741,13 +1172,15 @@ class RosterTab(ttk.Frame):
         total = len(roster.ALL_FIELDS)
         for i, p in enumerate(self.view):
             modded = is_modded(p.asset)
+            added = self._is_added(p.asset)
             xp = self.experience.get(p.uid)
             self.tree.insert("", "end", iid=str(i),
-                             values=(CHECK if modded else "", p.name, p.team,
+                             values=(ADDED if added else (CHECK if modded else ""),
+                                     p.name, p.team,
                                      p.archetype, p.slot, f"{p.stored_fields}/{total}",
                                      "-" if xp is None else f"{xp:,}",
                                      self._level_text(xp)),
-                             tags=("modded",) if modded else ())
+                             tags=self._row_tags(added, modded))
         self.app.set_status(f"Showing {len(self.view)} of {len(self.players)} players")
         if keep:
             for i, p in enumerate(self.view):
@@ -761,15 +1194,27 @@ class RosterTab(ttk.Frame):
         if manager is None:
             return
         modded = manager.is_modded(entry.asset)
+        added = self._is_added(entry.asset)
         for i, p in enumerate(self.view):
             if p.asset == entry.asset and self.tree.exists(str(i)):
                 values = list(self.tree.item(str(i), "values"))
-                values[0] = CHECK if modded else ""
+                values[0] = ADDED if added else (CHECK if modded else "")
                 xp = self.experience.get(entry.uid)
                 values[6] = "-" if xp is None else f"{xp:,}"
                 values[7] = self._level_text(xp)
-                self.tree.item(str(i), values=values, tags=("modded",) if modded else ())
+                self.tree.item(str(i), values=values,
+                               tags=self._row_tags(added, modded))
                 break
+
+    def _is_added(self, asset: str) -> bool:
+        record = self.app.manager.mod_record(asset) if self.app.manager else None
+        return record is not None and record.is_added
+
+    @staticmethod
+    def _row_tags(added: bool, modded: bool) -> tuple:
+        if added:
+            return ("added",)
+        return ("modded",) if modded else ()
 
     # ------------------------------------------------------------- select
 
@@ -816,12 +1261,71 @@ class RosterTab(ttk.Frame):
             self._describe(entry)
             self._show_xp(entry)
             self._set_enabled(True)
+            self._show_animations(entry)
             any_editable = (any(r.stored for r in self.rows.values())
                             or any(r.stored for r in self.identity.values()))
             self.btn_save.configure(state="normal" if any_editable else "disabled")
             self.btn_reset.configure(state="normal" if any_editable else "disabled")
             self.btn_restore.configure(
                 state="normal" if manager.is_modded(entry.asset) else "disabled")
+
+        self.app.worker.submit(work, done, self.app.report_error)
+
+    # --------------------------------------------------- animation sets
+
+    def _show_animations(self, entry):
+        """Fill the source list for the chosen action and say what he has now."""
+        manager = self.app.manager
+        if entry is None or manager is None:
+            return
+        action = self.anim_action_var.get()
+        self.anim_note.configure(text="Reading animation sets...")
+
+        def work():
+            return manager.animation_sources(action), manager.player_animations(entry.asset)
+
+        def done(result):
+            if self.current is not entry or self.anim_action_var.get() != action:
+                return
+            sources, current = result
+            self._anim_sources = {STOCK_ANIMATIONS: ""}
+            for src in sources:
+                if src.asset != entry.asset:
+                    self._anim_sources[f"{src.name} ({src.team or 'no team'})"] = src.asset
+            self.anim_source_box.configure(values=list(self._anim_sources))
+            now = current.get(action, "")
+            label = STOCK_ANIMATIONS
+            if now and now != "own":
+                label = next((k for k, v in self._anim_sources.items() if v == now),
+                             STOCK_ANIMATIONS)
+                note = f"Now: copied from {now.rsplit('/', 1)[-1].removesuffix('.uasset')}."
+            elif now == "own":
+                note = "Now: his own shipped signature set."
+            else:
+                note = "Now: the stock set every player inherits from _Default."
+            self.anim_source_var.set(label)
+            self.anim_note.configure(
+                text=f"{note} {len(sources)} player(s) have their own {action} set.")
+
+        self.app.worker.submit(work, done, self.app.report_error)
+
+    def _apply_animations(self):
+        entry = self.current
+        manager = self.app.manager
+        if entry is None or manager is None:
+            return
+        action = self.anim_action_var.get()
+        source = self._anim_sources.get(self.anim_source_var.get(), "")
+        name = entry.name
+
+        def work():
+            return manager.copy_animation_set(entry.asset, source or None, [action])
+
+        def done(_record):
+            what = (f"{self.anim_source_var.get()}'s {action} set" if source
+                    else f"the shipped {action} set")
+            self._reload_players(f"{name} now uses {what}.")
+            self._show_animations(entry)
 
         self.app.worker.submit(work, done, self.app.report_error)
 
@@ -838,7 +1342,21 @@ class RosterTab(ttk.Frame):
             base = entry.parent.rsplit("/", 1)[-1].removesuffix(".uasset")
             lines.append(f"Alternate-team entry; inherits from {base}. "
                          "Editing that base player also changes this one.")
-        if record is not None:
+        if record is not None and record.is_added:
+            donor = (record.added.get("donor") or "").rsplit("/", 1)[-1].removesuffix(".uasset")
+            lines.append(f"ADDED by this app as {record.added.get('uid', '')}"
+                         + (f", copied from {donor}." if donor else "."))
+            owned = len(manager.added_companions(entry.asset))
+            if owned:
+                lines.append(f"Owns {owned} texture(s) and material(s) - repaint them "
+                             "in the Textures tab, under Added Players.")
+            else:
+                lines.append("Shares the donor's textures; repainting them would "
+                             "change the donor too.")
+            lines.append('"Restore this player" removes them from the roster again.')
+            if record.edits or record.identity:
+                lines.append(f"Edited since - {record.summary}, {record.applied_text}")
+        elif record is not None:
             lines.append(f"EDITED - {record.summary}, {record.applied_text}")
         else:
             lines.append("Unmodified.")
@@ -1214,15 +1732,110 @@ class RosterTab(ttk.Frame):
         manager = self.app.manager
         if entry is None or manager is None or not manager.is_modded(entry.asset):
             return
-        if not messagebox.askyesno("Roster editor",
-                                   f"Restore the original attributes for {entry.name}?"):
+        added = self._is_added(entry.asset)
+        if added:
+            owned = len(manager.added_companions(entry.asset))
+            art = (f" Their {owned} own texture(s) and material(s) go with them."
+                   if owned else "")
+            question = (f"Remove {entry.name} from the roster?\n\n"
+                        "The player and every edit made to them are deleted, and "
+                        "the roster goes back to what it was before they were "
+                        f"added.{art}")
+            done_text = f"{entry.name} removed from the roster."
+        else:
+            question = f"Restore the original attributes for {entry.name}?"
+            done_text = f"{entry.name} restored."
+        if not messagebox.askyesno("Roster editor", question):
             return
 
         def done(_):
-            self._reload_players(f"{entry.name} restored.")
+            self.current = None
+            self._reload_players(done_text)
+            if added:
+                self.app.invalidate_textures()
 
         self.app.worker.submit(lambda: manager.restore(entry.asset), done,
                                self.app.report_error)
+
+    # --------------------------------------------------------- add a player
+
+    def _add_player(self):
+        manager = self.app.manager
+        if manager is None or not self.players:
+            return
+        try:
+            donors = manager.donor_candidates()
+            teams = manager.teams()
+            cuts = manager.cut_players()
+            slot = manager.next_character_slot()
+            parts = manager.appearance_parts()
+        except Exception as exc:
+            self.app.report_error(exc)
+            return
+
+        dialog = AddPlayerDialog(self, donors, teams, cuts, slot, parts,
+                                 self.current.asset if self.current else None)
+        self.wait_window(dialog)
+        if not dialog.result:
+            return
+        choice = dialog.result
+        cut = choice["cut"]
+        donor = choice["donor"]
+
+        def work():
+            # A cut player contributes whatever art of theirs survived, but the
+            # fields stay the dialog's, so anything renamed or moved there wins.
+            # Their own art also rules out cloning the donor's over the top.
+            number = choice.get("jersey_number", "")
+            record = manager.add_player(
+                donor.asset, choice["first_name"], choice["last_name"],
+                short_name=choice["short_name"], team=choice["team"],
+                index=choice["index"],
+                models=cut.models if cut else None,
+                icons=cut.icons if cut else None,
+                head_mesh=choice["head_mesh"], body_mesh=choice["body_mesh"],
+                outfit_mesh=choice["outfit_mesh"],
+                own_art=choice["own_art"] and cut is None,
+                apply=not number)
+            if number:
+                try:
+                    manager.give_own_jersey(record.asset, number=number,
+                                            name=choice["last_name"], apply=False)
+                except Exception as exc:          # the player is added either way
+                    record.added["jersey_error"] = str(exc)
+                manager.rebuild_mod_pak()
+            return record
+
+        def done(record):
+            name = record.label or "The new player"
+            self.search_var.set("")
+            self.team_var.set("All")
+            self.modded_only.set(False)
+            self.current = None
+            extra = ""
+            if record.added.get("own_art"):
+                owned = len(manager.added_companions(record.asset))
+                extra = (f" {owned} texture(s) and material(s) of their own are "
+                         "in the Textures tab, under Added Players.")
+            jersey = record.added.get("jersey")
+            if jersey:
+                extra += f" Own #{jersey.get('number')} jersey made."
+            elif record.added.get("jersey_error"):
+                extra += f" Own jersey not made: {record.added.pop('jersey_error')}"
+            self._reload_players(
+                f"{name} added as #{record.added.get('index', '?'):03d}. "
+                f"Restart the game to see them.{extra}")
+            self.app.invalidate_textures()
+            self.after(200, lambda: self._select_asset(record.asset))
+
+        self.app.worker.submit(work, done, self.app.report_error)
+
+    def _select_asset(self, asset: str):
+        for i, p in enumerate(self.view):
+            if p.asset == asset:
+                self.tree.selection_set(str(i))
+                self.tree.see(str(i))
+                break
 
     def _copy_from(self):
         entry = self.current
@@ -1372,10 +1985,18 @@ class RosterTab(ttk.Frame):
         if not assets:
             messagebox.showinfo("Roster editor", "No players have been edited.")
             return
+        # Added players are roster mods too, and restoring one deletes it. Say
+        # so plainly rather than letting a bulk revert quietly shrink the roster.
+        added = [a for a in assets if self._is_added(a)]
+        warning = ""
+        if added:
+            names = ", ".join(sorted(manager.mod_record(a).label for a in added))
+            warning = (f"\n\nThis also removes {len(added)} added player(s) from the "
+                       f"roster entirely: {names}.")
         if not messagebox.askyesno(
                 "Roster editor",
-                f"Restore original attributes for all {len(assets)} edited player(s)?\n\n"
-                "Texture mods are not affected."):
+                f"Restore original attributes for all {len(assets)} edited player(s)?"
+                f"{warning}\n\nTexture mods are not affected."):
             return
 
         def work():
