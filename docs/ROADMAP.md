@@ -435,3 +435,93 @@ rebuilds the shipped asset unchanged and asserts byte equality
 needs one against the shipped `DefaultGame.ini`), plus a "read back through
 the written pak" test. In-game behaviour stays listed under *Notes and limits*
 until someone has actually seen it.
+
+---
+
+## PG2 head meshes (transplant since 2026-11-12; the reshape loaded in game)
+
+The PG2 Import tab gives an imported player **his own head package** at
+`Players/<file>/<file>_Head`, stored as a mesh companion of the player.
+"Experimental: port head mesh" is on by default for players with a PG2 head.
+`ModManager.port_pg2_head_mesh(method=...)` builds it two ways:
+
+- **"transplant" (default, `pg2port.transplant_head`).** PG2's own skin
+  triangles - exact shape, closed lids, PG2's mouth - in the donor head's
+  package. UVs: each PG2 triangle takes the donor UV at its closest donor
+  point; a triangle that straddles a donor UV seam keeps the side most of its
+  corners chose and its odd corner is re-projected on that side (vertex split
+  there); then each UV chart is re-solved as a cotangent-harmonic map pinned
+  at its border with a weak pull toward the closest-point UVs, which removes
+  most folds (3.5% of triangles left, slivers at island borders and inside the
+  mouth). Every UV stays inside the donor's head islands, so the body's islands
+  on the shared sheet are untouched. The head region of the sheet is then
+  baked from PG2's maps through those UVs (`bake_transplant`; normal-map
+  texels rotated from PG2's tangent frame to the new one), so texture and
+  geometry agree. Neck: PG2's head runs ~18 cm lower; it is cut at the plane
+  of the donor's neck ring and the cut loop moved onto that ring (up to 2.6 cm
+  for Jordan, faded out over 6 cm); all 24 donor ring vertices are reproduced
+  bit-exactly (position, packed normal, influences), PG2's 10 extra ring
+  vertices lie on the ring's edges. Weights: the nearest donor skin vertex's.
+  Eyeballs and teeth/tongue: the donor's own shells (their UVs point into the
+  donor's eye texture and skin sheet), moved and scaled into PG2's sockets and
+  mouth. `_Mars` AO is set flat at the donor's head mean, because PG2's AO is
+  already in the synthesised colour; writing it to `_Mars` too gave the dark
+  eye sockets seen in game.
+- **"morph" (fallback, `pg2port.morph_head`).** The donor's topology pulled
+  onto the PG2 surface by closest point. In game (2026-11-11) it loaded fine
+  but looked wrong: closest point does not match features, so the eyelids
+  were pulled open around bulging eyeballs, the mouth gaped over the teeth,
+  and the face did not read as Jordan.
+
+Measured for Jordan on Biyombo's head (scratchpad compare_v2.png): the
+transplant's skin is within 0.012 cm (mean) of PG2's skin, and PG2's head above
+the neck is covered to 0.021 cm mean, 2.2 cm max (the neck blend); the morph
+left 0.29 cm mean / 1.2 cm p95 / 2.7 cm max, concentrated at lids and lips.
+
+**What is proven (tests/test_pg2.py).**
+
+- `nbapg/skelmesh.py` reads every field of a cooked 4.14 SkeletalMesh export
+  (sections, index buffer, active/required bones, import map, GPU skin vertex
+  buffer, optional colour buffer, adjacency, tail) and writes it back **byte for
+  byte on all 297 shipped heads**. Layout notes are in its docstring; two
+  details: `Size` is cooked as 0, and the colour buffer is present only when
+  `bHasVertexColors` (strip(2), stride, count, raw - no bulk header).
+- `pg2.read_skeletal_lod0` now parses 4.20 `FSkeletalMeshLODRenderData`
+  forward from the reference skeleton (sections with bone maps, skin weight
+  buffer, signed packed normals), validated on 398 of 404 PG2 heads; the
+  other six fall back to the old header-search reader (geometry only).
+- PG2 and PG1 use the *same* `Body_Type_01_Skeleton`: identical 85 bones in
+  the same order and the same reference pose. No bone remapping is needed and
+  PG2 heads have no eye bones. PG2 heads also ship the same eye (2 x 192 tris)
+  and teeth/tongue shells (104 / 498 / 510 tris) as PG1's.
+- The reshaped head parses back with the donor's vertex/triangle counts, bone
+  indices inside each section's bone map, unchanged weights / UVs / indices,
+  the neck loop exactly in place, bounds covering the new shape, and the
+  renamed package still importing the donor's material (not a clone).
+
+**Why the texture-sheet constraint shapes the transplant.** Writing PG2's vertices,
+triangles, UVs and weights into the package works too
+(`skelmesh.replace_lod0`; tested: writes, parses back, re-serialises, bones
+valid) but is not wired in, because of the texture sheet: a PG1 head's skin
+material is *also the body's* (`SkinMaterialInstanceAP` is set to it), and its
+`_D` sheet holds the body's UV islands next to the head's. PG2 UVs would land
+on top of the body's islands, and the donor player's own head (which keeps
+using the same sheet with PG1 UVs) would show garbage. Fixing that needs a
+private material (cloned materials crash PG1) or a UV repack into free sheet
+space (there is not enough). The transplant therefore keeps PG2's geometry
+but moves its UVs into the donor's head islands (above). Writing PG2's own
+topology this way loaded in game for the morph's package layout; the
+transplant changes vertex and index counts, so check it in game too.
+
+**Still shared.** The face textures are repainted in place, so the donor
+head's owner (e.g. Biyombo for Jordan) shows the new face on his own shape.
+With the transplant the face is laid out for the PG2 head's UVs, which only
+roughly follow the donor's features, so on the donor's own head it looks
+more off than it did with the morph.
+
+**First in-game checks.** (1) The added player loads into a match and his head
+is not invisible / exploded (bad vertex buffer). (2) No crash when the donor
+head's owner and the new player are on court together. (3) The neck seam and
+lighting at the collar. If (1) fails, write the donor head unchanged under
+the new path (`appearance._rename_self` only, no vertex rewrite) to separate
+"renamed head package" from "rewritten vertices".

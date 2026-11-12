@@ -154,12 +154,44 @@ manual selection as a fallback.
 
 ![Roster tab](docs/roster.png)
 
+### PG2 Import
+
+> **Requires your own copy of NBA Playgrounds 2** (Steam), installed on the same
+> PC. The mod manager ships no PG2 content: everything is read from your PG2
+> install at import time, and that install is only ever read, never changed.
+> Without PG2 the tab stays empty; the rest of the app works as normal. If PG2
+> isn't found automatically, point the tab at its folder.
+
+The **PG2 Import** tab lists PG2's players (130-odd are not in PG1: Michael
+Jordan, Kareem, Doncic, Zion...) and adds one to the PG1 roster as a new player:
+
+- **Name, ratings and stats**: PG2's 0-100 card values become PG1's 0-10 card
+  and 0-100 gameplay ratings, plus height, weight, season stats and build.
+- **His own head**: PG2's actual head geometry, written into a head file of his
+  own. The tab suggests the PG1 head with the closest skin tone as the base.
+- **His own face and skin**: PG2's face is baked into textures and a material
+  that belong only to him, so no other player is changed.
+- **His own jersey**: the kit of a PG1 player on his PG2 team, re-lettered with
+  his name and any number you choose (e.g. JORDAN 23), again on his own material.
+- **Signature animations** (optional): borrow any star's dunk or jump-shot set.
+
+Michael Jordan imported this way (head, face, Bulls #23 jersey) has been played
+in matches. Card art is not ported; the new player shows the donor's card.
+
+### Signature animations
+
+About 40 PG1 stars have their own dunks, jump shots, dribbles, passes, finger
+rolls, blocks or rebounds. The Roster tab's **Signature animations** box gives
+any player any star's set per action, or puts them back on the shipped set.
+
 ## Requirements
 
 - Windows
 - Python 3.10 or newer ([python.org](https://www.python.org/downloads/) — tick
   *Add python.exe to PATH* during setup)
 - NBA Playgrounds installed
+- Optional, for the PG2 Import tab only: NBA Playgrounds 2 installed (your own
+  copy; no PG2 files are included with this app)
 
 ## Running it
 

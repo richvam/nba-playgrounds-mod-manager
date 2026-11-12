@@ -37,6 +37,8 @@ Rough map of `nbapg/`:
 - `mesh.py`, `meshbuild.py`, `meshimport.py`, `meshexport.py`, `render3d.py` — geometry
 - `roster.py` — player data
 - `modmanager.py` — the mod store and override-pak lifecycle
+- `pg2.py`, `pg2port.py` — read-only NBA Playgrounds 2 (UE 4.20) paks, packages,
+  textures and head meshes, and re-projecting a PG2 face onto a PG1 head
 
 ## Running the tests
 
@@ -51,6 +53,7 @@ python tests/test_audio.py
 python tests/test_models.py
 python tests/test_meshmods.py
 python tests/test_recovery.py
+python tests/test_pg2.py        # also needs NBA Playgrounds 2; writes only to a temp pak
 ```
 
 They refuse to run against an install that already has mods applied — restore

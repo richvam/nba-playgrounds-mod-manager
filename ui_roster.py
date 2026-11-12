@@ -15,12 +15,13 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
 
-from nbapg import appearance, roster, rosteradd, savegame
+from nbapg import animations, appearance, roster, rosteradd, savegame
 
 CHECK = "✓"
 ADDED = "+"
 SAME_AS_DONOR = "Same as the donor"
 LOCKED_NOTE = "not stored in this asset"
+STOCK_ANIMATIONS = "Shipped set (no copy)"
 
 
 class ScrollableFrame(ttk.Frame):
@@ -395,6 +396,19 @@ class AddPlayerDialog(tk.Toplevel):
             row=row, column=0, columnspan=2, sticky="w", pady=(2, 0))
         row += 1
 
+        ttk.Label(body, text="Own jersey number").grid(row=row, column=0, sticky="w",
+                                                       pady=(6, 0))
+        self.jersey_number = tk.StringVar()
+        ttk.Entry(body, textvariable=self.jersey_number, width=4).grid(
+            row=row, column=1, sticky="w", pady=(6, 0))
+        row += 1
+        ttk.Label(body, wraplength=340, foreground="#666", justify="left",
+                  text=("Optional. Re-letters the team kit with this player's surname "
+                        "and number, as a jersey of his own (a small material of his "
+                        "own over the donor's; not yet tried in game).")).grid(
+            row=row, column=0, columnspan=2, sticky="w", pady=(2, 0))
+        row += 1
+
         buttons = ttk.Frame(body)
         buttons.grid(row=row, column=0, columnspan=2, sticky="ew", pady=(12, 0))
         ttk.Button(buttons, text="Add", command=self._ok).pack(side="right")
@@ -593,8 +607,14 @@ class AddPlayerDialog(tk.Toplevel):
             messagebox.showerror("Add player", "Choose a player to copy from.",
                                  parent=self)
             return
+        number = self.jersey_number.get().strip()
+        if number and not (number.isdigit() and len(number) <= 2):
+            messagebox.showerror("Add player", "A jersey number is one or two digits.",
+                                 parent=self)
+            return
         look = self.chosen_look()
         self.result = {
+            "jersey_number": number,
             "cut": self._selected_cut() if self.mode.get() == "cut" else None,
             "first_name": self.first.get().strip(),
             "last_name": self.last.get().strip(),
@@ -928,6 +948,32 @@ class RosterTab(ttk.Frame):
         xp_buttons.columnconfigure(0, weight=1)
         xp_buttons.columnconfigure(1, weight=1)
 
+        # Signature animations: copy one action's whole move set (the
+        # *Variations array on the blueprint) from any player who has one.
+        anim_box = ttk.LabelFrame(right, text="Signature animations", padding=6)
+        anim_box.pack(side="top", fill="x", pady=(8, 0))
+        anim_line = ttk.Frame(anim_box)
+        anim_line.pack(fill="x")
+        self.anim_action_var = tk.StringVar(value="Dunk")
+        self.anim_action_box = ttk.Combobox(anim_line, textvariable=self.anim_action_var,
+                                            state="readonly", width=10,
+                                            values=list(animations.ACTIONS))
+        self.anim_action_box.pack(side="left")
+        self.anim_action_box.bind("<<ComboboxSelected>>",
+                                  lambda e: self._show_animations(self.current))
+        ttk.Label(anim_line, text="from").pack(side="left", padx=4)
+        self.anim_source_var = tk.StringVar(value=STOCK_ANIMATIONS)
+        self.anim_source_box = ttk.Combobox(anim_line, textvariable=self.anim_source_var,
+                                            state="readonly", width=24)
+        self.anim_source_box.pack(side="left", fill="x", expand=True)
+        self.btn_anim_apply = ttk.Button(anim_line, text="Apply", width=7,
+                                         command=self._apply_animations)
+        self.btn_anim_apply.pack(side="left", padx=(4, 0))
+        self.anim_note = ttk.Label(anim_box, text="", foreground="#666", wraplength=396,
+                                   justify="left")
+        self.anim_note.pack(fill="x", pady=(4, 0))
+        self._anim_sources: dict[str, str] = {}      # combobox text -> player asset
+
         form_box = ttk.LabelFrame(right, text="Attributes", padding=4)
         form_box.pack(side="top", fill="both", expand=True, pady=(8, 0))
         self.form = ScrollableFrame(form_box)
@@ -972,8 +1018,11 @@ class RosterTab(ttk.Frame):
 
     def _set_enabled(self, enabled: bool):
         state = "normal" if enabled else "disabled"
-        for btn in (self.btn_save, self.btn_reset, self.btn_restore, self.btn_copy):
+        for btn in (self.btn_save, self.btn_reset, self.btn_restore, self.btn_copy,
+                    self.btn_anim_apply):
             btn.configure(state=state)
+        self.anim_action_box.configure(state="readonly" if enabled else "disabled")
+        self.anim_source_box.configure(state="readonly" if enabled else "disabled")
         self._set_xp_enabled(enabled and self.current is not None
                              and self.current.uid in self.experience)
 
@@ -1212,12 +1261,71 @@ class RosterTab(ttk.Frame):
             self._describe(entry)
             self._show_xp(entry)
             self._set_enabled(True)
+            self._show_animations(entry)
             any_editable = (any(r.stored for r in self.rows.values())
                             or any(r.stored for r in self.identity.values()))
             self.btn_save.configure(state="normal" if any_editable else "disabled")
             self.btn_reset.configure(state="normal" if any_editable else "disabled")
             self.btn_restore.configure(
                 state="normal" if manager.is_modded(entry.asset) else "disabled")
+
+        self.app.worker.submit(work, done, self.app.report_error)
+
+    # --------------------------------------------------- animation sets
+
+    def _show_animations(self, entry):
+        """Fill the source list for the chosen action and say what he has now."""
+        manager = self.app.manager
+        if entry is None or manager is None:
+            return
+        action = self.anim_action_var.get()
+        self.anim_note.configure(text="Reading animation sets...")
+
+        def work():
+            return manager.animation_sources(action), manager.player_animations(entry.asset)
+
+        def done(result):
+            if self.current is not entry or self.anim_action_var.get() != action:
+                return
+            sources, current = result
+            self._anim_sources = {STOCK_ANIMATIONS: ""}
+            for src in sources:
+                if src.asset != entry.asset:
+                    self._anim_sources[f"{src.name} ({src.team or 'no team'})"] = src.asset
+            self.anim_source_box.configure(values=list(self._anim_sources))
+            now = current.get(action, "")
+            label = STOCK_ANIMATIONS
+            if now and now != "own":
+                label = next((k for k, v in self._anim_sources.items() if v == now),
+                             STOCK_ANIMATIONS)
+                note = f"Now: copied from {now.rsplit('/', 1)[-1].removesuffix('.uasset')}."
+            elif now == "own":
+                note = "Now: his own shipped signature set."
+            else:
+                note = "Now: the stock set every player inherits from _Default."
+            self.anim_source_var.set(label)
+            self.anim_note.configure(
+                text=f"{note} {len(sources)} player(s) have their own {action} set.")
+
+        self.app.worker.submit(work, done, self.app.report_error)
+
+    def _apply_animations(self):
+        entry = self.current
+        manager = self.app.manager
+        if entry is None or manager is None:
+            return
+        action = self.anim_action_var.get()
+        source = self._anim_sources.get(self.anim_source_var.get(), "")
+        name = entry.name
+
+        def work():
+            return manager.copy_animation_set(entry.asset, source or None, [action])
+
+        def done(_record):
+            what = (f"{self.anim_source_var.get()}'s {action} set" if source
+                    else f"the shipped {action} set")
+            self._reload_players(f"{name} now uses {what}.")
+            self._show_animations(entry)
 
         self.app.worker.submit(work, done, self.app.report_error)
 
@@ -1678,7 +1786,8 @@ class RosterTab(ttk.Frame):
             # A cut player contributes whatever art of theirs survived, but the
             # fields stay the dialog's, so anything renamed or moved there wins.
             # Their own art also rules out cloning the donor's over the top.
-            return manager.add_player(
+            number = choice.get("jersey_number", "")
+            record = manager.add_player(
                 donor.asset, choice["first_name"], choice["last_name"],
                 short_name=choice["short_name"], team=choice["team"],
                 index=choice["index"],
@@ -1686,7 +1795,16 @@ class RosterTab(ttk.Frame):
                 icons=cut.icons if cut else None,
                 head_mesh=choice["head_mesh"], body_mesh=choice["body_mesh"],
                 outfit_mesh=choice["outfit_mesh"],
-                own_art=choice["own_art"] and cut is None)
+                own_art=choice["own_art"] and cut is None,
+                apply=not number)
+            if number:
+                try:
+                    manager.give_own_jersey(record.asset, number=number,
+                                            name=choice["last_name"], apply=False)
+                except Exception as exc:          # the player is added either way
+                    record.added["jersey_error"] = str(exc)
+                manager.rebuild_mod_pak()
+            return record
 
         def done(record):
             name = record.label or "The new player"
@@ -1699,6 +1817,11 @@ class RosterTab(ttk.Frame):
                 owned = len(manager.added_companions(record.asset))
                 extra = (f" {owned} texture(s) and material(s) of their own are "
                          "in the Textures tab, under Added Players.")
+            jersey = record.added.get("jersey")
+            if jersey:
+                extra += f" Own #{jersey.get('number')} jersey made."
+            elif record.added.get("jersey_error"):
+                extra += f" Own jersey not made: {record.added.pop('jersey_error')}"
             self._reload_players(
                 f"{name} added as #{record.added.get('index', '?'):03d}. "
                 f"Restart the game to see them.{extra}")

@@ -37,6 +37,7 @@ from ui_audio import AudioTab
 from ui_campaign import CampaignTab
 from ui_camera import CameraPage
 from ui_models import ModelsTab
+from ui_pg2 import PG2Tab
 from ui_roster import RosterTab
 from ui_sliders import SlidersTab
 
@@ -190,6 +191,9 @@ class App(tk.Tk):
 
         self.campaign_tab = CampaignTab(self.notebook, self)
         self.notebook.add(self.campaign_tab, text="  Campaign  ")
+
+        self.pg2_tab = PG2Tab(self.notebook, self)
+        self.notebook.add(self.pg2_tab, text="  PG2 Import  ")
         self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
 
         # --- left: filters + table
@@ -322,6 +326,9 @@ class App(tk.Tk):
         elif tab == "Campaign":
             self.audio_tab._stop()
             self.campaign_tab.load()
+        elif tab == "PG2 Import":
+            self.audio_tab._stop()
+            self.pg2_tab.load()
         elif tab == "Audio":
             self.audio_tab.load()
         elif tab == "Models":
