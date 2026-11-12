@@ -558,11 +558,11 @@ lacks is mostly around those editors rather than inside them:
 
 | # | Feature | What the user gets | Builds on | Unknowns |
 |---|---|---|---|---|
-| A1 | **Mod packs** — one `.pgmod` file (a zip with a manifest) | Export everything active, or a chosen subset, as one file; someone else installs it with one click and sees what it will change first | The existing roster / slider / bracket / camera files; the stored import sources for textures, audio and models | Added players must travel as a *recipe* (donor, parts, edits) and be rebuilt on the receiving PC, so a pack never carries game assets. PG2 imports can only be replayed where PG2 is installed |
+| A1 | **Mod packs** — one `.pgmod` file (a zip with a manifest) | Export everything active, or a chosen subset, as one file; someone else installs it with one click and sees what it will change first | The existing roster / slider / bracket / camera files; the stored replacement WAVs for audio | **Decided 2026-11-12: of the media, only replacement audio goes in a pack.** Repainted textures and replacement models stay out, since they start from game art. Added players travel as a *recipe* (donor, parts, edits) and are rebuilt on the receiving PC. PG2 imports can only be replayed where PG2 is installed |
 | A2 | **Profiles** | Named mod setups ("Stock+", "Community night", "2026 roster") switched from a dropdown; the pak, `Game.ini` section and optionally the save follow | The mod store is already one folder with one list; a profile is a folder per setup and a rebuild | Disk use for profiles with many own-art players (~15 MB each) |
 | A3 | **Home tab** | One screen: what is active in the pak, in `Game.ini` and in the save; a health check; **Restore everything**; **Play** (launches through Steam); a warning when the game is running, since applies are read only at startup | `summary()`, `verify_mod_pak()`, the launch-time repair | None |
 | A4 | **Release builds** | A downloadable `.exe` per version built by CI, and an in-app "new version available" notice | The PyInstaller recipe in the README | Antivirus false positives on one-file PyInstaller builds; a one-folder build may be the safer default |
-| A5 | **Change log and undo** | A list of what was applied and when, with undo of the last apply | Per-feature edit files already store edits rather than built bytes | None |
+| A5 | **One edit model: stage, Save, undo** | Superseded by section E below | — | — |
 | A6 | **Pack conflict report** | Installing a pack over existing mods shows which players, textures or sliders both touch, and lets the user pick | A1 | None |
 
 A1 is the feature the audience answer points at most directly, and A2, A5 and
@@ -631,3 +631,77 @@ first four need only what the tool does today.
    read from the pak first)
 6. Once B1 has a build: does the game accept a save with an appended
    `UnlockedCharacters` entry? (B1, D4)
+
+### Round 2 — decisions and additions from the owner, 2026-11-12
+
+The recommended order stands. Three things changed or were added.
+
+**Mod packs carry replacement audio only** (A1 above). A consequence worth
+knowing now: a court or jersey repaint cannot be shared as a pack. If that
+becomes a problem later, the option that stays inside the rule is a *recolour
+recipe* - hue shifts, overlays of the author's own images - applied to the
+receiver's own copy of the texture.
+
+### E. One edit model: stage, Save, back up, undo
+
+Today each tab commits differently: a texture import rebuilds the pak at once,
+the roster writes on **Save changes**, audio queues and then applies, sliders
+and the bracket have **Apply to Game**, and only the save file is backed up
+before a write. The request is one rule everywhere:
+
+| Rule | Meaning |
+|---|---|
+| Nothing reaches the game until **Save** | Every tab stages its edits; one Save (Ctrl+S) writes the pak, `Game.ini` and the save file together. An unsaved-changes marker and a prompt on exit |
+| Every Save is backed up first | A snapshot of the mod store, the `Game.ini` section and the save file is taken before writing, kept as a dated restore point with a cap on how many are kept |
+| **Ctrl+Z** undoes, **Ctrl+Alt+Z** redoes | One history across all tabs, for staged edits; each entry names what it did ("Curry: 3PT 9 to 10") |
+| Undo past a Save | Stepping back beyond the last Save restages the earlier state and marks it unsaved; Save writes it. Restore points cover everything older |
+
+This builds on what is already there: roster, sliders, bracket and camera
+store *edits*, not built bytes, so an undo step is a small record. Textures,
+audio and models store imported source files, so their undo step is a pointer
+to the previous source. Open design point: Ctrl+Z inside a text box should
+still undo typing in that box; the app-wide history applies when focus is
+elsewhere or the field has been committed.
+
+This replaces A5, and it should land **before A1 Mod packs**, because a pack
+install is then just one large staged edit - previewable, undoable and backed
+up for free. Revised order: B1, C1/C2, A3/A4, **E**, A1, then the rest.
+
+### F. Animations
+
+| # | Feature | Status and plan | Unknowns |
+|---|---|---|---|
+| F1 | **Any star's set on any player** | **Already built**: the Roster tab's Signature animations box copies a whole set per action (dunk, shot, dribble, pass, finger roll, block, alley-oop, rebound) | — |
+| F2 | **Pick individual moves** | Build a player's set move by move from every montage in the game, rather than taking one star's whole array. The arrays are lists of structs pointing at montages, so this is list editing on the code F1 uses | Per-move fields besides the montage (weights, conditions) - **data check** |
+| F3 | **PG2 signature animations (experiment)** | PG1 and PG2 share the same 85-bone skeleton in the same order and pose, which is the hard requirement. Three steps, each a go/no-go: (1) clone a PG1 montage and its animation under a new name and assign it - proves the game loads new animation packages; (2) decode a PG2 animation's compressed tracks to plain keys; (3) write those keys into the PG1 clone | PG2 is UE 4.20 and PG1 is 4.14; the cooked animation and compression layouts differ and neither is parsed yet. Montage notifies (ball release, contact frames) must be re-timed by hand or copied from a similar PG1 move - **in-game** |
+
+### G. Courts
+
+| # | Feature | Plan | Unknowns |
+|---|---|---|---|
+| G1 | **Court reskins** | Group a court's textures and static meshes into one editable "court" view; possible today piece by piece on the Textures and Models tabs | Not shareable as a pack under the audio-only rule |
+| G2 | **A 14th court** | Clone an arena blueprint and its map under a new name and append it to the `Arenas` registry (13 today), the same way players are added | Maps (`.umap`) have never been parsed or renamed by the tool; whether the court picker accepts a 14th entry - **in-game**, test with an unmodified clone first |
+| G3 | **PG2 courts (experiment)** | Not a map conversion - a 4.20 level will not load in 4.14. Instead: clone a PG1 court (G2), then replace its static meshes and textures with ones read from the user's PG2 install, as the player import does | Needs a 4.20 static mesh reader, moving and adding actors inside a cooked map, lighting (baked lightmaps will not match new geometry), and the hoop, floor markings and camera bounds lining up with gameplay code. The largest research item on this list |
+
+### H. Far down the road: stats, season and playoffs
+
+A data mod cannot see what happens in a match, so this splits by where the
+information comes from:
+
+| Stage | What it is | Needs |
+|---|---|---|
+| H1 | **Season in the manager, results typed in** | Schedule, standings and a playoff bracket kept by the manager for the 30+ teams. Before each fixture the manager writes the matchup into a campaign round (opponents, AI level, length) with the existing bracket code, so the game serves the right game | Only existing code; the user plays a 2-on-2 pair per team, so "team" lineups need a design |
+| H2 | **Results read automatically** | After the game closes, read the outcome from the save or the game's log | **Data check**: whether either records a score. Tournament `Played` flags are in the save; scores are not known to be |
+| H3 | **Box-score stat tracking** | Points, dunks, blocks and steals per player, season leaders | A component running inside the game (see plugins below). Nothing in the data offers this |
+
+**Plugins - needs one answer.** "Workable plugins" can mean two things, and
+both are recorded until it is settled:
+
+1. *Manager plugins*: third parties add tabs or editors to the Mod Manager
+   through a small Python API over `ModManager`. Cheap, safe, and a natural
+   fit once the staged-edit model (E) exists for them to write through.
+2. *Game plugins*: code injected into the running game (a DLL loader) to do
+   what data cannot - flip the Drive camera by possession, track stats, drive
+   a season. Powerful, but a real change of character for a tool whose rule
+   is "data only, nothing but an override pak": antivirus flags, crash risk,
+   and a clear offline-only stance. H3 requires this; nothing else does.
