@@ -271,12 +271,151 @@ def preview(mm, pack: Pack) -> list[tuple[Entry, str, bool]]:
     return rows
 
 
+# --------------------------------------------------------------------------
+# conflicts: what the pack and your own mods both touch
+# --------------------------------------------------------------------------
+
+KEEP, TAKE, MERGE = "mine", "pack", "merge"
+MERGEABLE = (PLAYER, RULES, CAMERA, CAMPAIGN)
+
+
+@dataclass
+class Conflict:
+    entry: Entry
+    lines: list[str]          # what differs, for the dialog
+    mergeable: bool
+    same: bool = False        # the pack's version equals yours: nothing to do
+
+
+def _dict_diff(mine: dict, theirs: dict, labels: dict | None = None) -> list[str]:
+    labels = labels or {}
+    out = []
+    for key in sorted(set(mine) | set(theirs)):
+        a, b = mine.get(key), theirs.get(key)
+        name = labels.get(key, key)
+        if key not in theirs:
+            out.append(f"{name}: yours {a} (the pack does not set it)")
+        elif key not in mine:
+            out.append(f"{name}: pack sets {b}")
+        elif a != b:
+            out.append(f"{name}: yours {a}, pack {b}")
+    return out
+
+
+def _plain_name(name: str) -> str:
+    """Strip the store's hash prefix and the pack's counter from a file name."""
+    import re
+    return re.sub(r"^(\d{4}_)?([0-9a-f]{16}_)?", "", name)
+
+
+def _digest_file(path: Path) -> str:
+    import hashlib
+    return hashlib.sha1(path.read_bytes()).hexdigest()
+
+
+def _digest_member(pack: Pack, name: str) -> str:
+    import hashlib
+    with zipfile.ZipFile(pack.path) as z:
+        return hashlib.sha1(z.read(name)).hexdigest()
+
+
+def conflicts(mm, pack: Pack) -> list[Conflict]:
+    """Every pack entry that overlaps one of your active mods, with the details."""
+    from . import roster
+    labels = {k: f.label for k, f in roster.ALL_FIELDS.items()}
+    out = []
+    by_index = {p.index: p.name for p in mm.players()}
+    for e in pack.entries:
+        d, asset = e.data, e.data.get("asset", "")
+        mine = mm._mods.get(asset) if asset else None
+        if e.kind in (TEXTURE, MODEL, AUDIO) and mine is not None:
+            yours = Path(mine.source_image) if mine.source_image else None
+            same = (yours is not None and yours.is_file()
+                    and _digest_file(yours) == _digest_member(pack, d["file"]))
+            out.append(Conflict(e, ["the same file as yours" if same else
+                                    f"yours: {_plain_name(yours.name) if yours else 'imported earlier'}",
+                                    f"pack's: {_plain_name(Path(d['file']).name)}"][:1 if same else 2],
+                                False, same=same))
+        elif e.kind == PLAYER and mine is not None:
+            lines = (_dict_diff(mine.edits, d.get("edits") or {}, labels)
+                     + _dict_diff(mine.identity, d.get("identity") or {})
+                     + _dict_diff(mine.animations, d.get("animations") or {}))
+            out.append(Conflict(e, lines, True, same=not lines))
+        elif e.kind in (ADDED, PG2):
+            index = int(d["recipe"].get("index", -1))
+            if mine is not None and mine.is_added:
+                out.append(Conflict(e, ["you already have this added player"], False,
+                                    same=True))
+            elif index in by_index:
+                out.append(Conflict(e, [f"slot {index:03d} is {by_index[index]} here"],
+                                    False))
+        elif e.kind == SLIDERS and mm._sliders:
+            diff = sum(1 for k, v in d["values"].items() if mm._sliders.get(k) != v)
+            diff += sum(1 for k in mm._sliders if k not in d["values"])
+            lines = (["the same slider values as yours"] if diff == 0 else
+                     [f"yours: {mm.slider_preset or 'custom'}, "
+                      f"pack's: {d.get('preset') or 'custom'}",
+                      f"{diff} slider(s) differ"])
+            out.append(Conflict(e, lines, False, same=diff == 0))
+        elif e.kind == CAMPAIGN and mm._campaign:
+            mine_json = json.loads(json.dumps(mm._campaign))
+            same = all(mine_json.get(t) == d["edits"][t] for t in d["edits"])
+            both = sorted(set(mm._campaign) & set(d["edits"]))
+            lines = (["the same edits as yours"] if same else
+                     [f"both edit tournament {t}" for t in both]
+                     or ["you edit other tournaments; merge keeps both"])
+            out.append(Conflict(e, lines, True, same=same))
+        elif e.kind in (RULES, CAMERA):
+            current = mm.user_rules() if e.kind == RULES else mm.user_camera()
+            if current:
+                lines = _dict_diff(current, d["values"])
+                out.append(Conflict(e, lines, True, same=not lines))
+    return out
+
+
+def _merged(mm, e: Entry) -> Entry:
+    """The entry with your own values kept wherever the pack does not set them."""
+    d = dict(e.data)
+    if e.kind == PLAYER:
+        mine = mm._mods.get(d["asset"])
+        if mine is not None:
+            d["edits"] = {**mine.edits, **(d.get("edits") or {})}
+            d["identity"] = {**mine.identity, **(d.get("identity") or {})}
+            d["animations"] = {**mine.animations, **(d.get("animations") or {})}
+    elif e.kind == RULES:
+        d["values"] = {**mm.user_rules(), **d["values"]}
+    elif e.kind == CAMERA:
+        d["values"] = {**mm.user_camera(), **d["values"]}
+    elif e.kind == CAMPAIGN:
+        merged = {t: dict(v) for t, v in mm._campaign.items()}
+        for t, v in d["edits"].items():
+            merged[t] = {**merged.get(t, {}), **v}
+        d["edits"] = merged
+    return Entry(e.id, e.kind, e.title, d)
+
+
 def install(mm, pack: Pack, entry_ids: list[str] | None = None,
-            work_dir: str | os.PathLike | None = None) -> tuple[list[str], list[str]]:
-    """Apply the chosen entries. Returns (done, problems)."""
+            work_dir: str | os.PathLike | None = None,
+            choices: dict[str, str] | None = None) -> tuple[list[str], list[str]]:
+    """Apply the chosen entries. Returns (done, problems).
+
+    `choices` settles conflicts per entry id: "pack" (the default) takes the
+    pack's version, "mine" skips the entry, "merge" keeps your values where the
+    pack does not set them (players, rules, camera, campaign).
+    """
     import tempfile
+    choices = choices or {}
     wanted = None if entry_ids is None else set(entry_ids)
-    plan = [(e, ok) for e, _, ok in preview(mm, pack) if wanted is None or e.id in wanted]
+    plan = []
+    for e, _, ok in preview(mm, pack):
+        if wanted is not None and e.id not in wanted:
+            continue
+        choice = choices.get(e.id, TAKE)
+        if choice == KEEP:
+            continue
+        if choice == MERGE and e.kind in MERGEABLE:
+            e = _merged(mm, e)
+        plan.append((e, ok))
     done, problems = [], []
     history = getattr(mm, "history", None)
     if history is not None:

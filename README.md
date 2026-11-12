@@ -198,6 +198,13 @@ replaces one of your mods, or skipped and why - and installs the ones you
 tick. An install is staged like any other edit: it is one Undo step, and it
 reaches the game when you Save.
 
+Anything the pack changes that your own mods already change is listed
+separately, with what differs - each player field, rule or camera value
+(yours and the pack's), how many sliders differ, which tournaments both edit,
+whether a texture is the same file. Pick **Keep mine**, **Use pack's** or,
+for players, rules, camera and campaign, **Merge** (your values stay wherever
+the pack does not set one). Items identical to yours default to Keep mine.
+
 A pack never contains the game's own files. Textures, models and sounds
 travel as the PNG, model or WAV you imported; everything else travels as a
 recipe the other PC rebuilds from its own copy of the game - player edits,

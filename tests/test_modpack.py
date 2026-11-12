@@ -101,6 +101,39 @@ def main() -> int:
         rows = modpack.preview(mm, read)
         check("a second preview says it replaces", any("replaces" in w for _, w, _ in rows))
 
+        print("\nconflicts")
+        clashes = {c.entry.kind: c for c in modpack.conflicts(mm, read)}
+        check("every entry now overlaps your mods",
+              set(clashes) == {"player", "rules", "sliders", "texture"}, str(sorted(clashes)))
+        check("identical ones are marked the same",
+              clashes["player"].same and clashes["rules"].same and clashes["sliders"].same)
+        other = roster.CARD_STATS[1]
+        mm.edit_player(player.asset, {field.key: value, other.key: 3}, apply=False)
+        mm.apply_rules({"FarPointValue": "5", "NearPointValue": "1"})
+        clashes = {c.entry.kind: c for c in modpack.conflicts(mm, read)}
+        lines = clashes["player"].lines
+        check("a player conflict names the field only you set",
+              any(other.label in ln and "does not set" in ln for ln in lines), str(lines))
+        check("a rules conflict names both values",
+              any("yours 5, pack 4" in ln for ln in clashes["rules"].lines),
+              str(clashes["rules"].lines))
+        ids = {c.entry.kind: c.entry.id for c in clashes.values()}
+        modpack.install(mm, read, [ids["player"], ids["rules"]], work_dir=tmp / "z",
+                        choices={ids["player"]: modpack.KEEP,
+                                 ids["rules"]: modpack.MERGE})
+        record = mm._mods[player.asset]
+        check("Keep mine leaves your player edit alone",
+              record.edits.get(other.key) == 3, str(record.edits))
+        check("Merge takes the pack's value and keeps your other one",
+              mm.user_rules() == {"FarPointValue": "4", "NearPointValue": "1"},
+              str(mm.user_rules()))
+        modpack.install(mm, read, [ids["player"]], work_dir=tmp / "w",
+                        choices={ids["player"]: modpack.MERGE})
+        record = mm._mods[player.asset]
+        check("Merge on a player keeps your extra field",
+              record.edits.get(other.key) == 3 and record.edits.get(field.key) == value,
+              str(record.edits))
+
         print("\nbad packs")
         bad = tmp / "bad.pgmod"
         with zipfile.ZipFile(bad, "w") as z:

@@ -565,7 +565,7 @@ lacks is mostly around those editors rather than inside them:
 | A3 | **Home tab** — *built 2026-11-12; Restore everything keeps added players (save-UID crash)* | One screen: what is active in the pak, in `Game.ini` and in the save; a health check; **Restore everything**; **Play** (launches through Steam); a warning when the game is running, since applies are read only at startup | `summary()`, `verify_mod_pak()`, the launch-time repair | None |
 | A4 | **Release builds** — *built 2026-11-12: `.github/workflows/release.yml` on `v*` tags, one-folder zip; update notice on Home* | A downloadable `.exe` per version built by CI, and an in-app "new version available" notice | The PyInstaller recipe in the README | Antivirus false positives on one-file PyInstaller builds; a one-folder build may be the safer default |
 | A5 | **One edit model: stage, Save, undo** | Superseded by section E below | — | — |
-| A6 | **Pack conflict report** | Installing a pack over existing mods shows which players, textures or sliders both touch, and lets the user pick | A1 | None |
+| A6 | **Pack conflict report** — *built 2026-11-12: per-item diff with Keep mine / Use pack's / Merge* | Installing a pack over existing mods shows which players, textures or sliders both touch, and lets the user pick | A1 | None |
 
 A1 is the feature the audience answer points at most directly, and A2, A5 and
 A6 fall out of the same manifest. Recommended first.
