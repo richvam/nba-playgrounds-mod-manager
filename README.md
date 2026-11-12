@@ -161,8 +161,13 @@ the shot clock (12), the winning score (99) and what a basket inside and beyond
 the arc is worth (2 and 3). Presets: First to 21, Quick game, Threes count
 four, Streetball. Like the camera, only the changed keys are written, to your
 own `Game.ini`, and the page has its own **Restore shipped rules**. The
-three-point contest keeps its own rules. Not yet seen in game: whether the
-Customize Match time option overrides `RoundTime`.
+three-point contest keeps its own rules.
+
+Seen in game (2026-11-12, exhibition): the point values apply (inside the arc
+set to 1, each basket then counted 1). The game length does not: an exhibition
+uses the Time chosen in Match Options (3 to 15 minutes), and the same menu's
+Score picker presumably beats the winning-score key too. Those two keys may
+still apply where the menu is not shown; that has not been checked.
 
 ### PG2 Import
 

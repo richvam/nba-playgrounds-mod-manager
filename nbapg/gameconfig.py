@@ -560,12 +560,12 @@ class Rule:
 
 RULES = (
     Rule("RoundTime", MATCH_SECTION, "Game length", 30, 1800, "seconds",
-         "Shipped 300 (5:00). Customize Match may set its own time - not yet seen in game."),
+         "Shipped 300. Seen in game 2026-11-12: an exhibition uses the Time picked in Match Options instead."),
     Rule("ShotClock", MATCH_SECTION, "Shot clock", 3, 60, "seconds", "Shipped 12."),
     Rule("MatchMaxScore", MATCH_SECTION, "Winning score", 1, 999, "points",
-         "Shipped 99: the game ends early when a team reaches it."),
-    Rule("NearPointValue", MODE_SECTION, "Inside the arc", 0, 10, "points", "Shipped 2."),
-    Rule("FarPointValue", MODE_SECTION, "Beyond the arc", 0, 10, "points", "Shipped 3."),
+         "Shipped 99. Match Options has its own Score picker, which likely wins the same way."),
+    Rule("NearPointValue", MODE_SECTION, "Inside the arc", 0, 10, "points", "Shipped 2. Works in game."),
+    Rule("FarPointValue", MODE_SECTION, "Beyond the arc", 0, 10, "points", "Shipped 3. Works in game."),
 )
 RULE_BY_KEY = {r.key: r for r in RULES}
 RULE_SECTIONS = (MATCH_SECTION, MODE_SECTION)
