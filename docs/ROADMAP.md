@@ -705,7 +705,7 @@ manager. That makes it a game plugin from the start, built on H.
 | Stage | What it is | Needs |
 |---|---|---|
 | I1 | **Match events** | The plugin watches a match: final score, and per player points, dunks, threes, blocks, steals. Written to a stats file the manager can also show | H2; finding the game-state and scoring functions |
-| I2 | **Season menu** | A new entry on the main menu: pick a team (a pair of players), schedule, standings, next game. Starting a fixture launches a normal match with the right opponents, court, length and AI level | Two routes for the screens: an overlay the plugin draws itself (quicker, will not look native), or real game-style widgets cooked with the UE 4.14 editor and shipped in the mod pak (native look, needs an editor project that mirrors the game's classes). Recommend overlay first |
+| I2 | **Season menu** | A new entry on the main menu: pick a team (a pair of players), schedule, standings, next game. Starting a fixture launches a normal match with the right opponents, court, length and AI level | **Decided 2026-11-12: the menu must look native.** Primary route: real game-style widgets, either cooked with the UE 4.14 editor and shipped in the mod pak (needs an editor project that mirrors the game's classes) or built at runtime by the plugin from the game's own widget classes, fonts and textures. Fallback only if neither works: an overlay the plugin draws itself. First step is a spike - get one native-looking button onto the main menu - before any season logic is written |
 | I3 | **Playoffs** | Seeded bracket from the standings, series, a champion screen | I2 |
 | I4 | **Leaders and records** | Season leaders, career totals, box scores after each game | I1 |
 
