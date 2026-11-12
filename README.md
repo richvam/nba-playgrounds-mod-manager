@@ -190,6 +190,24 @@ app with unsaved changes asks whether to save them.
 Scripts and the test suites use `ModManager` without staging, so their writes
 still go straight to the game.
 
+### Mod packs
+
+**Home > Export mod pack...** writes the mods you choose into one `.pgmod`
+file to share; **Install mod pack...** shows what each item will do - new,
+replaces one of your mods, or skipped and why - and installs the ones you
+tick. An install is staged like any other edit: it is one Undo step, and it
+reaches the game when you Save.
+
+A pack never contains the game's own files. Textures, models and sounds
+travel as the PNG, model or WAV you imported; everything else travels as a
+recipe the other PC rebuilds from its own copy of the game - player edits,
+signature animations, added players (donor, name, team, slot and stats),
+CPU sliders, campaign edits, rules and camera. An added player is skipped if
+his slot is taken on the other PC. A PG2-imported player is rebuilt from the
+other PC's own NBA Playgrounds 2 install, and skipped where there is none.
+Sounds applied before this version did not keep their WAV, so they cannot be
+exported; re-import them once to include them.
+
 ### Match rules
 
 **Gameplay > Rules** sets the game length (`RoundTime`, shipped 300 seconds),

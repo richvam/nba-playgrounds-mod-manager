@@ -3611,8 +3611,16 @@ class ModManager:
                     backup.write_bytes(self.read_original(asset))
                 self._mod_file(asset).write_bytes(staged.read_bytes())
                 entry = self._queue[asset]
+                # Keep the WAV the user chose, so a mod pack can carry it.
+                source = Path(entry.get("source", ""))
+                source_copy = self._source_file(asset, source.suffix.lower() or ".wav")
+                try:
+                    shutil.copyfile(source, source_copy)
+                except OSError:
+                    source_copy = source
                 self._mods[asset] = ModRecord(
                     asset=asset,
+                    source_image=str(source_copy),
                     applied_at=time.time(),
                     kind=AUDIO,
                     label=entry.get("source_name", ""),

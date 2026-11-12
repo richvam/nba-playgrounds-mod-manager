@@ -14,6 +14,8 @@ from tkinter import messagebox, ttk
 
 from nbapg import __version__, gamepath, updates
 
+import ui_packs
+
 OK_COLOUR = "#2e7d32"
 BAD_COLOUR = "#c62828"
 WARN_COLOUR = "#a06000"
@@ -60,6 +62,11 @@ class HomeTab(ttk.Frame):
         ttk.Button(buttons, text="Refresh", command=self.load).pack(side="left", padx=6)
         ttk.Button(buttons, text="Restore everything...",
                    command=self._restore_everything).pack(side="left")
+        ttk.Button(buttons, text="Install mod pack...",
+                   command=lambda: ui_packs.install_dialog(self.app, self._after_pack)
+                   ).pack(side="left", padx=(18, 0))
+        ttk.Button(buttons, text="Export mod pack...",
+                   command=lambda: ui_packs.export_dialog(self.app)).pack(side="left", padx=6)
         self._checked_update = False
 
         points = ttk.LabelFrame(self, text="Restore points - taken at every Save",
@@ -97,6 +104,11 @@ class HomeTab(ttk.Frame):
         self.app.worker.submit(manager.overview, self._show, self.app.report_error)
         self.app.worker.submit(manager.describe_points, self._show_points,
                                self.app.report_error)
+
+    def _after_pack(self) -> None:
+        if hasattr(self.app, "refresh_mod_state"):
+            self.app.refresh_mod_state()
+        self.load()
 
     def _show_points(self, rows) -> None:
         self.tree.delete(*self.tree.get_children())

@@ -1,0 +1,371 @@
+"""Mod packs - one `.pgmod` file that carries a whole mod setup.
+
+A pack is a zip holding `manifest.json` and the author's own imported files.
+It never carries game files: textures, audio and models travel as the source
+PNG / WAV / model the author imported, and everything else as a *recipe* -
+player edits, an added player's donor and details, slider values, campaign
+edits, rules and camera - that the receiving PC rebuilds from its own copy of
+the game. A PG2-imported player is replayed from the receiver's own PG2
+install, and skipped where there is none.
+
+Manifest entries (`kind` decides the rest):
+
+    texture   asset, file
+    model     asset, file
+    audio     asset, file
+    player    asset, edits, identity, animations          (a shipped player)
+    added     recipe (rosteradd fields), edits, animations, art: [texture...]
+    pg2       recipe (pg2 options), edits
+    sliders   values, preset, tournaments
+    campaign  edits
+    rules     values
+    camera    values
+
+Installing is ordinary edits through `ModManager`, so in the app it is staged
+like anything else: previewable, undoable, and not in the game until Save.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+import zipfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import __version__
+
+FILE_SUFFIX = ".pgmod"
+FORMAT = 1
+MANIFEST = "manifest.json"
+MAX_FILE = 64 * 1024 * 1024
+
+TEXTURE, MODEL, AUDIO = "texture", "model", "audio"
+PLAYER, ADDED, PG2 = "player", "added", "pg2"
+SLIDERS, CAMPAIGN, RULES, CAMERA = "sliders", "campaign", "rules", "camera"
+ORDER = (ADDED, PG2, PLAYER, TEXTURE, MODEL, AUDIO, SLIDERS, CAMPAIGN, RULES, CAMERA)
+KIND_TITLES = {
+    TEXTURE: "Texture", MODEL: "Model", AUDIO: "Sound", PLAYER: "Player edit",
+    ADDED: "Added player", PG2: "PG2 player", SLIDERS: "CPU sliders",
+    CAMPAIGN: "Campaign", RULES: "Match rules", CAMERA: "Camera",
+}
+
+
+class PackError(ValueError):
+    pass
+
+
+@dataclass
+class Entry:
+    id: str
+    kind: str
+    title: str
+    data: dict = field(default_factory=dict)
+
+    def to_json(self) -> dict:
+        return {"id": self.id, "kind": self.kind, "title": self.title, **self.data}
+
+
+@dataclass
+class Pack:
+    name: str
+    author: str = ""
+    description: str = ""
+    entries: list[Entry] = field(default_factory=list)
+    path: Path | None = None
+    skipped: list[str] = field(default_factory=list)    # export notes
+
+
+def _short(asset: str) -> str:
+    return asset.rsplit("/", 1)[-1].removesuffix(".uasset")
+
+
+# --------------------------------------------------------------------------
+# collecting what is active
+# --------------------------------------------------------------------------
+
+def collect(mm) -> tuple[Pack, dict[str, Path]]:
+    """Everything active in `mm` as pack entries, plus the files they need."""
+    from . import modmanager as M
+
+    pack = Pack(name="My mods")
+    files: dict[str, Path] = {}
+    records = dict(mm._mods)
+    added_players = {a: r for a, r in records.items() if r.kind == M.ROSTER and r.is_added}
+
+    def source_of(record, arcdir: str) -> str | None:
+        src = Path(record.source_image) if record.source_image else None
+        if src is None or not src.is_file():
+            pack.skipped.append(f"{_short(record.asset)}: the imported source file is gone")
+            return None
+        if src.stat().st_size > MAX_FILE:
+            pack.skipped.append(f"{_short(record.asset)}: source file over 64 MB")
+            return None
+        name = f"{arcdir}/{len(files):04d}_{src.name}"
+        files[name] = src
+        return name
+
+    def owner(record) -> str:
+        return (record.added or {}).get("owner", "")
+
+    for asset, record in sorted(added_players.items()):
+        recipe = {k: v for k, v in record.added.items() if k not in ("uid",)}
+        art = []
+        for a2, r2 in sorted(records.items()):
+            if owner(r2) == asset and r2.kind == M.TEXTURE and "pg2" not in recipe:
+                name = source_of(r2, "textures")
+                if name:
+                    art.append({"asset": a2, "file": name})
+        kind = PG2 if "pg2" in recipe else ADDED
+        title = f"{recipe.get('first_name', '')} {recipe.get('last_name', '')}".strip() \
+            or _short(asset)
+        pack.entries.append(Entry(f"{kind}:{asset}", kind, title, {
+            "asset": asset, "recipe": recipe, "edits": record.edits,
+            "identity": record.identity, "animations": record.animations,
+            "art": art}))
+
+    for asset, record in sorted(records.items()):
+        if record.is_added:
+            continue                        # added players' own parts travel above
+        if record.kind == M.TEXTURE:
+            name = source_of(record, "textures")
+            if name:
+                pack.entries.append(Entry(f"texture:{asset}", TEXTURE, _short(asset),
+                                          {"asset": asset, "file": name}))
+        elif record.kind == M.MESH:
+            name = source_of(record, "models")
+            if name:
+                pack.entries.append(Entry(f"model:{asset}", MODEL, _short(asset),
+                                          {"asset": asset, "file": name}))
+        elif record.kind == M.AUDIO:
+            name = source_of(record, "audio")
+            if name:
+                pack.entries.append(Entry(f"audio:{asset}", AUDIO, _short(asset),
+                                          {"asset": asset, "file": name}))
+        elif record.kind == M.ROSTER and (record.edits or record.identity
+                                          or record.animations):
+            pack.entries.append(Entry(f"player:{asset}", PLAYER,
+                                      record.label or _short(asset), {
+                                          "asset": asset, "edits": record.edits,
+                                          "identity": record.identity,
+                                          "animations": record.animations}))
+
+    if mm._sliders:
+        pack.entries.append(Entry("sliders", SLIDERS, mm.slider_preset or "Custom set", {
+            "values": mm._sliders, "preset": mm.slider_preset,
+            "tournaments": mm.slider_tournaments}))
+    if mm._campaign:
+        pack.entries.append(Entry("campaign", CAMPAIGN,
+                                  f"{len(mm._campaign)} tournament(s)",
+                                  {"edits": mm._campaign}))
+    rules = mm.user_rules()
+    if rules:
+        pack.entries.append(Entry("rules", RULES, ", ".join(f"{k}={v}" for k, v in rules.items()),
+                                  {"values": rules}))
+    camera = mm.user_camera()
+    if camera:
+        pack.entries.append(Entry("camera", CAMERA, f"{len(camera)} setting(s)",
+                                  {"values": camera}))
+    return pack, files
+
+
+# --------------------------------------------------------------------------
+# files
+# --------------------------------------------------------------------------
+
+def export(mm, path: str | os.PathLike, name: str, author: str = "",
+           description: str = "", entry_ids: list[str] | None = None) -> Pack:
+    """Write the chosen active mods (all when `entry_ids` is None) to a pack."""
+    pack, files = collect(mm)
+    if entry_ids is not None:
+        wanted = set(entry_ids)
+        pack.entries = [e for e in pack.entries if e.id in wanted]
+    if not pack.entries:
+        raise PackError("nothing to export")
+    needed = set()
+    for e in pack.entries:
+        if "file" in e.data:
+            needed.add(e.data["file"])
+        needed.update(a["file"] for a in e.data.get("art", []))
+    manifest = {"format": FORMAT, "name": name, "author": author,
+                "description": description, "created": time.time(),
+                "app_version": __version__,
+                "entries": [e.to_json() for e in pack.entries]}
+    path = Path(path)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(MANIFEST, json.dumps(manifest, indent=1))
+        for arc in sorted(needed):
+            z.write(files[arc], arc)
+    os.replace(tmp, path)
+    pack.name, pack.author, pack.description, pack.path = name, author, description, path
+    return pack
+
+
+def read(path: str | os.PathLike) -> Pack:
+    path = Path(path)
+    try:
+        with zipfile.ZipFile(path) as z:
+            blob = json.loads(z.read(MANIFEST).decode("utf-8"))
+            names = set(z.namelist())
+    except (OSError, KeyError, zipfile.BadZipFile, ValueError) as exc:
+        raise PackError(f"not a mod pack: {exc}") from exc
+    if blob.get("format") != FORMAT:
+        raise PackError("this pack is from a newer version of the app")
+    entries = []
+    for raw in blob.get("entries", []):
+        raw = dict(raw)
+        kind = raw.pop("kind", "")
+        if kind not in KIND_TITLES:
+            continue
+        for ref in [raw.get("file")] + [a.get("file") for a in raw.get("art", [])]:
+            if ref is not None and (ref not in names or ref.startswith(("/", "..")) or ".." in ref):
+                raise PackError(f"the pack is missing or misnames {ref}")
+        entries.append(Entry(raw.pop("id", kind), kind, raw.pop("title", kind), raw))
+    entries.sort(key=lambda e: ORDER.index(e.kind))
+    return Pack(blob.get("name", path.stem), blob.get("author", ""),
+                blob.get("description", ""), entries, path)
+
+
+# --------------------------------------------------------------------------
+# preview and install
+# --------------------------------------------------------------------------
+
+def preview(mm, pack: Pack) -> list[tuple[Entry, str, bool]]:
+    """(entry, what installing it will do, whether it can be installed)."""
+    rows = []
+    taken = mm.taken_slots()
+    pg2_ok = None
+    for e in pack.entries:
+        asset = e.data.get("asset", "")
+        if e.kind in (TEXTURE, MODEL, AUDIO, PLAYER):
+            if asset not in mm.archive:
+                rows.append((e, "not in your copy of the game", False))
+                continue
+            current = mm._mods.get(asset)
+            rows.append((e, "replaces your own mod" if current else "new", True))
+        elif e.kind in (ADDED, PG2):
+            index = int(e.data["recipe"].get("index", -1))
+            existing = mm._mods.get(asset)
+            if existing is not None and existing.is_added:
+                rows.append((e, "already added here - skipped", False))
+            elif index in taken:
+                rows.append((e, f"slot {index:03d} is taken here - skipped", False))
+            elif e.kind == PG2:
+                if pg2_ok is None:
+                    from . import pg2
+                    pg2_ok = pg2.detect_pg2_root() is not None
+                rows.append((e, "rebuilt from your NBA Playgrounds 2 install" if pg2_ok
+                             else "needs NBA Playgrounds 2 installed - skipped", pg2_ok))
+            else:
+                rows.append((e, f"new player in slot {index:03d}", True))
+        elif e.kind == SLIDERS:
+            rows.append((e, "replaces your slider set" if mm._sliders else "new", True))
+        elif e.kind == CAMPAIGN:
+            rows.append((e, "replaces your campaign edits" if mm._campaign else "new", True))
+        elif e.kind == RULES:
+            rows.append((e, "replaces your rules" if mm.user_rules() else "new", True))
+        elif e.kind == CAMERA:
+            rows.append((e, "replaces your camera" if mm.user_camera() else "new", True))
+    return rows
+
+
+def install(mm, pack: Pack, entry_ids: list[str] | None = None,
+            work_dir: str | os.PathLike | None = None) -> tuple[list[str], list[str]]:
+    """Apply the chosen entries. Returns (done, problems)."""
+    import tempfile
+    wanted = None if entry_ids is None else set(entry_ids)
+    plan = [(e, ok) for e, _, ok in preview(mm, pack) if wanted is None or e.id in wanted]
+    done, problems = [], []
+    history = getattr(mm, "history", None)
+    if history is not None:
+        history.capture("Before installing a pack")
+    start = history.pos if history is not None else None
+    tmp = Path(work_dir) if work_dir else Path(tempfile.mkdtemp(prefix="nbapg_pack_"))
+    tmp.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(pack.path) as z:
+        def extract(ref: str) -> Path:
+            target = tmp / Path(ref).name
+            with z.open(ref) as src, open(target, "wb") as dst:
+                dst.write(src.read(MAX_FILE + 1)[:MAX_FILE])
+            return target
+
+        for e, ok in plan:
+            if not ok:
+                continue
+            d = e.data
+            try:
+                if e.kind == TEXTURE:
+                    mm.import_image(d["asset"], extract(d["file"]), apply=False)
+                elif e.kind == MODEL:
+                    mm.import_model(d["asset"], extract(d["file"]), apply=False)
+                elif e.kind == AUDIO:
+                    mm.queue_audio(d["asset"], extract(d["file"]))
+                    mm.apply_audio_mods()
+                elif e.kind == PLAYER:
+                    mm.edit_player(d["asset"], d.get("edits"), d.get("identity"),
+                                   apply=False, animations=d.get("animations") or None)
+                elif e.kind == ADDED:
+                    _install_added(mm, d, extract)
+                elif e.kind == PG2:
+                    _install_pg2(mm, d)
+                elif e.kind == SLIDERS:
+                    mm.apply_sliders(d["values"], preset=d.get("preset", ""),
+                                     tournaments=bool(d.get("tournaments")), apply=False)
+                elif e.kind == CAMPAIGN:
+                    mm.apply_campaign(d["edits"], apply=False)
+                elif e.kind == RULES:
+                    mm.apply_rules(d["values"])
+                elif e.kind == CAMERA:
+                    mm.apply_user_camera(d["values"])
+                done.append(f"{KIND_TITLES[e.kind]}: {e.title}")
+            except Exception as exc:          # one bad entry must not stop the rest
+                problems.append(f"{KIND_TITLES[e.kind]} {e.title}: {exc}")
+    mm.rebuild_mod_pak()
+    history = getattr(mm, "history", None)
+    if history is not None and start is not None and history.pos > start:
+        history.squash(start, f"Installed pack {pack.name}")
+    return done, problems
+
+
+_ADD_FIELDS = ("first_name", "last_name", "short_name", "team", "index", "rarity",
+               "archetype", "models", "icons", "head_mesh", "body_mesh", "outfit_mesh",
+               "own_art")
+
+
+def _install_added(mm, d: dict, extract) -> None:
+    recipe = d["recipe"]
+    kwargs = {k: recipe[k] for k in _ADD_FIELDS if k in recipe}
+    record = mm.add_player(recipe["donor"], kwargs.pop("first_name"),
+                           kwargs.pop("last_name"), apply=False, **kwargs)
+    if d.get("edits") or d.get("identity") or d.get("animations"):
+        mm.edit_player(record.asset, d.get("edits"), d.get("identity"), apply=False,
+                       animations=d.get("animations") or None)
+    for art in d.get("art", []):
+        mm.import_image(art["asset"], extract(art["file"]), apply=False)
+
+
+def _install_pg2(mm, d: dict) -> None:
+    from . import pg2
+    recipe = d["recipe"]
+    opts = recipe.get("pg2", {})
+    root = pg2.detect_pg2_root()
+    if root is None:
+        raise PackError("NBA Playgrounds 2 is not installed")
+    archive = pg2.PG2Archive(root)
+    player = next((p for p in pg2.list_players(archive)
+                   if p.folder == opts.get("folder")), None)
+    if player is None:
+        raise PackError(f"{opts.get('folder')} is not in your NBA Playgrounds 2")
+    jersey = recipe.get("jersey", {})
+    mm.import_pg2_player(
+        archive, player, donor_asset=recipe.get("donor", ""),
+        index=recipe.get("index"), apply=False,
+        mesh_method=opts.get("head_method", "transplant"),
+        jersey_number=jersey.get("number", ""),
+        jersey_route=jersey.get("route", "child"),
+        face_route=opts.get("face_route", "own"),
+        animations=d.get("animations") or None)
+    if d.get("edits"):
+        mm.edit_player(d["asset"], d["edits"], apply=False)

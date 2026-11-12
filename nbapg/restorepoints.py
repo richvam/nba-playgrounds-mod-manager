@@ -247,6 +247,20 @@ class EditHistory:
         self._go(self.pos + 1)
         return label
 
+    def squash(self, since: int, label: str) -> None:
+        """Fold every step after `since` into one, so one Undo takes it all back."""
+        if self.pos <= since + 1 and self.pos == len(self.entries) - 1:
+            if self.pos == since + 1:
+                self.entries[self.pos]["label"] = label
+                self._save()
+            return
+        last = self.entries[self.pos]
+        last["label"] = label
+        del self.entries[since + 1:]
+        self.entries.append(last)
+        self.pos = len(self.entries) - 1
+        self._save()
+
     def reset(self, label: str = "Saved") -> None:
         """Start over from the current state (after a Save or Discard)."""
         self.entries, self.pos = [], -1
