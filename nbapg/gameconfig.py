@@ -532,3 +532,146 @@ def clear_user_camera(path: Path | None = None) -> bool:
 def user_spike(path: Path | None = None) -> Path:
     """The field-of-view spike again, this time through the layer that merges."""
     return write_user_camera(SPIKE_CAMERA, path)
+
+
+# --------------------------------------------------------------------------
+# match rules
+# --------------------------------------------------------------------------
+# The rules are plain keys in the same packaged `DefaultGame.ini`, so they go
+# through the same user `Game.ini` layer as the camera. `NBGame_Match` is the
+# 2v2 match; `NBGameMode` is its base class and carries the point values, which
+# the three-point contest (`NBGame_ThreePoint`) overrides with its own and so
+# is left alone.
+
+RULES_BANNER = (
+    "; Written by NBA Playgrounds Mod Manager (match rules). Remove this section, "
+    "or use Restore in the app, to go back to the game's own rules."
+)
+
+MATCH_SECTION = "/Script/NBAPlaygrounds.NBGame_Match"
+MODE_SECTION = "/Script/NBAPlaygrounds.NBGameMode"
+
+
+class Rule:
+    def __init__(self, key, section, label, low, high, unit="", note=""):
+        self.key, self.section, self.label = key, section, label
+        self.low, self.high, self.unit, self.note = low, high, unit, note
+
+
+RULES = (
+    Rule("RoundTime", MATCH_SECTION, "Game length", 30, 1800, "seconds",
+         "Shipped 300 (5:00). Customize Match may set its own time - not yet seen in game."),
+    Rule("ShotClock", MATCH_SECTION, "Shot clock", 3, 60, "seconds", "Shipped 12."),
+    Rule("MatchMaxScore", MATCH_SECTION, "Winning score", 1, 999, "points",
+         "Shipped 99: the game ends early when a team reaches it."),
+    Rule("NearPointValue", MODE_SECTION, "Inside the arc", 0, 10, "points", "Shipped 2."),
+    Rule("FarPointValue", MODE_SECTION, "Beyond the arc", 0, 10, "points", "Shipped 3."),
+)
+RULE_BY_KEY = {r.key: r for r in RULES}
+RULE_SECTIONS = (MATCH_SECTION, MODE_SECTION)
+
+RULE_PRESETS = {
+    "Shipped": {},
+    "First to 21": {"MatchMaxScore": "21", "RoundTime": "900"},
+    "Quick game (2:00)": {"RoundTime": "120"},
+    "Threes count four": {"FarPointValue": "4"},
+    "Streetball (1s and 2s, to 21)": {"NearPointValue": "1", "FarPointValue": "2",
+                                      "MatchMaxScore": "21", "RoundTime": "900"},
+}
+
+
+def shipped_rules(original: bytes) -> dict[str, str]:
+    """The packaged value of every rule, read from `DefaultGame.ini`."""
+    ini = IniFile.parse(original)
+    out = {}
+    for rule in RULES:
+        try:
+            value = ini.values(rule.section).get(rule.key)
+        except ConfigError:
+            value = None
+        if value is not None:
+            out[rule.key] = value
+    return out
+
+
+def validate_rules(values: dict[str, str]) -> dict[str, str]:
+    clean = {}
+    for key, value in values.items():
+        rule = RULE_BY_KEY.get(key)
+        if rule is None:
+            raise ConfigError(f"not a match rule: {key}")
+        try:
+            number = int(str(value).strip())
+        except ValueError:
+            raise ConfigError(f"{rule.label} must be a whole number, not {value!r}")
+        if not rule.low <= number <= rule.high:
+            raise ConfigError(f"{rule.label} must be between {rule.low} and {rule.high}")
+        clean[key] = str(number)
+    return clean
+
+
+def _rewrite(target: Path, edit) -> None:
+    try:
+        ini = IniFile.parse(target.read_bytes()) if target.is_file() else IniFile("")
+    except OSError as exc:
+        raise ConfigError(f"could not read {target}: {exc}") from exc
+    edit(ini)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(".ini.tmp")
+        tmp.write_bytes(ini.render())
+        os.replace(tmp, target)
+    except OSError as exc:
+        raise ConfigError(f"could not write {target}: {exc}") from exc
+
+
+def user_rules(path: Path | None = None) -> dict[str, str]:
+    """The rule keys the user config layer currently sets."""
+    target = Path(path) if path else user_config_path()
+    try:
+        ini = IniFile.parse(target.read_bytes())
+    except OSError:
+        return {}
+    out = {}
+    for section in RULE_SECTIONS:
+        try:
+            vals = ini.values(section)
+        except ConfigError:
+            continue
+        out.update({k: v for k, v in vals.items()
+                    if k in RULE_BY_KEY and RULE_BY_KEY[k].section == section})
+    return out
+
+
+def write_user_rules(values: dict[str, str], path: Path | None = None) -> Path:
+    """Write only the changed rules, each under its own section.
+
+    Both sections are rebuilt from scratch so dropping a rule back to shipped
+    removes its key. Any camera section in the file is left alone.
+    """
+    clean = validate_rules(values)
+    target = Path(path) if path else user_config_path()
+
+    def edit(ini: IniFile):
+        for section in RULE_SECTIONS:
+            ini.drop_section(section, RULES_BANNER)
+        if not any(line.strip() for line in ini.lines):
+            ini.lines = []
+        for section in RULE_SECTIONS:
+            keys = {k: v for k, v in clean.items() if RULE_BY_KEY[k].section == section}
+            if keys:
+                ini.ensure_section(section, RULES_BANNER)
+                ini.update(section, keys)
+        if ini.lines and ini.lines[-1].strip():
+            ini.lines.append("")
+
+    _rewrite(target, edit)
+    return target
+
+
+def clear_user_rules(path: Path | None = None) -> bool:
+    target = Path(path) if path else user_config_path()
+    if not target.is_file() or not user_rules(target):
+        return False
+    _rewrite(target, lambda ini: [ini.drop_section(s, RULES_BANNER) for s in RULE_SECTIONS])
+    return True

@@ -36,6 +36,7 @@ from nbapg import APP_NAME, __version__, catalog, gamepath, modmanager
 from ui_audio import AudioTab
 from ui_campaign import CampaignTab
 from ui_camera import CameraPage
+from ui_rules import RulesPage
 from ui_models import ModelsTab
 from ui_pg2 import PG2Tab
 from ui_roster import RosterTab
@@ -187,6 +188,8 @@ class App(tk.Tk):
         self.gameplay.add(self.sliders_tab, text="  Sliders  ")
         self.camera_page = CameraPage(self.gameplay, self)
         self.gameplay.add(self.camera_page, text="  Camera  ")
+        self.rules_page = RulesPage(self.gameplay, self)
+        self.gameplay.add(self.rules_page, text="  Rules  ")
         self.notebook.add(self.gameplay, text="  Gameplay  ")
 
         self.campaign_tab = CampaignTab(self.notebook, self)
@@ -323,6 +326,7 @@ class App(tk.Tk):
             self.audio_tab._stop()
             self.sliders_tab.load()
             self.camera_page.load()
+            self.rules_page.load()
         elif tab == "Campaign":
             self.audio_tab._stop()
             self.campaign_tab.load()
@@ -350,6 +354,7 @@ class App(tk.Tk):
         if self.notebook.tab(self.notebook.select(), "text").strip() != "Campaign":
             self.campaign_tab.invalidate()
             self.camera_page.invalidate()
+            self.rules_page.invalidate()
         keep = self.status_var.get()
         if self.modded_only.get():
             self._apply_filter()

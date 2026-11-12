@@ -3132,6 +3132,38 @@ class ModManager:
         except gameconfig.ConfigError as exc:
             raise ModManagerError(f"could not write the camera settings: {exc}") from exc
 
+    # ------------------------------------------------------------- rules
+
+    def shipped_rules(self) -> dict[str, str]:
+        return gameconfig.shipped_rules(self.config_original())
+
+    def user_rules(self) -> dict[str, str]:
+        return gameconfig.user_rules()
+
+    def effective_rules(self) -> dict[str, str]:
+        values = self.shipped_rules()
+        values.update(self.user_rules())
+        return values
+
+    def apply_rules(self, values: dict[str, str]) -> Path | None:
+        """Write the rules that differ from shipped into the user `Game.ini`."""
+        shipped = self.shipped_rules()
+        changed = {k: str(v).strip() for k, v in values.items()
+                   if str(v).strip() != shipped.get(k)}
+        try:
+            if not changed:
+                gameconfig.clear_user_rules()
+                return None
+            return gameconfig.write_user_rules(changed)
+        except gameconfig.ConfigError as exc:
+            raise ModManagerError(f"could not write the match rules: {exc}") from exc
+
+    def restore_rules(self) -> bool:
+        try:
+            return gameconfig.clear_user_rules()
+        except gameconfig.ConfigError as exc:
+            raise ModManagerError(str(exc)) from exc
+
     def camera_preset_name(self) -> str:
         """Which preset the installed camera matches, or Custom / Broadcast."""
         current = self.effective_camera()

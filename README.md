@@ -154,6 +154,16 @@ manual selection as a fallback.
 
 ![Roster tab](docs/roster.png)
 
+### Match rules
+
+**Gameplay > Rules** sets the game length (`RoundTime`, shipped 300 seconds),
+the shot clock (12), the winning score (99) and what a basket inside and beyond
+the arc is worth (2 and 3). Presets: First to 21, Quick game, Threes count
+four, Streetball. Like the camera, only the changed keys are written, to your
+own `Game.ini`, and the page has its own **Restore shipped rules**. The
+three-point contest keeps its own rules. Not yet seen in game: whether the
+Customize Match time option overrides `RoundTime`.
+
 ### PG2 Import
 
 > **Requires your own copy of NBA Playgrounds 2** (Steam), installed on the same
