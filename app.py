@@ -34,6 +34,8 @@ except ImportError as _exc:  # pragma: no cover - startup guard
 
 from nbapg import APP_NAME, __version__, catalog, gamepath, modmanager
 from ui_audio import AudioTab
+from ui_campaign import CampaignTab
+from ui_camera import CameraPage
 from ui_models import ModelsTab
 from ui_roster import RosterTab
 from ui_sliders import SlidersTab
@@ -175,8 +177,19 @@ class App(tk.Tk):
         self.roster_tab = RosterTab(self.notebook, self)
         self.notebook.add(self.roster_tab, text="  Roster  ")
 
-        self.sliders_tab = SlidersTab(self.notebook, self)
-        self.notebook.add(self.sliders_tab, text="  Gameplay  ")
+        # Gameplay holds two pages: the sliders, and the match camera. The
+        # camera is not a slider set - it is INI keys in the player's own
+        # config - so it gets its own page rather than a category that would
+        # have to disable half the buttons around it.
+        self.gameplay = ttk.Notebook(self.notebook)
+        self.sliders_tab = SlidersTab(self.gameplay, self)
+        self.gameplay.add(self.sliders_tab, text="  Sliders  ")
+        self.camera_page = CameraPage(self.gameplay, self)
+        self.gameplay.add(self.camera_page, text="  Camera  ")
+        self.notebook.add(self.gameplay, text="  Gameplay  ")
+
+        self.campaign_tab = CampaignTab(self.notebook, self)
+        self.notebook.add(self.campaign_tab, text="  Campaign  ")
         self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
 
         # --- left: filters + table
@@ -305,6 +318,10 @@ class App(tk.Tk):
         elif tab == "Gameplay":
             self.audio_tab._stop()
             self.sliders_tab.load()
+            self.camera_page.load()
+        elif tab == "Campaign":
+            self.audio_tab._stop()
+            self.campaign_tab.load()
         elif tab == "Audio":
             self.audio_tab.load()
         elif tab == "Models":
@@ -321,6 +338,11 @@ class App(tk.Tk):
         """
         if self.manager is None:
             return
+        # Adding or removing a player changes who the campaign can field, so
+        # its roster is re-read the next time that tab is opened.
+        if self.notebook.tab(self.notebook.select(), "text").strip() != "Campaign":
+            self.campaign_tab.invalidate()
+            self.camera_page.invalidate()
         keep = self.status_var.get()
         if self.modded_only.get():
             self._apply_filter()
@@ -363,6 +385,7 @@ class App(tk.Tk):
             self.audio_tab.invalidate()
             self.models_tab.invalidate()
             self.sliders_tab.invalidate()
+            self.campaign_tab.invalidate()
             self._report_startup_repairs(manager)
             self._load_index()
 
@@ -797,15 +820,19 @@ class App(tk.Tk):
         if self.manager is None:
             return
         manager = self.manager
+        # An added player's own textures are left out: they have no shipped
+        # original to go back to, and this button is for undoing edits to the
+        # game's own art, not for wiping somebody's custom player.
         assets = [a for a in manager.modded_assets()
-                  if (r := manager.mod_record(a)) and r.kind == modmanager.TEXTURE]
+                  if (r := manager.mod_record(a))
+                  and r.kind == modmanager.TEXTURE and not r.added]
         if not assets:
             messagebox.showinfo(APP_NAME, "No texture mods are active.")
             return
         if not messagebox.askyesno(
                 APP_NAME,
                 f"Restore original textures for all {len(assets)} modded texture(s)?\n\n"
-                "Roster edits are not affected."):
+                "Roster edits and added players' own textures are not affected."):
             return
         self._status("Restoring all textures...")
 

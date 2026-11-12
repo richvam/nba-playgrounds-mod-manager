@@ -78,6 +78,18 @@ original is instant and needs no backup.
 - **Export and import the roster** as JSON or CSV — edit in a spreadsheet, share
   a roster with someone else, or keep a backup.
 - **Sort and filter** by player, team, archetype or squad number.
+- **Add players to the roster** — not replace one, add a 352nd. Clone any
+  player into a free slot, or bring back one of the four the game shipped art
+  for but never listed. Added players appear with a `+` and are edited like any
+  other.
+- **Build the player you want**: pick their head from all 297 in the game,
+  their build from the six body types, and their outfit from the ones cut for
+  that build — all independent of the donor, with a **live 3D preview** of the
+  three assembled before anything is written.
+- **Give them their own textures**: an added player can take a private copy of
+  the donor's skin, home and away jerseys, shoes and card art. Those appear in
+  the Textures tab under **Added Players**, where repainting them changes only
+  that player.
 - **Mod column** shows a `✓` next to every edited player.
 - **Restore** one player or every edited player, leaving texture mods alone.
 
@@ -102,7 +114,38 @@ original is instant and needs no backup.
 - Optionally **apply to the tournament AI** as well, not just the three
   difficulty settings.
 
-All five share one override pak, and the game folder is **auto-detected** with
+### Campaign editor
+
+- **Rewrite the 13-tournament bracket** the single-player campaign plays
+  through: every round of every tournament, in play order.
+- **Swap either opponent in any round** from the whole roster - players you
+  added included, since the reference to them is created along with the swap.
+- **Set the round's rules**: AI level (all 39 the game defines), opponent
+  rarity, 3 or 5 minutes, which of the 16 challenge types the round asks for,
+  the target number, and the description shown on the round card.
+- **Choose the Crazy Event a tournament unlocks.**
+- **Restore one tournament or the whole bracket**, and **save or load a bracket
+  as a file** so a community-night campaign can be shared.
+- Only what you changed is stored, so anything you leave alone keeps coming
+  from the shipped game - and dropping an edit is what restores it.
+
+### Match camera
+
+- **Camera presets** on the Gameplay tab: **Broadcast** (the shipped sideline
+  camera), **Arcade (NBA JAM)** — the developers' own alternative, left
+  commented out in the game's config — and **Drive**, an experiment that turns
+  the camera to look down the floor. Drive is labelled experimental because it
+  is: the camera code was written to follow play from the sideline, and whether
+  it can usefully face down the court is not something the data answers.
+- **Every camera setting is editable**: field of view, the pitch/yaw/roll of
+  the camera, distance, heights, offsets, bounds, lag and limits. Each field
+  says what the game ships in it, and resets to that on its own.
+- Camera settings go into your own `Game.ini`, which the game merges over its
+  packaged config — they are **not** in the mod pak, so "Restore All" on the
+  other tabs leaves them alone and the Camera page has its own restore. Only
+  the settings you actually change are written.
+
+All six share one override pak, and the game folder is **auto-detected** with
 manual selection as a fallback.
 
 ![Audio tab](docs/audio.png)
@@ -357,6 +400,118 @@ Two things to know:
 Only XP is written — the file is patched four bytes at a time and never
 rebuilt, so tournaments, cards and everything else are carried through exactly
 as they were.
+
+### Adding a player
+
+Every other roster edit rewrites a player the game already has. **Add player…**
+creates one, which needs a second file.
+
+`NBDefaultContent` holds the roster: a `Characters` array of 351 references,
+one per player. A player exists in the game if and only if it is in that array,
+so adding one means writing two files into the override pak — the new player's
+own parameters blueprint, and a rewritten `NBDefaultContent` that lists it. The
+roster list is always rebuilt from the shipped original, so adding and removing
+players compose instead of stacking edits on one another.
+
+The new player is a copy of a **donor** you choose. A parameters blueprint is
+entirely self-describing — the meshes, the materials and the three card
+textures are soft object paths stored as plain strings — so cloning is a matter
+of renaming the package and setting a handful of properties. Nothing is
+compiled and no bytecode is touched. The donor supplies everything you do not
+choose: ratings, movement, animations and trivia.
+
+### Choosing what they look like
+
+The head, the build and the outfit are picked independently of the donor, and
+the preview shows the three of them assembled and textured before anything is
+written:
+
+| Part | Choices |
+|---|---|
+| Head | all **297** head meshes in the game |
+| Build | 6 — Small, Medium or Tall, Slim or Strong |
+| Outfit | the ones cut for that build, of 34 in total |
+
+Outfits are modelled per body, so changing the build changes which outfits
+exist; the list filters itself, and an outfit that no longer fits is swapped
+for one that does.
+
+**New geometry cannot be imported.** Heads, bodies and outfits are skeletal
+meshes, and a skeletal mesh's vertices carry skin weights against a specific
+bone list that no model file supplies. This is the same limit that stops the
+Models tab importing over a player mesh. You can pick any head in the game; you
+cannot bring in one of your own.
+
+### Giving them their own textures
+
+Left to itself a clone points at the donor's materials, which means repainting
+its face would repaint the donor's too. **Give this player their own textures**
+copies the whole tree into a folder of their own instead:
+
+| What | Where it ends up |
+|---|---|
+| Skin, home and away jerseys, shoes | `Characters/Models/Players/<slot>_<Name>/` |
+| Card, round portrait, nameplate (and its highlighted twin) | beside the game's own, named after the new player |
+
+That is 5 material instances and around 14 textures, roughly **15 MB of mod
+pak per player**. Materials and textures are single-export packages that name
+themselves twice, so each one is cloned by rewriting two name-table entries;
+the materials additionally have the imports naming their textures rewritten, so
+the copies point at each other and never back at the donor. A material that is
+shared — home and away shoes are usually the same one — is cloned once.
+
+Every one of those textures then appears in the **Textures tab** under the
+**Added Players** category, with the same preview, export and import as any
+shipped texture. Repaint the face there, and only that player changes.
+
+Restoring one of those textures puts back the copy it started as rather than
+deleting it, because there is no shipped original to fall back on and the
+player would otherwise be left pointing at nothing. Removing the player deletes
+the whole set.
+
+Added players are ordinary roster entries once they exist — the editor, copy,
+apply-to-all and export all treat them like any shipped player, and their XP
+lives in the save under `C<slot>` like everyone else's. **Restore this player**
+removes an added player from the roster entirely rather than reverting them,
+and says so before it does.
+
+Alternate-team entries cannot be used as donors: they store almost nothing of
+their own, so a clone of one would inherit its ratings from a base player and
+open an empty editor. Clone that base player instead.
+
+### The four players the game cut
+
+Player models are keyed by the three-digit prefix on their folder name. Four of
+those prefixes have art in the paks but no blueprint and no roster entry:
+
+| Slot | Player | What shipped |
+|---|---|---|
+| 035 | Kevin Garnett | Skin material **and the full set of card art** |
+| 135 | Anthony Bennett | Card art; of the model, only the shoes |
+| 047 | Reggie Miller | Skin material |
+| 000 | Kobe Bryant | Textures and materials |
+
+None of the four kept its `_Head` mesh — the geometry was stripped before
+release — so they still borrow a donor's face. Whatever did survive is used:
+Kevin Garnett comes back with his own skin material and his own card, round
+portrait and nameplate, all of them already in the game's paks.
+
+Pick **Bring back a player the game cut** in the Add player dialog and the
+name, short name, team and slot fill themselves in.
+
+### What adding a player does not do
+
+Not yet verified in-game, and worth knowing before you go looking:
+
+- **Unlocking.** Characters are unlocked through card packs, and which packs
+  can drop which character is configured in `NBDefaultContent`. An added player
+  may well start locked with no way to draw them. If so, the fix is to write
+  them into the save's `UnlockedCharacters` list, which the manager does not do
+  yet — say so and it can be added.
+- **The lobby grid.** Nothing says the character-select screen copes with more
+  than 351 entries.
+- **Online play.** A modified roster will almost certainly desync or fail
+  matchmaking. Treat added players as offline-only.
 
 ### Alternate-team entries
 
@@ -686,6 +841,35 @@ edits reading back through the pak, lossless JSON and CSV export/import,
 copy-between-players and apply-to-all.
 
 ```bash
+python tests/test_rosteradd.py
+```
+
+Checks that the roster array decodes to exactly the 351 shipped players, that a
+cloned player gets its own identity and inherits from `_Default`, that the
+rewritten `NBDefaultContent` grows by exactly one entry and leaves all 236 of
+its other properties byte-identical, that both files read back correctly out of
+the written pak, that taken slots and unusable donors are refused, that a cut
+player comes back with their own art, that added players are recovered from
+their own files if the mod list is lost, and that removing them puts the
+shipped roster back. It uses its own app-data folder and its own pak name, so
+it never touches your mods.
+
+```bash
+python tests/test_appearance.py
+```
+
+Checks the part catalogues against the install, that a streamed 11-mip face
+texture and a single-mip card both still decode with every mip landing
+correctly after being cloned to a new path, that a cloned material points only
+at the new player's own textures and keeps its parent, that both fields of a
+nested outfit struct survive being set one after the other, that a custom
+player wears the parts chosen for them with no dangling reference, that their
+art reaches the Textures tab and the pak, that repainting their face leaves the
+donor untouched, that the preview assembles head, body and outfit into one
+textured figure, and that removing the player takes all of it with them. Like
+the roster-add suite it uses its own app-data folder and pak name.
+
+```bash
 python tests/test_sliders.py
 ```
 
@@ -794,8 +978,28 @@ diagnose. Worth knowing if mods behave oddly.
   Textures tab.
 - Reassigning a team changes which team the player belongs to, not their jersey
   textures, which are per-player assets.
-- `CharacterIndex`, bloodlines and the mesh/material references are left alone;
-  they wire the player into the rest of the game and are not roster data.
+- Editing a player leaves `CharacterIndex`, bloodlines and the mesh/material
+  references alone; they wire the player into the rest of the game and are not
+  roster data. Adding a player is the one exception — a new roster entry needs
+  an index and a UID of its own, and it inherits its donor's meshes.
+- Heads, builds and outfits can be chosen from everything the game ships but
+  not imported. They are skeletal meshes, whose skin weights are bound to a
+  specific bone list that a model file cannot supply — the same reason the
+  Models tab cannot import over a player mesh.
+- An added player who is not given their own textures shares the donor's, so
+  repainting one repaints both. The Textures tab cannot tell you this; the
+  roster panel says which of the two a player is.
+- The four cut players had their head meshes stripped before release, so they
+  borrow a donor's face whatever else is chosen for them.
+- A player with their own art costs about 15 MB of mod pak. Ten of them is
+  150 MB, which the game loads without complaint but which is worth knowing
+  before making a full custom roster.
+- Whether an added player can actually be unlocked, whether the lobby grid
+  copes with more than 351 entries, and how online play reacts have not been
+  verified in-game. Assume added players are offline-only.
+- Importing a roster file does not create players. A file that names an added
+  player who is no longer in the roster reports them as unmatched rather than
+  adding them back.
 - Audio replacements are re-encoded to Ogg Vorbis, so a clip that has been
   replaced and exported again is a generation lossier than the original. Export
   from the untouched clip (`Export WAV` always uses the true original) if you

@@ -245,6 +245,15 @@ class Package:
     def set_export_blob(self, index: int, data: bytes) -> None:
         self.export_blobs[index] = data
 
+    def set_package_source(self, stem: str) -> None:
+        """Re-stamp the summary checksum for a package saved as `stem.uasset`.
+
+        Cloning a package to a new path leaves this naming the package it was
+        copied from, which is the one part of the header a rename cannot get
+        right by rewriting the name table.
+        """
+        self.values["package_source"] = package_source_of(stem)
+
     # ------------------------------------------------------------- write
 
     def to_bytes(self) -> bytes:
@@ -302,6 +311,11 @@ class Package:
             if offset is not None:
                 struct.pack_into("<i", summary, offset, value)
 
+        offset = self.field_offsets.get("package_source")
+        if offset is not None:
+            struct.pack_into("<I", summary, offset,
+                             self.values["package_source"] & 0xFFFFFFFF)
+
         poke_i32("name_count", len(self.names))
         poke_i32("name_offset", new_name_offset)
         poke_i32("import_count", len(self.imports))
@@ -358,6 +372,38 @@ class _Cursor:
         return text
 
 
+# The summary's `PackageSource` is a checksum of the package's own file name,
+# so it is the one field a rename invalidates. UE4 computes it with
+# `FCrc::StrCrc_DEPRECATED`, which is a big-endian CRC-32 over the uppercased
+# name with each character fed low byte first - not the reflected CRC-32 that
+# zlib implements, and not over UTF-8.
+_CRC_POLY = 0x04C11DB7
+
+
+def _crc_table() -> list[int]:
+    table = []
+    for i in range(256):
+        value = i << 24
+        for _ in range(8):
+            value = ((value << 1) ^ _CRC_POLY) & 0xFFFFFFFF if value & 0x80000000 \
+                else (value << 1) & 0xFFFFFFFF
+        table.append(value)
+    return table
+
+
+_CRC_TABLE = _crc_table()
+
+
+def package_source_of(stem: str) -> int:
+    """The `PackageSource` a package saved as `stem.uasset` would carry."""
+    crc = 0xFFFFFFFF
+    for char in stem.upper():
+        code = ord(char)
+        for byte in (code & 0xFF, (code >> 8) & 0xFF):
+            crc = ((crc << 8) & 0xFFFFFFFF) ^ _CRC_TABLE[((crc >> 24) ^ byte) & 0xFF]
+    return (~crc) & 0xFFFFFFFF
+
+
 def read_package(data: bytes, header_only: bool = False) -> Package:
     """Parse a cooked package. Raises PackageError if the layout is unexpected.
 
@@ -402,7 +448,8 @@ def read_package(data: bytes, header_only: bool = False) -> Package:
     c.u32()                                  # compression flags
     chunk_count = c.i32()
     c.skip(chunk_count * 16)
-    c.u32()                                  # package source
+    offsets["package_source"] = c.p
+    values["package_source"] = c.u32()
     for _ in range(c.i32()):                 # additional packages to cook
         c.fstring()
 

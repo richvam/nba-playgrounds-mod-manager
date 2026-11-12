@@ -147,13 +147,25 @@ class Camera:
 
 @dataclass
 class Scene:
-    """Everything the renderer draws, in Unreal coordinates."""
+    """Everything the renderer draws, in Unreal coordinates.
+
+    One mesh needs one texture, but a figure assembled from several - a head,
+    a body and an outfit, each with its own material slots - needs one per
+    triangle. `textures` and `triangle_textures` carry that; a scene that sets
+    only `texture` behaves exactly as it always did.
+    """
     positions: np.ndarray                       # (V, 3) float32
     indices: np.ndarray                         # (T, 3) uint32
     normals: np.ndarray | None = None           # (V, 3) float32
     uvs: np.ndarray | None = None               # (V, 2) float32
     colors: np.ndarray | None = None            # (V, 4) uint8
     texture: np.ndarray | None = None           # (H, W, 3) uint8
+    textures: list | None = None                # [(H, W, 3) uint8 | None]
+    triangle_textures: np.ndarray | None = None  # (T,) int, index into textures
+
+    @property
+    def multi_textured(self) -> bool:
+        return bool(self.textures) and self.triangle_textures is not None
 
     @property
     def bounds(self) -> tuple[np.ndarray, float]:
@@ -502,7 +514,20 @@ def _shade_pixels(image: np.ndarray, buffer: _Framebuffer, scene: Scene,
         colour = view_normals * 0.5 + 0.5
     else:
         colour = np.ones((hit.size, 3), dtype=np.float32) * 0.72
-        if shading == TEXTURED and scene.texture is not None and scene.uvs is not None:
+        if shading == TEXTURED and scene.uvs is not None and scene.multi_textured:
+            uv = np.einsum("pv,pvc->pc", vertex_weights,
+                           scene.uvs[corners].astype(np.float32))
+            # One sample call per texture in play, rather than per pixel: the
+            # figure is a handful of materials, and every pixel of a given one
+            # is gathered in a single masked lookup.
+            per_pixel = scene.triangle_textures[source[fragment]]
+            for slot in np.unique(per_pixel):
+                texture = scene.textures[slot] if 0 <= slot < len(scene.textures) else None
+                if texture is None:
+                    continue
+                mask = per_pixel == slot
+                colour[mask] = _sample(texture, uv[mask]).astype(np.float32) / 255.0
+        elif shading == TEXTURED and scene.texture is not None and scene.uvs is not None:
             uv = np.einsum("pv,pvc->pc", vertex_weights,
                            scene.uvs[corners].astype(np.float32))
             colour = _sample(scene.texture, uv).astype(np.float32) / 255.0
