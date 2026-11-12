@@ -551,8 +551,10 @@ lacks is mostly around those editors rather than inside them:
   save) with three separate restores and no single view of what is active.
 - **Running it needs Python.** The README describes a PyInstaller build but no
   release ships one.
-- **Several finished features are unverified in game**, and two known gaps
-  block added players from being usable by a stranger: unlocking, and card art.
+- **PG2 import works in game** (Michael Jordan with his own transplanted head,
+  face and Bulls #23 jersey, confirmed 2026-11-12), but several other finished
+  features are unverified in game, and two known gaps block added players from
+  being usable by a stranger: unlocking, and card art.
 
 ### A. Sharing and tool quality of life
 
@@ -650,7 +652,7 @@ before a write. The request is one rule everywhere:
 |---|---|
 | Nothing reaches the game until **Save** | Every tab stages its edits; one Save (Ctrl+S) writes the pak, `Game.ini` and the save file together. An unsaved-changes marker and a prompt on exit |
 | Every Save is backed up first | A snapshot of the mod store, the `Game.ini` section and the save file is taken before writing, kept as a dated restore point with a cap on how many are kept |
-| **Ctrl+Z** undoes, **Ctrl+Alt+Z** redoes | One history across all tabs, for staged edits; each entry names what it did ("Curry: 3PT 9 to 10") |
+| **Ctrl+Z** undoes, **Ctrl+Y** (or **Ctrl+Shift+Z**) redoes | One history across all tabs, for staged edits; each entry names what it did ("Curry: 3PT 9 to 10") |
 | Undo past a Save | Stepping back beyond the last Save restages the earlier state and marks it unsaved; Save writes it. Restore points cover everything older |
 
 This builds on what is already there: roster, sliders, bracket and camera
