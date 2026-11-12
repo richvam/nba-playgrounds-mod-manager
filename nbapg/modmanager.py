@@ -47,6 +47,7 @@ CONFIG = "config"
 # Campaign edits. Like the roster list and some sliders, they land in
 # NBDefaultContent, which is why that one asset has a single rebuild path.
 CAMPAIGN = "campaign"
+TEAM_KIND = "team"
 
 # Holds the roster, the XP awarded per match and the two character level
 # thresholds.
@@ -1107,6 +1108,79 @@ class ModManager:
                 if n.startswith(roster.TEAMS_DIR) and n.endswith(".uasset")
                 and not n.rsplit("/", 1)[-1].startswith("_"))
         return self._teams
+
+    # --------------------------------------------------------------- teams
+
+    def team_asset(self, team: str) -> str:
+        return f"{roster.TEAMS_DIR}{team}.uasset"
+
+    def team_display_name(self, team: str, original: bool = False) -> str:
+        """The name the game shows for a team ("Chicago Bulls")."""
+        asset = self.team_asset(team)
+        data = self.read_original(asset) if original else self.read_effective(asset)
+        team_bp = roster.parse_player(data, asset)
+        prop = team_bp.by_name.get("Name") if team_bp else None
+        decoded = roster.decode_text(team_bp.blob, prop) if prop else None
+        return decoded[4] if decoded else team
+
+    def team_players(self, team: str) -> list[roster.PlayerEntry]:
+        return [p for p in self.players() if p.team == team]
+
+    def rename_team(self, team: str, new_name: str, apply: bool = True) -> ModRecord | None:
+        """Change the name the game shows for a team. Same as shipped = restore.
+
+        The text gets a key of its own: the shipped key could be looked up in
+        the game's localisation table, which would show the old name again.
+        """
+        if team not in self.teams():
+            raise ModManagerError(f"unknown team {team}")
+        new_name = new_name.strip()
+        asset = self.team_asset(team)
+        if not new_name or new_name == self.team_display_name(team, original=True):
+            if asset in self._mods:
+                self.restore(asset, apply=apply)
+            return None
+        original = self.read_original(asset)
+        editor = roster.PlayerEditor(original, asset)
+        prop = editor.by_name.get("Name")
+        decoded = roster.decode_text(editor.player.blob, prop) if prop else None
+        if decoded is None or decoded[1] != 0:
+            raise ModManagerError(f"{team} has no editable name")
+        flags, history, namespace, _, _ = decoded
+        key = "NBPG_TEAM_" + team.upper()
+        editor._edits[editor._index_of("Name")] = roster.encode_text(
+            flags, history, namespace, key, new_name)
+        self._mod_file(asset).write_bytes(editor.to_bytes())
+        record = ModRecord(asset=asset, applied_at=time.time(), kind=TEAM_KIND,
+                           label=new_name, identity={"team": team, "name": new_name})
+        self._mods[asset] = record
+        self._save_state()
+        if apply:
+            self.rebuild_mod_pak()
+        return record
+
+    def move_players_to_team(self, assets: list[str], team: str,
+                             apply: bool = True) -> tuple[int, list[tuple[str, str]]]:
+        """Put many players on one team. Returns (moved, errors)."""
+        if team not in self.teams():
+            raise ModManagerError(f"unknown team {team}")
+        moved, errors = 0, []
+        for asset in assets:
+            try:
+                identity = self._current_identity(asset)
+                identity["team"] = team
+                self.edit_player(asset, dict(self._current_edits(asset)), identity=identity,
+                                 apply=False, animations=None)
+                moved += 1
+            except Exception as exc:
+                errors.append((asset, str(exc)))
+        if moved and apply:
+            self.rebuild_mod_pak()
+        return moved, errors
+
+    def boost_team(self, team: str, values: dict[str, float]):
+        """Set attributes for every player on a team (apply-to-all, one team)."""
+        return self.apply_field_to_all(values, [p.asset for p in self.team_players(team)])
 
     def player_identity(self, asset: str, original: bool = False) -> dict:
         """Name, team and trivia for a player, with what can be edited.

@@ -44,10 +44,11 @@ MAX_FILE = 64 * 1024 * 1024
 TEXTURE, MODEL, AUDIO = "texture", "model", "audio"
 PLAYER, ADDED, PG2 = "player", "added", "pg2"
 SLIDERS, CAMPAIGN, RULES, CAMERA = "sliders", "campaign", "rules", "camera"
-ORDER = (ADDED, PG2, PLAYER, TEXTURE, MODEL, AUDIO, SLIDERS, CAMPAIGN, RULES, CAMERA)
+TEAM = "team"
+ORDER = (ADDED, PG2, TEAM, PLAYER, TEXTURE, MODEL, AUDIO, SLIDERS, CAMPAIGN, RULES, CAMERA)
 KIND_TITLES = {
     TEXTURE: "Texture", MODEL: "Model", AUDIO: "Sound", PLAYER: "Player edit",
-    ADDED: "Added player", PG2: "PG2 player", SLIDERS: "CPU sliders",
+    ADDED: "Added player", PG2: "PG2 player", TEAM: "Team name", SLIDERS: "CPU sliders",
     CAMPAIGN: "Campaign", RULES: "Match rules", CAMERA: "Camera",
 }
 
@@ -143,6 +144,10 @@ def collect(mm) -> tuple[Pack, dict[str, Path]]:
             if name:
                 pack.entries.append(Entry(f"audio:{asset}", AUDIO, _short(asset),
                                           {"asset": asset, "file": name}))
+        elif record.kind == M.TEAM_KIND:
+            team = record.identity.get("team", "")
+            pack.entries.append(Entry(f"team:{team}", TEAM, record.label, {
+                "asset": asset, "team": team, "name": record.identity.get("name", "")}))
         elif record.kind == M.ROSTER and (record.edits or record.identity
                                           or record.animations):
             pack.entries.append(Entry(f"player:{asset}", PLAYER,
@@ -239,7 +244,7 @@ def preview(mm, pack: Pack) -> list[tuple[Entry, str, bool]]:
     pg2_ok = None
     for e in pack.entries:
         asset = e.data.get("asset", "")
-        if e.kind in (TEXTURE, MODEL, AUDIO, PLAYER):
+        if e.kind in (TEXTURE, MODEL, AUDIO, PLAYER, TEAM):
             if asset not in mm.archive:
                 rows.append((e, "not in your copy of the game", False))
                 continue
@@ -336,6 +341,11 @@ def conflicts(mm, pack: Pack) -> list[Conflict]:
                                     f"yours: {_plain_name(yours.name) if yours else 'imported earlier'}",
                                     f"pack's: {_plain_name(Path(d['file']).name)}"][:1 if same else 2],
                                 False, same=same))
+        elif e.kind == TEAM and mine is not None:
+            yours = mine.identity.get("name", "")
+            same = yours == d["name"]
+            out.append(Conflict(e, ["the same name as yours"] if same else
+                                [f"yours: {yours}, pack's: {d['name']}"], False, same=same))
         elif e.kind == PLAYER and mine is not None:
             lines = (_dict_diff(mine.edits, d.get("edits") or {}, labels)
                      + _dict_diff(mine.identity, d.get("identity") or {})
@@ -442,6 +452,8 @@ def install(mm, pack: Pack, entry_ids: list[str] | None = None,
                 elif e.kind == AUDIO:
                     mm.queue_audio(d["asset"], extract(d["file"]))
                     mm.apply_audio_mods()
+                elif e.kind == TEAM:
+                    mm.rename_team(d["team"], d["name"], apply=False)
                 elif e.kind == PLAYER:
                     mm.edit_player(d["asset"], d.get("edits"), d.get("identity"),
                                    apply=False, animations=d.get("animations") or None)

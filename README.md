@@ -231,6 +231,23 @@ has already played, because the game crashes at the title screen when a
 played player is missing. Profiles live in
 `%LOCALAPPDATA%\NBAPlaygroundsModManager\profiles`, with each file stored once.
 
+### Teams
+
+The **Teams** tab lists every team with its player count. For the selected
+team you can:
+
+- **Rename** it - the name the game shows, kept in the team's own blueprint.
+  The new name gets its own text key, so the game cannot swap the shipped name
+  back in from its translation table. **Shipped name** undoes it.
+- **Move players onto it** in one step: filter the list, select several and
+  move them. Each player keeps his other edits.
+- **Boost this team**: set chosen card stats for every player on it. Alternate
+  versions of a player that inherit their stats from the main entry are
+  boosted through that entry.
+
+Team renames travel in mod packs. Not yet seen in game: where the renamed team
+name appears (team picker, player cards, results screen).
+
 ### Match rules
 
 **Gameplay > Rules** sets the game length (`RoundTime`, shipped 300 seconds),
