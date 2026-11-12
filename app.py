@@ -37,6 +37,7 @@ from ui_audio import AudioTab
 from ui_campaign import CampaignTab
 from ui_camera import CameraPage
 from ui_rules import RulesPage
+from ui_modes import ModesPage
 from ui_models import ModelsTab
 from ui_pg2 import PG2Tab
 from ui_roster import RosterTab
@@ -190,6 +191,8 @@ class App(tk.Tk):
         self.gameplay.add(self.camera_page, text="  Camera  ")
         self.rules_page = RulesPage(self.gameplay, self)
         self.gameplay.add(self.rules_page, text="  Rules  ")
+        self.modes_page = ModesPage(self.gameplay, self)
+        self.gameplay.add(self.modes_page, text="  Modes  ")
         self.notebook.add(self.gameplay, text="  Gameplay  ")
 
         self.campaign_tab = CampaignTab(self.notebook, self)

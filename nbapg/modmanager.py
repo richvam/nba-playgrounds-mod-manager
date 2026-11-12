@@ -3164,6 +3164,27 @@ class ModManager:
         except gameconfig.ConfigError as exc:
             raise ModManagerError(str(exc)) from exc
 
+    def apply_mode(self, mode) -> list[str]:
+        """Apply a `modes.Mode`: rules, then sliders, then camera.
+
+        Parts set to None are left alone. Returns a line per part changed.
+        """
+        from . import modes
+        mode.validate()
+        done = []
+        self.apply_rules(mode.rules)
+        done.append("rules " + ("set" if mode.rules else "shipped"))
+        if mode.sliders == modes.SHIPPED:
+            self.restore_sliders()
+            done.append("sliders shipped")
+        elif mode.sliders:
+            self.apply_sliders(self.slider_presets()[mode.sliders], preset=mode.sliders)
+            done.append(f"sliders {mode.sliders}")
+        if mode.camera:
+            self.apply_user_camera(self.camera_presets()[mode.camera])
+            done.append(f"camera {mode.camera}")
+        return done
+
     def camera_preset_name(self) -> str:
         """Which preset the installed camera matches, or Custom / Broadcast."""
         current = self.effective_camera()

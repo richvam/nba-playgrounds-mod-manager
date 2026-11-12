@@ -169,6 +169,15 @@ uses the Time chosen in Match Options (3 to 15 minutes), and the same menu's
 Score picker presumably beats the winning-score key too. Those two keys may
 still apply where the menu is not shown; that has not been checked.
 
+### Game modes
+
+**Gameplay > Modes** sets the match rules, the CPU sliders and the camera in
+one click: Shipped, Arcade chaos, Threes count four, Streetball and
+Simulation. **Save mode file...** writes the selected mode to a `.pgmode` file
+(plain JSON) to share, and **Load mode file...** adds one. A mode can leave
+the sliders or camera as they are. Game time and target score are picked in
+the game's own Match Options.
+
 ### PG2 Import
 
 > **Requires your own copy of NBA Playgrounds 2** (Steam), installed on the same

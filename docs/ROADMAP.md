@@ -588,7 +588,7 @@ A6 fall out of the same manifest. Recommended first.
 | # | Feature | What the user gets | Builds on | Unknowns |
 |---|---|---|---|---|
 | C1 | **Rules page** — *built 2026-11-12 (Gameplay > Rules); presets cover the rules half of C2* | Game length, shot clock, winning score, what a two and a three are worth | `gameconfig.py` and the proven user-`Game.ini` delivery | Whether Customize Match's own time setting overrides `RoundTime` — **in-game** |
-| C2 | **Game modes** | One-click bundles of rules, sliders and camera: "First to 21", "Simulation", "Arcade chaos", "Threes count four". Saved and shared like slider sets | C1, slider sets, camera presets | None beyond C1 |
+| C2 | **Game modes** — *built 2026-11-12 (Gameplay > Modes, `.pgmode` files); time/score modes dropped since Match Options decides those* | One-click bundles of rules, sliders and camera: "First to 21", "Simulation", "Arcade chaos", "Threes count four". Saved and shared like slider sets | C1, slider sets, camera presets | None beyond C1 |
 | C3 | **Extended physics** | Rim bounce ranges, dunk distance, alley-oop flight time and the other INI keys the sliders do not reach | The 49 `NBBall` / 23 `NBBasket` / 94 `NBCharacter` keys already listed | Where an INI key and a `.uasset` slider overlap, which one wins — **in-game** |
 | C4 | **Loading tips editor** | Rewrite the 30 loading-screen tips | `NBDefaultContent` text edits | None |
 | C5 | **Per-court camera tuning** | Drive preset values per arena | Camera presets | The config is global, so this means applying before a session, not per match |
