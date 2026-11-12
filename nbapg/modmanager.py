@@ -353,31 +353,119 @@ class ModManager:
         self._after_history_move()
         return label
 
-    def go_back_to(self, point_id: str, include_save: bool = True):
+    def go_back_to(self, point_id: str, include_save: bool = True, force: bool = False):
         """Put everything back as it was at a restore point, then rebuild the pak.
 
         The current state is captured first, so going back can itself be
         undone. This manager is stale afterwards: the caller must reopen it.
+        Refuses (unless `force`) when it would drop an added player the save
+        has already seen - that crashes the game at the title screen.
         """
+        point = next((p for p in self.restore_points.list() if p.id == point_id), None)
+        if point is None:
+            raise ModManagerError(f"no restore point {point_id}")
+        self._guard_played_players(point.files, include_save, force)
         self.checkpoint("Before going back to an earlier point")
-        point = self.restore_points.restore(point_id, include_save)
+        self.restore_points.restore(point_id, include_save)
         self.restore_points.capture(f"Went back to {point.when}")
+        self._after_snapshot_load(f"Went back to {point.when}")
+        return point
+
+    def _after_snapshot_load(self, label: str) -> None:
+        """The store, Game.ini and maybe the save were replaced: rebuild and re-sync."""
         fresh = ModManager(self.game_root, self._pak_name, self._save_path)
         try:
             fresh.rebuild_mod_pak()
         finally:
             fresh.close()
         if self.staging:
-            # What was just restored is now what the game has: start the
-            # staged copies and the unsaved marker afresh from it.
+            # What was just loaded is now what the game has: start the staged
+            # copies and the unsaved marker afresh from it.
             for path in (self._staged_save_path, self._staged_config_path):
                 path.unlink(missing_ok=True)
             self.history.points.config_path = self.config_target()
-            self.history.capture(f"Went back to {point.when}")
+            self.history.capture(label)
             self.pending.clear()
             self.saved_pos = self.history.pos
             self._save_pending()
-        return point
+
+    # ------------------------------------------------- played-player guard
+
+    @staticmethod
+    def _added_uids_in_state(blob: bytes) -> dict[str, str]:
+        """{uid: name} for the added players a mods.json lists."""
+        try:
+            records = json.loads(blob.decode("utf-8")).get("mods", [])
+        except (ValueError, UnicodeDecodeError):
+            return {}
+        out = {}
+        for r in records:
+            added = r.get("added") or {}
+            if r.get("kind") == ROSTER and added.get("uid"):
+                out[added["uid"]] = r.get("label") or added["uid"]
+        return out
+
+    def dropped_played_players(self, files: dict[str, str], store: "restorepoints.RestorePoints",
+                               include_save: bool) -> list[str]:
+        """Added players a snapshot would remove although the save has played them."""
+        current_state = self.data_dir / "mods" / "mods.json"
+        now = self._added_uids_in_state(current_state.read_bytes()) \
+            if current_state.is_file() else {}
+        key = f"{restorepoints.STORE}/mods.json"
+        target = self._added_uids_in_state(store.blob(files[key])) if key in files else {}
+        dropped = {uid: name for uid, name in now.items() if uid not in target}
+        if not dropped:
+            return []
+        try:
+            if include_save and restorepoints.SAVE in files:
+                save = savegame.SaveFile(store.blob(files[restorepoints.SAVE]))
+            else:
+                save = self.save_game()
+        except Exception:
+            return []
+        return [name for uid, name in dropped.items() if save.is_unlocked(uid)]
+
+    def _guard_played_players(self, files: dict[str, str], include_save: bool,
+                              force: bool, store=None) -> None:
+        if force:
+            return
+        names = self.dropped_played_players(files, store or self.restore_points, include_save)
+        if names:
+            raise ModManagerError(
+                "This would remove " + ", ".join(names) + ", whom your save has "
+                "already played. The game crashes at the title screen when a played "
+                "player is missing. Include the save file, or keep that player.")
+
+    # ------------------------------------------------------------- profiles
+
+    @property
+    def profiles(self) -> "restorepoints.Profiles":
+        if getattr(self, "_profiles", None) is None:
+            self._profiles = restorepoints.Profiles(
+                self.data_dir / "profiles", self.data_dir / "mods",
+                gameconfig.user_config_path(), lambda: self.configured_save_path)
+        return self._profiles
+
+    def save_profile(self, name: str, include_save: bool = False) -> None:
+        """Store what the game has now (the last Save) under a name."""
+        if self.staging and self.pending:
+            raise ModManagerError("Save or discard your changes first.")
+        self.profiles.save(name, include_save)
+
+    def switch_profile(self, name: str, force: bool = False) -> None:
+        """Make a profile the game's setup. The current one is updated first."""
+        if self.staging and self.pending:
+            raise ModManagerError("Save or discard your changes first.")
+        profile = self.profiles.get(name)
+        self._guard_played_players(profile["files"], profile["include_save"], force,
+                                   store=self.profiles.points)
+        active = self.profiles.active()
+        if active and active != name:
+            self.profiles.save(active, self.profiles.get(active)["include_save"])
+        self.checkpoint(f"Before switching to profile {name}")
+        self.profiles.load(name)
+        self.checkpoint(f"Switched to profile {name}")
+        self._after_snapshot_load(f"Switched to profile {name}")
 
     def describe_points(self, limit: int = 40) -> list[tuple]:
         """(point, summary of what changed since the point before it)."""

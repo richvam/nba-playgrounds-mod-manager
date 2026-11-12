@@ -183,6 +183,15 @@ class App(tk.Tk):
         self.unsaved_label = ttk.Label(savebar, textvariable=self.unsaved_var,
                                        foreground="#a06000")
         self.unsaved_label.pack(side="left", padx=10)
+
+        # Profiles: named setups, switched from here.
+        ttk.Button(savebar, text="Profile...", command=self._profile_menu).pack(side="right")
+        self.profile_var = tk.StringVar(value="")
+        self.profile_box = ttk.Combobox(savebar, textvariable=self.profile_var,
+                                        state="readonly", width=24)
+        self.profile_box.pack(side="right", padx=4)
+        self.profile_box.bind("<<ComboboxSelected>>", lambda e: self._switch_profile())
+        ttk.Label(savebar, text="Profile:").pack(side="right")
         self._busy_history = False
         self.bind_all("<Control-s>", lambda e: self.save_all())
         self.bind_all("<Control-z>", self._key_undo)
@@ -435,6 +444,7 @@ class App(tk.Tk):
             self._load_index()
             if self.notebook.tab(self.notebook.select(), "text").strip() == "Home":
                 self.home_tab.load()
+            self._refresh_profiles()
 
         self.worker.submit(work, done, self._error)
 
@@ -949,6 +959,120 @@ class App(tk.Tk):
             for button in (self.save_btn, self.undo_btn, self.redo_btn, self.discard_btn):
                 button.state(["disabled"])
         self.after(500, self._refresh_savebar)
+
+    def _refresh_profiles(self) -> None:
+        m = self.manager
+        if m is None:
+            return
+        try:
+            names, active = m.profiles.names(), m.profiles.active()
+        except Exception:
+            return
+        self.profile_box.configure(values=names)
+        self.profile_var.set(active if active in names else "")
+
+    def _switch_profile(self) -> None:
+        m = self.manager
+        name = self.profile_var.get()
+        if m is None or not name or name == m.profiles.active():
+            return
+        if m.pending:
+            messagebox.showinfo(APP_NAME, "Save or discard your changes before switching profile.")
+            self._refresh_profiles()
+            return
+        if gamepath.game_running():
+            messagebox.showwarning(APP_NAME, "Close the game first.")
+            self._refresh_profiles()
+            return
+        active = m.profiles.active()
+        note = (f"Your current setup is kept as \"{active}\" first.\n\n" if active else
+                "Your current setup is not in a profile - save it as one first if you "
+                "want to come back to it.\n\n")
+        if not messagebox.askyesno(APP_NAME, f"Switch to profile \"{name}\"?\n\n{note}"
+                                   "The game gets this profile's mods, rules and camera"
+                                   + (" and save file." if m.profiles.get(name)["include_save"]
+                                      else "; your save file stays as it is.")):
+            self._refresh_profiles()
+            return
+        root = m.game_root
+        self._busy_history = True
+        self._status(f"Switching to {name}...")
+
+        def done(_):
+            self._busy_history = False
+            self._open_game(root)
+            self._status(f"Profile {name} is active.")
+
+        def failed(exc, detail=""):
+            self._busy_history = False
+            self._refresh_profiles()
+            self._error(exc, detail)
+
+        self.worker.submit(lambda: m.switch_profile(name), done, failed)
+
+    def _profile_menu(self) -> None:
+        m = self.manager
+        if m is None:
+            return
+        menu = tk.Menu(self, tearoff=False)
+        menu.add_command(label="Save current setup as a profile...",
+                         command=self._save_profile)
+        active = m.profiles.active()
+        if active:
+            menu.add_command(label=f"Update \"{active}\" with the current setup",
+                             command=lambda: self._save_profile(active))
+            menu.add_command(label=f"Rename \"{active}\"...",
+                             command=lambda: self._rename_profile(active))
+            menu.add_command(label=f"Delete \"{active}\"...",
+                             command=lambda: self._delete_profile(active))
+        menu.tk_popup(self.winfo_pointerx(), self.winfo_pointery())
+
+    def _save_profile(self, name: str | None = None) -> None:
+        from tkinter import simpledialog
+        m = self.manager
+        if m is None:
+            return
+        if m.pending:
+            messagebox.showinfo(APP_NAME, "Save your changes first: a profile stores what "
+                                          "the game has.")
+            return
+        include = False
+        if name is None:
+            name = simpledialog.askstring(APP_NAME, "Profile name:", parent=self)
+            if not name or not name.strip():
+                return
+            include = messagebox.askyesno(
+                APP_NAME, "Should this profile carry its own save file too?\n\n"
+                          "Yes keeps separate progress per profile (needed when the "
+                          "profiles have different added players). No shares one save.")
+        else:
+            include = m.profiles.get(name)["include_save"]
+        try:
+            m.save_profile(name.strip(), include)
+        except Exception as exc:
+            self._error(exc)
+            return
+        self._refresh_profiles()
+        self._status(f"Profile {name.strip()} saved.")
+
+    def _rename_profile(self, name: str) -> None:
+        from tkinter import simpledialog
+        new = simpledialog.askstring(APP_NAME, "New name:", initialvalue=name, parent=self)
+        if not new or new.strip() == name:
+            return
+        try:
+            self.manager.profiles.rename(name, new)
+        except Exception as exc:
+            self._error(exc)
+            return
+        self._refresh_profiles()
+
+    def _delete_profile(self, name: str) -> None:
+        if not messagebox.askyesno(APP_NAME, f"Delete profile \"{name}\"?\n\nThe game's "
+                                             "current mods are not changed."):
+            return
+        self.manager.profiles.delete(name)
+        self._refresh_profiles()
 
     def save_all(self) -> None:
         m = self.manager

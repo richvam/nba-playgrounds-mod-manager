@@ -158,6 +158,9 @@ class RestorePoints:
             elif drop_missing_save:
                 Path(save).unlink(missing_ok=True)
 
+    def blob(self, digest: str) -> bytes:
+        return (self.blobs / digest[:2] / digest).read_bytes()
+
     def _write(self, target: Path, digest: str) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_name(target.name + ".restore.tmp")
@@ -265,3 +268,84 @@ class EditHistory:
         """Start over from the current state (after a Save or Discard)."""
         self.entries, self.pos = [], -1
         self.capture(label)
+
+
+# --------------------------------------------------------------------------
+# profiles - named setups the user switches between
+# --------------------------------------------------------------------------
+
+class Profiles:
+    """Named snapshots of the mod store and Game.ini, and optionally the save.
+
+    Uses its own blob folder, so pruning restore points never touches them.
+    `profiles.json` holds {name: {"files", "include_save", "saved"}} and the
+    name of the active profile.
+    """
+
+    def __init__(self, root: Path, store_dir: Path, config_path: Path, save_path_fn):
+        self.points = RestorePoints(root, store_dir, config_path, save_path_fn)
+        self.index_path = Path(root) / "profiles.json"
+
+    def _read(self) -> dict:
+        try:
+            return json.loads(self.index_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {"active": "", "profiles": {}}
+
+    def _write_index(self, blob: dict) -> None:
+        tmp = self.index_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(blob, indent=1), encoding="utf-8")
+        os.replace(tmp, self.index_path)
+        live = {h for p in blob["profiles"].values() for h in p["files"].values()}
+        for b in self.points.blobs.glob("*/*"):
+            if b.is_file() and b.name not in live:
+                b.unlink(missing_ok=True)
+
+    def names(self) -> list[str]:
+        return sorted(self._read()["profiles"], key=str.lower)
+
+    def active(self) -> str:
+        return self._read().get("active", "")
+
+    def get(self, name: str) -> dict:
+        try:
+            return self._read()["profiles"][name]
+        except KeyError:
+            raise KeyError(f"no profile called {name!r}") from None
+
+    def save(self, name: str, include_save: bool = False) -> None:
+        name = name.strip()
+        if not name:
+            raise ValueError("a profile needs a name")
+        files = self.points.snapshot()
+        if not include_save:
+            files.pop(SAVE, None)
+        blob = self._read()
+        blob["profiles"][name] = {"files": files, "include_save": bool(include_save),
+                                  "saved": time.time()}
+        blob["active"] = name
+        self._write_index(blob)
+
+    def load(self, name: str) -> None:
+        profile = self.get(name)
+        self.points.put_back(profile["files"], include_save=profile["include_save"])
+        blob = self._read()
+        blob["active"] = name
+        self._write_index(blob)
+
+    def delete(self, name: str) -> None:
+        blob = self._read()
+        blob["profiles"].pop(name, None)
+        if blob.get("active") == name:
+            blob["active"] = ""
+        self._write_index(blob)
+
+    def rename(self, old: str, new: str) -> None:
+        new = new.strip()
+        blob = self._read()
+        if not new or new in blob["profiles"]:
+            raise ValueError(f"{new!r} is empty or already taken")
+        blob["profiles"][new] = blob["profiles"].pop(old)
+        if blob.get("active") == old:
+            blob["active"] = new
+        self._write_index(blob)

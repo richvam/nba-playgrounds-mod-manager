@@ -215,6 +215,22 @@ other PC's own NBA Playgrounds 2 install, and skipped where there is none.
 Sounds applied before this version did not keep their WAV, so they cannot be
 exported; re-import them once to include them.
 
+### Profiles
+
+A profile is a named setup - "Stock", "Community night", "2026 roster" - of
+mods, rules and camera, and optionally its own save file. **Profile... > Save
+current setup as a profile** stores what the game has now (save your changes
+first); the **Profile** dropdown in the bar above the tabs switches. The
+profile you leave is updated first, so nothing is lost, and switching writes
+the new profile's pak and `Game.ini` at once.
+
+A profile that should have its own progress - for example one with added
+players the others lack - should carry its own save. Switching (or going back
+to a restore point) is refused when it would remove an added player your save
+has already played, because the game crashes at the title screen when a
+played player is missing. Profiles live in
+`%LOCALAPPDATA%\NBAPlaygroundsModManager\profiles`, with each file stored once.
+
 ### Match rules
 
 **Gameplay > Rules** sets the game length (`RoundTime`, shipped 300 seconds),
