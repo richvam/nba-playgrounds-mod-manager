@@ -53,6 +53,10 @@ class TeamsTab(ttk.Frame):
         ttk.Button(name_box, text="Shipped name", command=self._reset_name).pack(side="left")
         self.shipped_label = ttk.Label(name_box, text="", foreground=QUIET)
         self.shipped_label.pack(side="left", padx=8)
+        ttk.Label(right, foreground=CHANGED, wraplength=560, justify="left",
+                  text="Seen in game: the menus, cards and match screens show team logos, "
+                       "not this name. To change what players see, repaint the team's logo "
+                       "textures on the Textures tab.").pack(anchor="w", pady=(4, 0))
 
         members = ttk.LabelFrame(right, text="Players on this team", padding=8)
         members.pack(fill="both", expand=True, pady=(10, 0))

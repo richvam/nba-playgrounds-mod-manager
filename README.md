@@ -245,8 +245,16 @@ team you can:
   versions of a player that inherit their stats from the main entry are
   boosted through that entry.
 
-Team renames travel in mod packs. Not yet seen in game: where the renamed team
-name appears (team picker, player cards, results screen).
+Team renames travel in mod packs.
+
+**Checked in game (2026-11-12): the team name text is not shown anywhere we
+looked.** With the Bulls and Celtics renamed, the main menu, Exhibition team
+picker, Cards Collection grid, a team's card page, the card's Stats and Bio
+pages, the match loading screen, the match HUD and the results screen all
+showed the shipped logos and player names only - every team name you see in
+the game is painted into a logo image. To change what players see, repaint
+the team's logo textures on the Textures tab. A rename is still stored (and
+loads fine), in case Tournaments, online lobbies or a later feature read it.
 
 ### Match rules
 
