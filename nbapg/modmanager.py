@@ -27,7 +27,7 @@ from PIL import Image
 from . import (animations, appearance, audio, campaign, catalog, gameconfig, gamepath, material,
                mesh, meshbuild,
                meshexport, meshimport, meshindex, render3d, roster, rosteradd,
-               savegame, sliders, uasset, upackage, upak)
+               restorepoints, savegame, sliders, uasset, upackage, upak)
 from . import jersey as jersey_art
 
 
@@ -213,6 +213,55 @@ class ModManager:
         self._load_slider_state()
         self._load_campaign_state()
         self._reconcile()
+        self.restore_points = restorepoints.RestorePoints(
+            self.data_dir / "restore_points", self.data_dir / "mods",
+            gameconfig.user_config_path(), lambda: self.configured_save_path)
+        self.checkpoint("State when the app started")
+
+    def go_back_to(self, point_id: str, include_save: bool = True):
+        """Put everything back as it was at a restore point, then rebuild the pak.
+
+        The current state is captured first, so going back can itself be
+        undone. This manager is stale afterwards: the caller must reopen it.
+        """
+        self.checkpoint("Before going back to an earlier point")
+        point = self.restore_points.restore(point_id, include_save)
+        self.restore_points.capture(f"Went back to {point.when}")
+        fresh = ModManager(self.game_root, self._pak_name, self._save_path)
+        try:
+            fresh.rebuild_mod_pak()
+        finally:
+            fresh.close()
+        return point
+
+    def describe_points(self, limit: int = 40) -> list[tuple]:
+        """(point, summary of what changed since the point before it)."""
+        points = self.restore_points.list()[:limit + 1]
+        out = []
+        for i, point in enumerate(points[:limit]):
+            before = points[i + 1].files if i + 1 < len(points) else {}
+            changed = sorted(k for k in set(point.files) | set(before)
+                             if point.files.get(k) != before.get(k))
+            names = []
+            for key in changed:
+                if key == restorepoints.SAVE:
+                    names.append("save file")
+                elif key == restorepoints.CONFIG:
+                    names.append("Game.ini")
+                elif key.startswith("store/files/") or key.startswith("store/added/"):
+                    names.append(key.rsplit("/", 1)[-1].removesuffix(".uasset"))
+            summary = ", ".join(dict.fromkeys(names)) if before else "first point"
+            out.append((point, summary or "mod settings"))
+        return out
+
+    def checkpoint(self, label: str):
+        """Take a restore point; never lets a snapshot failure break a write."""
+        if os.environ.get("NBAPG_NO_RESTORE_POINTS"):
+            return None
+        try:
+            return self.restore_points.capture(label)
+        except OSError:
+            return None
 
     # ------------------------------------------------------- startup repair
 
@@ -3821,3 +3870,29 @@ class ModManager:
 
     def __exit__(self, *exc):
         self.close()
+
+
+# --------------------------------------------------------------------------
+# restore points: one after every method that writes something the game reads
+# --------------------------------------------------------------------------
+
+def _checkpointed(method, label: str):
+    import functools
+
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        result = method(self, *args, **kwargs)
+        self.checkpoint(label)
+        return result
+    return wrapper
+
+
+for _name, _label in (
+        ("rebuild_mod_pak", "Mods changed"),
+        ("write_save_game", "Save file changed"),
+        ("restore_save_game", "Save backup restored"),
+        ("apply_rules", "Match rules changed"),
+        ("restore_rules", "Match rules restored"),
+        ("apply_user_camera", "Camera changed"),
+        ("restore_user_camera", "Camera restored")):
+    setattr(ModManager, _name, _checkpointed(getattr(ModManager, _name), _label))

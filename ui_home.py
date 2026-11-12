@@ -62,6 +62,23 @@ class HomeTab(ttk.Frame):
                    command=self._restore_everything).pack(side="left")
         self._checked_update = False
 
+        points = ttk.LabelFrame(self, text="Restore points - taken after every change",
+                                padding=8)
+        points.pack(fill="both", expand=True, pady=(14, 0))
+        self.tree = ttk.Treeview(points, columns=("when", "what", "changed"),
+                                 show="headings", height=8, selectmode="browse")
+        for col, title, width in (("when", "When", 150), ("what", "What", 190),
+                                  ("changed", "Changed", 420)):
+            self.tree.heading(col, text=title)
+            self.tree.column(col, width=width, anchor="w", stretch=col == "changed")
+        self.tree.pack(fill="both", expand=True)
+        row = ttk.Frame(points)
+        row.pack(fill="x", pady=(6, 0))
+        ttk.Button(row, text="Go back to this point...", command=self._go_back).pack(side="left")
+        self.with_save = tk.BooleanVar(value=False)
+        ttk.Checkbutton(row, text="Also put the save file back", variable=self.with_save
+                        ).pack(side="left", padx=10)
+
     # ------------------------------------------------------------- loading
 
     def invalidate(self) -> None:
@@ -78,6 +95,14 @@ class HomeTab(ttk.Frame):
                 label.configure(text="Pick the game folder first.", foreground=QUIET_COLOUR)
             return
         self.app.worker.submit(manager.overview, self._show, self.app.report_error)
+        self.app.worker.submit(manager.describe_points, self._show_points,
+                               self.app.report_error)
+
+    def _show_points(self, rows) -> None:
+        self.tree.delete(*self.tree.get_children())
+        for point, summary in rows:
+            self.tree.insert("", "end", iid=point.id,
+                             values=(point.when, point.label, summary))
 
     def _show_running(self) -> None:
         if gamepath.game_running():
@@ -169,3 +194,31 @@ class HomeTab(ttk.Frame):
             self.load()
 
         self.app.worker.submit(manager.restore_everything, done, self.app.report_error)
+
+    def _go_back(self) -> None:
+        manager = self.app.manager
+        sel = self.tree.selection()
+        if manager is None or not sel:
+            return
+        if gamepath.game_running():
+            messagebox.showwarning("Restore points", "Close the game first.")
+            return
+        when = self.tree.set(sel[0], "when")
+        save = self.with_save.get()
+        gap = "\n\n"
+        warning = (gap + "The save file goes back too: progress since then is lost, "
+                   "and removing a player the save has already seen can crash the game."
+                   if save else gap + "Your save file is kept as it is.")
+        if not messagebox.askyesno("Restore points",
+                                   f"Put mods, rules and camera back as they were at "
+                                   f"{when}?{gap}The current state is saved as a point "
+                                   f"first, so this can be undone.{warning}"):
+            return
+        root = manager.game_root
+
+        def done(point):
+            self.app.set_status(f"Back to {point.when}. Reloading...")
+            self.app._open_game(root)
+
+        self.app.worker.submit(lambda: manager.go_back_to(sel[0], save), done,
+                               self.app.report_error)
