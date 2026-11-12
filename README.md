@@ -535,11 +535,13 @@ name, short name, team and slot fill themselves in.
 
 Not yet verified in-game, and worth knowing before you go looking:
 
-- **Unlocking.** Characters are unlocked through card packs, and which packs
-  can drop which character is configured in `NBDefaultContent`. An added player
-  may well start locked with no way to draw them. If so, the fix is to write
-  them into the save's `UnlockedCharacters` list, which the manager does not do
-  yet — say so and it can be added.
+- **Unlocking.** Characters are unlocked through card packs. On a save that
+  owns the roster DLC the game unlocks added players by itself (Kobe and Jordan
+  were appended with the `DLCUnlockRoster` source). For any other save, the
+  Roster tab's **Unlock all players** button writes every missing player into
+  the save's `UnlockedCharacters`, byte for byte the way the game writes its
+  own entries, after backing the save up. Whether the game accepts that on a
+  save without the DLC has not been seen in game yet.
 - **The lobby grid.** Nothing says the character-select screen copes with more
   than 351 entries.
 - **Online play.** A modified roster will almost certainly desync or fail

@@ -48,6 +48,11 @@ CHARACTER_ID = "CharacterID"
 CHARACTER_NAME = "CharacterName"
 EXPERIENCE = "Experience"
 PLAYER_EXPERIENCE = "PlayerExperience"
+FROM_BLOODLINES = "FromBloodlines"
+
+# What the game itself records as the source when it unlocks an added player
+# (seen on the Kobe and Jordan entries it appended to a real save).
+DEFAULT_BLOODLINE = "EItemBloodline::DLCUnlockRoster"
 
 # Fallbacks for the two thresholds in `NBDefaultContent`, used when the asset
 # cannot be read. The shipped game uses exactly these.
@@ -123,6 +128,7 @@ class Prop:
     size: int            # bytes of value, as the tag declares
     struct_name: str = ""
     children: list = None       # nested props for structs and struct arrays
+    size_at: int = -1           # where the tag's int64 size sits
 
 
 def _read_header(data: bytes) -> int:
@@ -164,6 +170,7 @@ def _read_properties(data: bytes, at: int, stop: int | None = None) -> tuple[lis
         p += used
         if p + 8 > limit:
             raise SaveError(f"truncated tag for {name}")
+        size_at = p
         size = struct.unpack_from("<q", data, p)[0]
         p += 8
         struct_name = ""
@@ -183,7 +190,7 @@ def _read_properties(data: bytes, at: int, stop: int | None = None) -> tuple[lis
         if size < 0 or p + size > limit:
             raise SaveError(f"{name} declares {size} bytes but only {limit - p} remain")
 
-        prop = Prop(name, type_name, p, size, struct_name)
+        prop = Prop(name, type_name, p, size, struct_name, size_at=size_at)
         if type_name == "StructProperty" and size and struct_name not in NATIVE_STRUCTS:
             prop.children = _nested(_read_properties, data, p, p + size)
         elif type_name == "ArrayProperty" and inner_type == "StructProperty":
@@ -243,6 +250,48 @@ def _find_struct_array(props: list[Prop], name: str) -> Prop | None:
         if prop.name == name and prop.type == "ArrayProperty" and prop.children:
             return prop
     return None
+
+
+def _path_to(props: list[Prop], name: str, trail=()) -> list[Prop] | None:
+    """The chain of structs down to the named struct array, outermost first."""
+    for prop in props:
+        if prop.name == name and prop.type == "ArrayProperty" and prop.children:
+            return [*trail, prop]
+        if prop.type == "StructProperty" and prop.children:
+            found = _path_to(prop.children, name, (*trail, prop))
+            if found:
+                return found
+    return None
+
+
+def _fstring_bytes(text: str) -> bytes:
+    try:
+        raw = text.encode("ascii") + b"\x00"
+        return struct.pack("<i", len(raw)) + raw
+    except UnicodeEncodeError:
+        raw = text.encode("utf-16-le") + b"\x00\x00"
+        return struct.pack("<i", -(len(raw) // 2)) + raw
+
+
+def _tag(name: str, type_name: str, value: bytes, extra: bytes = b"") -> bytes:
+    return (_fstring_bytes(name) + _fstring_bytes(type_name)
+            + struct.pack("<q", len(value)) + extra + b"\x00" + value)
+
+
+def _element_bytes(character_id: str, name: str, bloodline: str) -> bytes:
+    """One serialised `NBUnlockedCharacter`, byte for byte as the game writes it.
+
+    `FromBloodlines` is an array of enum bytes, which a 4.14 save stores as the
+    enum value names (`ByteProperty` inner type, one FString per entry).
+    """
+    bloodlines = (struct.pack("<i", 1) + _fstring_bytes(bloodline)
+                  if bloodline else struct.pack("<i", 0))
+    return (_tag(CHARACTER_ID, "StrProperty", _fstring_bytes(character_id))
+            + _tag(CHARACTER_NAME, "StrProperty", _fstring_bytes(name))
+            + _tag(EXPERIENCE, "IntProperty", struct.pack("<i", 0))
+            + _tag(FROM_BLOODLINES, "ArrayProperty", bloodlines,
+                   _fstring_bytes("ByteProperty"))
+            + _fstring_bytes("None"))
 
 
 def _find(props: list[Prop], name: str, type_name: str) -> Prop | None:
@@ -350,6 +399,49 @@ class SaveFile:
         """Set XP for every listed character. Returns how many changed."""
         ids = list(self.by_id) if character_ids is None else list(character_ids)
         return sum(1 for cid in ids if self.set_experience(cid, value))
+
+    # ----------------------------------------------------------- unlocking
+
+    def is_unlocked(self, character_id: str) -> bool:
+        return character_id in self.by_id
+
+    def unlock_character(self, character_id: str, name: str,
+                         bloodline: str = DEFAULT_BLOODLINE) -> bool:
+        """Append a character to `UnlockedCharacters`. False if already there.
+
+        The new entry copies the shape the game itself writes when it unlocks
+        an added player (see `DEFAULT_BLOODLINE`), with 0 XP. This is the one
+        edit that resizes the save, so every enclosing size field - the array's
+        tag, its count, the shared element tag and each parent struct's tag -
+        is grown by the same amount, then the save is re-parsed.
+        """
+        if not character_id or character_id in self.by_id:
+            return False
+        props, _ = _read_properties(self.data, _read_header(self.data))
+        path = _path_to(props, CHARACTER_ARRAY)
+        if path is None:
+            raise SaveError("save has no UnlockedCharacters array")
+        array = path[-1]
+        element = _element_bytes(character_id, name, bloodline)
+        grow = len(element)
+        end = array.value_at + array.size
+        self.data[end:end] = element
+        # array count, then the element tag's own int64 size field
+        count = struct.unpack_from("<i", self.data, array.value_at)[0]
+        struct.pack_into("<i", self.data, array.value_at, count + 1)
+        p = array.value_at + 4
+        p += _fstring(self.data, p)[1]
+        p += _fstring(self.data, p)[1]
+        inner = struct.unpack_from("<q", self.data, p)[0]
+        struct.pack_into("<q", self.data, p, inner + grow)
+        for prop in path:
+            at = prop.size_at
+            struct.pack_into("<q", self.data, at,
+                             struct.unpack_from("<q", self.data, at)[0] + grow)
+        self.dirty = True
+        self.__init__(bytes(self.data), self.path)
+        self.dirty = True
+        return True
 
     # -------------------------------------------------------------- saving
 

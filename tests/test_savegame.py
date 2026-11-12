@@ -117,6 +117,34 @@ def check_synthetic() -> None:
           and savegame.SaveFile(bytes(save.data)).player_experience == 50280)
 
 
+def check_unlock() -> None:
+    print("\nunlocking a character")
+    entries = [("C001", "Alpha Player", 0), ("C002", "Beta Player", 700)]
+    save = savegame.SaveFile(synthetic_save(entries))
+    check("an already listed character is not added twice",
+          not save.unlock_character("C001", "Alpha Player"))
+    check("a new character is appended", save.unlock_character("C388", "Michael Jordan"))
+    again = savegame.SaveFile(bytes(save.data))
+    check("the grown save re-reads with every size field fixed",
+          [c.character_id for c in again.characters] == ["C001", "C002", "C388"])
+    check("the new entry has 0 XP and the old XP is kept",
+          again.experience_of("C388") == 0 and again.experience_of("C002") == 700)
+    check("properties after the array still parse",
+          again.player_experience == 1234
+          and any(p.name == "SaveDataHash" for p in again._props))
+    check("XP of the new entry is editable", save.set_experience("C388", 600)
+          and savegame.SaveFile(bytes(save.data)).experience_of("C388") == 600)
+
+    real = savegame.find_save()
+    if real is not None:
+        data = real.read_bytes()
+        template = savegame._element_bytes("C388", "Michael Jordan",
+                                           savegame.DEFAULT_BLOODLINE)
+        if b"Michael Jordan" in data:
+            check("the entry is byte-identical to one the game wrote",
+                  template in data)
+
+
 def check_levels() -> None:
     print("\nbronze, silver and gold")
     t = savegame.DEFAULT_LEVEL_XP
@@ -260,6 +288,7 @@ def main() -> int:
     try:
         check_levels()
         check_synthetic()
+        check_unlock()
         check_save_choice(tmp)
         check_real_save(tmp)
     finally:

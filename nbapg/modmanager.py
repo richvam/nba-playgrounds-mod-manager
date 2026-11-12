@@ -2487,6 +2487,25 @@ class ModManager:
         return self.set_all_character_experience(
             self.level_thresholds()[-1], uids, write)
 
+    def locked_players(self, added_only: bool = False) -> list[roster.PlayerEntry]:
+        """Players with a UID that the save does not list as unlocked."""
+        save = self.save_game()
+        pool = self.added_players() if added_only else self.players()
+        return [p for p in pool if p.uid and not save.is_unlocked(p.uid)]
+
+    def unlock_players(self, added_only: bool = False, write: bool = True) -> list[str]:
+        """Add every locked player to the save's `UnlockedCharacters`.
+
+        Entries are written exactly as the game writes the ones it adds itself
+        (0 XP, `DLCUnlockRoster` bloodline). Returns the names unlocked.
+        """
+        save = self.save_game()
+        done = [p.name for p in self.locked_players(added_only)
+                if save.unlock_character(p.uid, p.name)]
+        if done and write:
+            self.write_save_game()
+        return done
+
     def write_save_game(self):
         """Write the save back, keeping a timestamped copy of what was there."""
         save = self.save_game()
