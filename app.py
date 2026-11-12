@@ -166,6 +166,30 @@ class App(tk.Tk):
         ttk.Button(bar, text="Auto-detect", command=self._autodetect).pack(side="right", padx=4)
         ttk.Button(bar, text="Choose folder...", command=self._choose_folder).pack(side="right")
 
+        # One Save for everything: edits on every tab are staged, and only
+        # this bar (or Ctrl+S) writes them to the game.
+        savebar = ttk.Frame(root)
+        savebar.pack(fill="x", pady=(6, 0))
+        self.save_btn = ttk.Button(savebar, text="Save (Ctrl+S)", command=self.save_all)
+        self.save_btn.pack(side="left")
+        self.undo_btn = ttk.Button(savebar, text="Undo", command=self.undo)
+        self.undo_btn.pack(side="left", padx=(6, 0))
+        self.redo_btn = ttk.Button(savebar, text="Redo", command=self.redo)
+        self.redo_btn.pack(side="left", padx=(4, 0))
+        self.discard_btn = ttk.Button(savebar, text="Discard changes...",
+                                      command=self.discard_all)
+        self.discard_btn.pack(side="left", padx=(6, 0))
+        self.unsaved_var = tk.StringVar(value="")
+        self.unsaved_label = ttk.Label(savebar, textvariable=self.unsaved_var,
+                                       foreground="#a06000")
+        self.unsaved_label.pack(side="left", padx=10)
+        self._busy_history = False
+        self.bind_all("<Control-s>", lambda e: self.save_all())
+        self.bind_all("<Control-z>", self._key_undo)
+        self.bind_all("<Control-y>", self._key_redo)
+        self.bind_all("<Control-Z>", self._key_redo)          # Ctrl+Shift+Z
+        self.after(500, self._refresh_savebar)
+
         self.notebook = ttk.Notebook(root)
         self.notebook.pack(fill="both", expand=True, pady=(8, 0))
 
@@ -394,7 +418,7 @@ class App(tk.Tk):
         self._status("Opening game archives...")
 
         def work():
-            manager = modmanager.ModManager(root)
+            manager = modmanager.ModManager(root, staging=True)
             gamepath.remember_game_root(root)
             return manager
 
@@ -880,7 +904,137 @@ class App(tk.Tk):
 
     # --------------------------------------------------------------- close
 
+    # ------------------------------------------------------- save and undo
+
+    _TEXT_CLASSES = {"Entry", "TEntry", "Text", "Spinbox", "TSpinbox", "TCombobox"}
+
+    def _in_text_field(self) -> bool:
+        widget = self.focus_get()
+        return widget is not None and widget.winfo_class() in self._TEXT_CLASSES
+
+    def _key_undo(self, event=None):
+        if self._in_text_field():
+            return None                 # let the box undo its own typing
+        self.undo()
+        return "break"
+
+    def _key_redo(self, event=None):
+        if self._in_text_field():
+            return None
+        self.redo()
+        return "break"
+
+    def _refresh_savebar(self) -> None:
+        m = self.manager
+        if m is not None and getattr(m, "staging", False) and m.history is not None:
+            parts = {"pak": "mods", "config": "rules/camera", "save": "save file"}
+            if m.pending:
+                self.unsaved_var.set("Unsaved changes: " + ", ".join(
+                    parts[p] for p in sorted(m.pending)) + " - not in the game until Save")
+                if not self.title().startswith("* "):
+                    self.title("* " + self.title())
+            else:
+                self.unsaved_var.set("")
+                if self.title().startswith("* "):
+                    self.title(self.title()[2:])
+            h = m.history
+            busy = self._busy_history
+            self.save_btn.state(["!disabled"] if m.pending and not busy else ["disabled"])
+            self.discard_btn.state(["!disabled"] if m.pending and not busy else ["disabled"])
+            self.undo_btn.configure(text=f"Undo {h.undo_label()}".strip())
+            self.redo_btn.configure(text=f"Redo {h.redo_label()}".strip())
+            self.undo_btn.state(["!disabled"] if h.can_undo() and not busy else ["disabled"])
+            self.redo_btn.state(["!disabled"] if h.can_redo() and not busy else ["disabled"])
+        else:
+            for button in (self.save_btn, self.undo_btn, self.redo_btn, self.discard_btn):
+                button.state(["disabled"])
+        self.after(500, self._refresh_savebar)
+
+    def save_all(self) -> None:
+        m = self.manager
+        if m is None or not m.pending or self._busy_history:
+            return
+        if gamepath.game_running():
+            messagebox.showwarning(APP_NAME, "Close the game first - it reads mods at startup "
+                                   "and holds the pak open.")
+            return
+        self._busy_history = True
+        self._status("Saving...")
+
+        def done(parts):
+            self._busy_history = False
+            self._status("Saved: " + (", ".join(parts) or "nothing to write") + ".")
+            self.home_tab.load()
+
+        def failed(exc, detail=""):
+            self._busy_history = False
+            self._error(exc, detail)
+
+        self.worker.submit(m.commit, done, failed)
+
+    def _history_step(self, step: str) -> None:
+        m = self.manager
+        if m is None or self._busy_history or m.history is None:
+            return
+        if (step == "undo" and not m.history.can_undo()) or \
+                (step == "redo" and not m.history.can_redo()):
+            return
+        self._busy_history = True
+        root = m.game_root
+
+        def done(label):
+            self._busy_history = False
+            verb = "Undid" if step == "undo" else "Redid"
+            self._open_game(root)
+            self._status(f"{verb}: {label}. Reloading...")
+
+        def failed(exc, detail=""):
+            self._busy_history = False
+            self._error(exc, detail)
+
+        self.worker.submit(getattr(m, step), done, failed)
+
+    def undo(self) -> None:
+        self._history_step("undo")
+
+    def redo(self) -> None:
+        self._history_step("redo")
+
+    def discard_all(self) -> None:
+        m = self.manager
+        if m is None or not m.pending or self._busy_history:
+            return
+        if not messagebox.askyesno(APP_NAME, "Throw away every change since the last Save?"):
+            return
+        self._busy_history = True
+        root = m.game_root
+
+        def done(_):
+            self._busy_history = False
+            self._open_game(root)
+            self._status("Changes discarded.")
+
+        self.worker.submit(m.discard, done, self._error)
+
     def _on_close(self) -> None:
+        m = self.manager
+        if m is not None and getattr(m, "pending", None):
+            answer = messagebox.askyesnocancel(
+                APP_NAME, "Save your changes to the game before closing?\n\n"
+                          "Yes saves, No throws them away, Cancel keeps the app open.")
+            if answer is None:
+                return
+            try:
+                if answer:
+                    if gamepath.game_running():
+                        messagebox.showwarning(APP_NAME, "Close the game first, then save.")
+                        return
+                    m.commit()
+                else:
+                    m.discard()
+            except Exception as exc:
+                messagebox.showerror(APP_NAME, f"Could not finish:\n{exc}")
+                return
         try:
             self.audio_tab.shutdown()
         except Exception:

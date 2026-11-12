@@ -164,15 +164,31 @@ everything keeps added players and their own art: removing a player the save
 has already seen crashes the game, so they are removed one by one on the
 Roster tab. The save itself is never touched by it.
 
-### Restore points
+### Save, undo and restore points
 
-After every change that reaches the game - the mod pak, `Game.ini` or the
-save - the manager keeps a dated restore point of all three, listed on the
-Home tab with what changed. **Go back to this point...** puts mods, rules and
-camera back and rebuilds the pak; the save is only put back if you tick the
-box. The state before going back is kept as a point too, so going back can be
-undone. Files are stored once by content, so a point costs only what changed;
-the newest 40 are kept in `%LOCALAPPDATA%\NBAPlaygroundsModManager\restore_points`.
+**Nothing reaches the game until you Save.** Every tab's edits - textures,
+audio, models, roster, sliders, rules, camera, campaign, XP and unlocks - are
+staged: the mod store changes, but the game's pak, your `Game.ini` and the
+save file are only written when you press **Save** in the bar above the tabs
+(or Ctrl+S). The bar and a `*` in the title show what is unsaved; closing the
+app with unsaved changes asks whether to save them.
+
+- **Undo / Redo** (Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z) step through one history
+  shared by every tab; the buttons name the step. Inside a text box Ctrl+Z
+  still undoes typing. Undo can step back past a Save; the result is then
+  unsaved until you Save again.
+- **Discard changes...** goes back to the last Save.
+- **Restore points:** every Save first backs up the save file and then keeps
+  a dated restore point of the mod store, `Game.ini` and the save, listed on
+  the Home tab with what changed. **Go back to this point...** puts mods,
+  rules and camera back and rebuilds the pak at once; the save is only put
+  back if you tick the box. Going back is itself kept as a point, so it can
+  be undone. Files are stored once by content, so a point costs only what
+  changed; the newest 40 are kept in
+  `%LOCALAPPDATA%\NBAPlaygroundsModManager\restore_points`.
+
+Scripts and the test suites use `ModManager` without staging, so their writes
+still go straight to the game.
 
 ### Match rules
 

@@ -62,7 +62,7 @@ class HomeTab(ttk.Frame):
                    command=self._restore_everything).pack(side="left")
         self._checked_update = False
 
-        points = ttk.LabelFrame(self, text="Restore points - taken after every change",
+        points = ttk.LabelFrame(self, text="Restore points - taken at every Save",
                                 padding=8)
         points.pack(fill="both", expand=True, pady=(14, 0))
         self.tree = ttk.Treeview(points, columns=("when", "what", "changed"),

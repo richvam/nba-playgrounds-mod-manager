@@ -643,6 +643,8 @@ audio-only answer was withdrawn the same day.
 
 ### E. One edit model: stage, Save, back up, undo
 
+*Built 2026-11-12: staging in `ModManager(staging=True)`, one Save bar with Ctrl+S, a shared Ctrl+Z/Ctrl+Y history (`restorepoints.EditHistory`), Discard, an exit prompt, and restore points at every Save.*
+
 Today each tab commits differently: a texture import rebuilds the pak at once,
 the roster writes on **Save changes**, audio queues and then applies, sliders
 and the bracket have **Apply to Game**, and only the save file is backed up

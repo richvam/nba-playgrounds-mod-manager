@@ -94,9 +94,13 @@ class RestorePoints:
             os.replace(tmp, target)
         return digest
 
+    def snapshot(self) -> dict[str, str]:
+        """Store every current file as a blob; the key -> hash map."""
+        return {key: self._put(path) for key, path in self._current_files().items()}
+
     def capture(self, label: str) -> RestorePoint | None:
         """Snapshot now. None when nothing changed since the newest point."""
-        files = {key: self._put(path) for key, path in self._current_files().items()}
+        files = self.snapshot()
         points = self.list()
         if points and points[0].files == files:
             return None
@@ -124,12 +128,18 @@ class RestorePoints:
         point = next((p for p in self.list() if p.id == point_id), None)
         if point is None:
             raise KeyError(f"no restore point {point_id}")
-        for key, digest in point.files.items():
-            if not (self.blobs / digest[:2] / digest).is_file():
-                raise FileNotFoundError(f"restore point {point_id} is missing {key}")
+        self.put_back(point.files, include_save)
+        return point
 
-        # The store: drop files the point does not have, write back the rest.
-        wanted = {k[len(STORE) + 1:]: h for k, h in point.files.items()
+    def put_back(self, files: dict[str, str], include_save: bool = True,
+                 drop_missing_save: bool = False) -> None:
+        """Write a key -> hash map back over the live files."""
+        for key, digest in files.items():
+            if not (self.blobs / digest[:2] / digest).is_file():
+                raise FileNotFoundError(f"snapshot is missing {key}")
+
+        # The store: drop files the snapshot does not have, write back the rest.
+        wanted = {k[len(STORE) + 1:]: h for k, h in files.items()
                   if k.startswith(STORE + "/")}
         for key, path in self._current_files().items():
             if key.startswith(STORE + "/") and key[len(STORE) + 1:] not in wanted:
@@ -137,17 +147,107 @@ class RestorePoints:
         for rel, digest in wanted.items():
             self._write(self.store_dir / rel, digest)
 
-        if CONFIG in point.files:
-            self._write(self.config_path, point.files[CONFIG])
+        if CONFIG in files:
+            self._write(self.config_path, files[CONFIG])
         elif self.config_path.is_file():
             self.config_path.write_bytes(b"")
         save = self.save_path_fn()
-        if include_save and SAVE in point.files and save:
-            self._write(Path(save), point.files[SAVE])
-        return point
+        if include_save and save:
+            if SAVE in files:
+                self._write(Path(save), files[SAVE])
+            elif drop_missing_save:
+                Path(save).unlink(missing_ok=True)
 
     def _write(self, target: Path, digest: str) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_name(target.name + ".restore.tmp")
         shutil.copyfile(self.blobs / digest[:2] / digest, tmp)
         os.replace(tmp, target)
+
+
+# --------------------------------------------------------------------------
+# edit history - the undo/redo list for staged (unsaved) edits
+# --------------------------------------------------------------------------
+
+MAX_HISTORY = 100
+
+
+class EditHistory:
+    """A linear undo list of snapshots, with a cursor.
+
+    Shares the blob layout of `RestorePoints` (its own folder). Each entry is
+    the state *after* an edit, so undo moves the cursor back one entry and
+    writes that state over the live files; a new edit after an undo cuts off
+    everything ahead of the cursor, as in any editor.
+    """
+
+    def __init__(self, root: Path, store_dir: Path, config_path: Path, save_path_fn):
+        self.points = RestorePoints(root, store_dir, config_path, save_path_fn)
+        self.index_path = Path(root) / "history.json"
+        self.entries: list[dict] = []
+        self.pos = -1
+        try:
+            blob = json.loads(self.index_path.read_text(encoding="utf-8"))
+            self.entries, self.pos = blob["entries"], int(blob["pos"])
+        except (OSError, ValueError, KeyError):
+            pass
+
+    def _save(self) -> None:
+        tmp = self.index_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"entries": self.entries, "pos": self.pos}),
+                       encoding="utf-8")
+        os.replace(tmp, self.index_path)
+        live = {h for e in self.entries for h in e["files"].values()}
+        for blob in self.points.blobs.glob("*/*"):
+            if blob.is_file() and blob.name not in live:
+                blob.unlink(missing_ok=True)
+
+    def capture(self, label: str) -> bool:
+        """Record the current state as a new step. False when nothing changed."""
+        files = self.points.snapshot()
+        if 0 <= self.pos < len(self.entries) and self.entries[self.pos]["files"] == files:
+            return False
+        del self.entries[self.pos + 1:]
+        self.entries.append({"label": label, "files": files, "at": time.time()})
+        if len(self.entries) > MAX_HISTORY:
+            del self.entries[:len(self.entries) - MAX_HISTORY]
+        self.pos = len(self.entries) - 1
+        self._save()
+        return True
+
+    def can_undo(self) -> bool:
+        return self.pos > 0
+
+    def can_redo(self) -> bool:
+        return self.pos < len(self.entries) - 1
+
+    def undo_label(self) -> str:
+        return self.entries[self.pos]["label"] if self.can_undo() else ""
+
+    def redo_label(self) -> str:
+        return self.entries[self.pos + 1]["label"] if self.can_redo() else ""
+
+    def _go(self, pos: int) -> None:
+        self.points.put_back(self.entries[pos]["files"], drop_missing_save=True)
+        self.pos = pos
+        self._save()
+
+    def undo(self) -> str:
+        """Step back; returns the label of the edit undone."""
+        if not self.can_undo():
+            return ""
+        label = self.undo_label()
+        self._go(self.pos - 1)
+        return label
+
+    def redo(self) -> str:
+        if not self.can_redo():
+            return ""
+        label = self.redo_label()
+        self._go(self.pos + 1)
+        return label
+
+    def reset(self, label: str = "Saved") -> None:
+        """Start over from the current state (after a Save or Discard)."""
+        self.entries, self.pos = [], -1
+        self.capture(label)

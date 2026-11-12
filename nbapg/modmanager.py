@@ -153,7 +153,7 @@ def _pg2_kit(material_path: str) -> str:
 
 class ModManager:
     def __init__(self, game_root: str | os.PathLike, pak_name: str | None = None,
-                 save_path: str | os.PathLike | None = None):
+                 save_path: str | os.PathLike | None = None, staging: bool = False):
         """`pak_name` overrides the override-pak file name.
 
         The mod store can be redirected with LOCALAPPDATA, but the pak itself
@@ -208,6 +208,17 @@ class ModManager:
         self.state_error = ""
         self.recovered: list[str] = []
         self.startup_notes: list[str] = []
+        # Staging: edits change the mod store and staged copies of Game.ini and
+        # the save; nothing reaches the game until `commit()`. Off for scripts
+        # and tests, on in the app.
+        self.staging = staging
+        self.staged_dir = self.data_dir / "staged"
+        self.pending: set[str] = set()
+        self.saved_pos = 0
+        self.history = None
+        if staging:
+            self.staged_dir.mkdir(parents=True, exist_ok=True)
+            self._load_pending()
         self._load_state()
         self._load_audio_state()
         self._load_slider_state()
@@ -216,7 +227,131 @@ class ModManager:
         self.restore_points = restorepoints.RestorePoints(
             self.data_dir / "restore_points", self.data_dir / "mods",
             gameconfig.user_config_path(), lambda: self.configured_save_path)
-        self.checkpoint("State when the app started")
+        if staging:
+            self.history = restorepoints.EditHistory(
+                self.data_dir / "history", self.data_dir / "mods",
+                self.config_target(), lambda: self._staged_save_path)
+            if self.history.capture("Opened the app"):
+                if len(self.history.entries) > 1:
+                    # The store moved outside the app, or an unsaved session
+                    # was left behind: treat that as unsaved.
+                    self.pending |= {"pak", "config", "save"}
+                else:
+                    self.saved_pos = self.history.pos
+                self._save_pending()
+        else:
+            self.checkpoint("State when the app started")
+
+    # ------------------------------------------------------------ staging
+
+    @property
+    def _staged_save_path(self) -> Path:
+        return self.staged_dir / "save.sav"
+
+    @property
+    def _staged_config_path(self) -> Path:
+        return self.staged_dir / "Game.ini"
+
+    def config_target(self) -> Path:
+        """Where rules and camera are written: the staged copy while staging."""
+        real = gameconfig.user_config_path()
+        if not self.staging:
+            return real
+        staged = self._staged_config_path
+        if not staged.exists():
+            staged.parent.mkdir(parents=True, exist_ok=True)
+            staged.write_bytes(real.read_bytes() if real.is_file() else b"")
+        return staged
+
+    def _load_pending(self) -> None:
+        try:
+            blob = json.loads((self.staged_dir / "pending.json").read_text(encoding="utf-8"))
+            self.pending = set(blob.get("pending", []))
+            self.saved_pos = int(blob.get("saved_pos", 0))
+        except (OSError, ValueError):
+            self.pending, self.saved_pos = set(), 0
+
+    def _save_pending(self) -> None:
+        if not self.staging:
+            return
+        path = self.staged_dir / "pending.json"
+        path.write_text(json.dumps({"pending": sorted(self.pending),
+                                    "saved_pos": self.saved_pos}), encoding="utf-8")
+
+    @property
+    def unsaved(self) -> bool:
+        return bool(self.pending)
+
+    def _stage(self, part: str) -> None:
+        self.pending.add(part)
+        self._save_pending()
+
+    def commit(self) -> list[str]:
+        """Write everything staged to the game: the pak, Game.ini and the save."""
+        if not self.staging:
+            return []
+        done = []
+        if "pak" in self.pending:
+            self._write_mod_pak()
+            done.append("mod pak")
+        if "config" in self.pending:
+            staged, real = self._staged_config_path, gameconfig.user_config_path()
+            if staged.is_file():
+                data = staged.read_bytes()
+                if data.strip() or real.is_file():
+                    real.parent.mkdir(parents=True, exist_ok=True)
+                    tmp = real.with_suffix(".ini.tmp")
+                    tmp.write_bytes(data)
+                    os.replace(tmp, real)
+                    done.append("Game.ini")
+        if "save" in self.pending and self._staged_save_path.is_file():
+            target = self.configured_save_path
+            if target is not None:
+                if target.is_file():
+                    savegame.backup(target, self.save_backups_dir)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                tmp = target.with_suffix(target.suffix + ".tmp")
+                shutil.copyfile(self._staged_save_path, tmp)
+                os.replace(tmp, target)
+                done.append("save file")
+        self.pending.clear()
+        self.saved_pos = self.history.pos if self.history else 0
+        self._save_pending()
+        self.checkpoint("Saved: " + (", ".join(done) or "no changes"))
+        return done
+
+    def discard(self) -> None:
+        """Throw the staged edits away: back to the last Save. Reopen afterwards."""
+        if not self.staging or self.history is None:
+            return
+        if 0 <= self.saved_pos < len(self.history.entries):
+            # Puts the store and the staged copies back as they were at Save.
+            self.history._go(self.saved_pos)
+            # Discarded edits are gone for good, not waiting behind Redo.
+            del self.history.entries[self.saved_pos + 1:]
+            self.history._save()
+        self.pending.clear()
+        self._save_pending()
+
+    def _after_history_move(self) -> None:
+        self.pending = ({"pak", "config", "save"}
+                        if self.history.pos != self.saved_pos else set())
+        self._save_pending()
+
+    def undo(self) -> str:
+        """Undo the last staged edit. Reopen the manager afterwards."""
+        if not self.staging or not self.history.can_undo():
+            return ""
+        label = self.history.undo()
+        self._after_history_move()
+        return label
+
+    def redo(self) -> str:
+        if not self.staging or not self.history.can_redo():
+            return ""
+        label = self.history.redo()
+        self._after_history_move()
+        return label
 
     def go_back_to(self, point_id: str, include_save: bool = True):
         """Put everything back as it was at a restore point, then rebuild the pak.
@@ -232,6 +367,16 @@ class ModManager:
             fresh.rebuild_mod_pak()
         finally:
             fresh.close()
+        if self.staging:
+            # What was just restored is now what the game has: start the
+            # staged copies and the unsaved marker afresh from it.
+            for path in (self._staged_save_path, self._staged_config_path):
+                path.unlink(missing_ok=True)
+            self.history.points.config_path = self.config_target()
+            self.history.capture(f"Went back to {point.when}")
+            self.pending.clear()
+            self.saved_pos = self.history.pos
+            self._save_pending()
         return point
 
     def describe_points(self, limit: int = 40) -> list[tuple]:
@@ -256,8 +401,9 @@ class ModManager:
 
     def checkpoint(self, label: str):
         """Take a restore point; never lets a snapshot failure break a write."""
-        if os.environ.get("NBAPG_NO_RESTORE_POINTS"):
-            return None
+        if (os.environ.get("NBAPG_NO_RESTORE_POINTS")
+                or getattr(self, "restore_points", None) is None):
+            return None             # still inside __init__ (startup repair)
         try:
             return self.restore_points.capture(label)
         except OSError:
@@ -2499,7 +2645,11 @@ class ModManager:
     def save_game(self, reload: bool = False) -> savegame.SaveFile:
         """The parsed save file. Raises SaveError when there is none."""
         if self._save is None or reload:
-            self._save = savegame.load(self._save_path)
+            if self.staging and self._staged_save_path.is_file():
+                self._save = savegame.load(self._staged_save_path)
+                self._save.path = self.configured_save_path
+            else:
+                self._save = savegame.load(self._save_path)
         return self._save
 
     def has_save_game(self) -> bool:
@@ -2558,6 +2708,10 @@ class ModManager:
     def write_save_game(self):
         """Write the save back, keeping a timestamped copy of what was there."""
         save = self.save_game()
+        if self.staging:
+            save.write(path=self._staged_save_path)
+            self._stage("save")
+            return self._staged_save_path
         return save.write(backup_dir=self.save_backups_dir)
 
     def save_game_backups(self) -> list[Path]:
@@ -2573,6 +2727,11 @@ class ModManager:
         target = self.configured_save_path
         if target is None:
             raise ModManagerError("there is no save file to restore over")
+        if self.staging:
+            shutil.copy2(source, self._staged_save_path)
+            self._save = None
+            self._stage("save")
+            return target
         if target.is_file():
             savegame.backup(target, self.save_backups_dir)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -3146,12 +3305,18 @@ class ModManager:
     # player's Saved folder, not the mod pak, so it is not a mod record and
     # "Restore All" does not touch it - it has its own restore.
 
+    def _staged_config(self, result):
+        """Note a Game.ini change; while staging it waits for Save."""
+        if self.staging:
+            self._stage("config")
+        return result
+
     def user_camera_path(self) -> Path:
         return gameconfig.user_config_path()
 
     def user_camera(self) -> dict[str, str]:
         """The camera keys the user config layer overrides, if any."""
-        return gameconfig.user_camera()
+        return gameconfig.user_camera(self.config_target())
 
     def user_camera_active(self) -> bool:
         return bool(self.user_camera())
@@ -3177,7 +3342,7 @@ class ModManager:
             self.restore_user_camera()
             return None
         try:
-            return gameconfig.write_user_camera(changed)
+            return self._staged_config(gameconfig.write_user_camera(changed, self.config_target()))
         except gameconfig.ConfigError as exc:
             raise ModManagerError(f"could not write the camera settings: {exc}") from exc
 
@@ -3187,7 +3352,7 @@ class ModManager:
         return gameconfig.shipped_rules(self.config_original())
 
     def user_rules(self) -> dict[str, str]:
-        return gameconfig.user_rules()
+        return gameconfig.user_rules(self.config_target())
 
     def effective_rules(self) -> dict[str, str]:
         values = self.shipped_rules()
@@ -3201,15 +3366,15 @@ class ModManager:
                    if str(v).strip() != shipped.get(k)}
         try:
             if not changed:
-                gameconfig.clear_user_rules()
+                self._staged_config(gameconfig.clear_user_rules(self.config_target()))
                 return None
-            return gameconfig.write_user_rules(changed)
+            return self._staged_config(gameconfig.write_user_rules(changed, self.config_target()))
         except gameconfig.ConfigError as exc:
             raise ModManagerError(f"could not write the match rules: {exc}") from exc
 
     def restore_rules(self) -> bool:
         try:
-            return gameconfig.clear_user_rules()
+            return self._staged_config(gameconfig.clear_user_rules(self.config_target()))
         except gameconfig.ConfigError as exc:
             raise ModManagerError(str(exc)) from exc
 
@@ -3248,7 +3413,7 @@ class ModManager:
     def restore_user_camera(self) -> bool:
         """Take our section out of the user `Game.ini`. True if there was one."""
         try:
-            return gameconfig.clear_user_camera()
+            return self._staged_config(gameconfig.clear_user_camera(self.config_target()))
         except gameconfig.ConfigError as exc:
             raise ModManagerError(f"could not write the camera settings: {exc}") from exc
 
@@ -3755,6 +3920,13 @@ class ModManager:
     # ----------------------------------------------------------------- pak
 
     def rebuild_mod_pak(self) -> Path | None:
+        """Write the override pak - or, while staging, mark it to be written."""
+        if self.staging:
+            self._stage("pak")
+            return self.mod_pak_path
+        return self._write_mod_pak()
+
+    def _write_mod_pak(self) -> Path | None:
         """Write the override pak, or remove it when no mods are active."""
         target = self.mod_pak_path
         if not self._mods:
@@ -3798,6 +3970,8 @@ class ModManager:
     def overview(self) -> dict:
         """Everything that is active, in the three places mods live."""
         ok, pak_note = self.verify_mod_pak()
+        if self.unsaved and "pak" in self.pending:
+            ok, pak_note = True, "Unsaved changes - press Save (Ctrl+S) to write them to the game."
         save = {"path": None, "characters": 0, "locked": None, "error": ""}
         try:
             game = self.save_game()
@@ -3811,6 +3985,7 @@ class ModManager:
             "mods": self.mods_by_kind(),
             "rules": self.user_rules(), "camera": self.user_camera(),
             "config_path": str(gameconfig.user_config_path()),
+            "unsaved": sorted(self.pending),
             "save": save,
         }
 
@@ -3882,7 +4057,10 @@ def _checkpointed(method, label: str):
     @functools.wraps(method)
     def wrapper(self, *args, **kwargs):
         result = method(self, *args, **kwargs)
-        self.checkpoint(label)
+        if not self.staging:
+            self.checkpoint(label)
+        elif self.history is not None:      # None while __init__ is still running
+            self.history.capture(label)
         return result
     return wrapper
 
