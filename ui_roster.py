@@ -1512,9 +1512,10 @@ class RosterTab(ttk.Frame):
             "Unlocking is switched off for now.\n\n"
             "In a test, the game would not load a save that this button had "
             "changed: it opened on the licence agreement as if starting fresh, "
-            "which risks replacing your progress. Earlier testing found the game "
-            "adds new players to the save by itself; when exactly is not yet "
-            "confirmed.")
+            "which risks replacing your progress.\n\n"
+            "Instead, start the game and press Q (Check Add-ons) on the main "
+            "menu: the game adds every new player to your save itself, and they "
+            "appear in their team's list straight away.")
         return
         try:
             locked = self.app.manager.locked_players()

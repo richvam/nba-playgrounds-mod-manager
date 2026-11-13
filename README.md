@@ -278,9 +278,14 @@ On the **PG2 Import** tab, Ctrl- or Shift-click several players and press
 closest to his skin tone, his own PG2 head and face when PG2 ships one (name
 and stats only when it does not), his PG2 stats, and the usual kit - the same
 defaults as a single import - and the pak is built once at the end. Each adds
-roughly 15 MB to the mod pak. Checked (2026-11-13): three players imported in
-one run; in game they were on the roster data but did not appear in their
-team's list, because new players start locked in your save.
+roughly 15 MB to the mod pak.
+
+New players start locked. To unlock them, start the game and press **Q (Check
+Add-ons)** on the main menu: the game adds every new player to your save
+itself ("Additional content has been refreshed"). Checked in game
+(2026-11-13): after that, PG2 Moses Malone was in the 76ers list, could be
+picked, and played an Exhibition match with his own PG2 head and ratings
+(his card picture is still the donor's - see B4).
 
 **Unlock all players is switched off.** In the same test, a save with players
 unlocked by this app opened on the game's licence screen, as if it could not be
