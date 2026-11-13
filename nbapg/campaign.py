@@ -55,6 +55,19 @@ TOURNAMENT_ENUMS = {
     "BallToUnlock": "EBallsEnum",
 }
 
+ARENA = "Arena"
+ARENAS_ARRAY = "Arenas"
+PACKS_ARRAY = "CardsPacksConfigTournament"
+PACKS = "Packs"
+# Pack reward fields and their ranges (ints, floats in percent, one bool).
+PACK_INTS = {"NumPacks": (0, 10), "NumCommonsNotRepeated": (0, 10),
+             "NumEpicsNotRepeated": (0, 10), "NumLegendariesNotRepeated": (0, 10)}
+PACK_FLOATS = {"AtLeast1Common": (0, 100), "AtLeast1Epic": (0, 100),
+               "AtLeast1Legendary": (0, 100), "ProbabilityCommon": (0, 100),
+               "ProbabilityEpic": (0, 100), "ProbabilityLegendary": (0, 100)}
+PACK_BOOLS = ("PacksAreGold",)
+BOOL_AT = 24            # name, type, size, array index - then the bool byte
+
 CHALLENGE_VALUE = "ChallengeValue"
 CHALLENGE_DESCRIPTION = "ChallengeDescription"
 
@@ -100,6 +113,7 @@ class Tournament:
     enums: dict[str, str] = field(default_factory=dict)
     arena: str = ""                             # the arena class import, or ""
     rounds: list[Round] = field(default_factory=list)
+    packs: dict = field(default_factory=dict)   # pack reward for winning it
 
     @property
     def city(self) -> str:
@@ -220,7 +234,63 @@ def read_campaign(data: bytes) -> Campaign:
 
         tournaments.append(Tournament(uid=uid, enums=enums, arena=arena, rounds=rounds))
 
-    return Campaign(package, cdo_index, blob, names, properties, array, tournaments)
+    camp = Campaign(package, cdo_index, blob, names, properties, array, tournaments)
+    packs = _find(properties, PACKS_ARRAY)
+    if packs is not None:
+        for element in _elements(blob, names, packs, "pack config"):
+            which = roster.read_value(blob, _prop(element, "Tournament"), names)
+            values = {p.name: roster.read_value(blob, p, names) for p in element
+                      if p.name in PACK_INTS or p.name in PACK_FLOATS or p.name in PACK_BOOLS}
+            for t in tournaments:
+                if t.enums.get("Tournament") == which:
+                    t.packs = values
+    return camp
+
+
+def arena_classes(camp: "Campaign") -> list[str]:
+    """The 13 arenas, in the `Arenas` registry's order."""
+    prop = _find(camp.properties, ARENAS_ARRAY)
+    if prop is None:
+        return []
+    count = struct.unpack_from("<i", camp.blob, prop.value_at)[0]
+    return [_class_name(camp.package, struct.unpack_from("<i", camp.blob,
+                                                         prop.value_at + 4 + 4 * i)[0])
+            for i in range(count)]
+
+
+def _arena_index(package: upackage.Package, class_name: str) -> int:
+    for i, entry in enumerate(package.imports):
+        if package.name_text(entry.object_name[0]) == class_name:
+            return -(i + 1)
+    raise CampaignError(f"{class_name} is not an arena the game has")
+
+
+def _pack_edits(camp: "Campaign", edits: dict[str, dict]) -> dict[str, dict]:
+    """Pack edits keyed by tournament enum literal, validated."""
+    out = {}
+    for uid, edit in edits.items():
+        packs = (edit or {}).get(PACKS)
+        if not packs:
+            continue
+        literal = camp.by_uid(uid).enums.get("Tournament")
+        clean = {}
+        for k, v in packs.items():
+            if k in PACK_INTS:
+                lo, hi = PACK_INTS[k]
+                if not lo <= int(v) <= hi:
+                    raise CampaignError(f"{k} must be {lo}-{hi}")
+                clean[k] = int(v)
+            elif k in PACK_FLOATS:
+                lo, hi = PACK_FLOATS[k]
+                if not lo <= float(v) <= hi:
+                    raise CampaignError(f"{k} must be {lo}-{hi}")
+                clean[k] = float(v)
+            elif k in PACK_BOOLS:
+                clean[k] = bool(v)
+            else:
+                raise CampaignError(f"not a pack reward setting: {k}")
+        out[literal] = clean
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -233,14 +303,20 @@ def read_campaign(data: bytes) -> Campaign:
 
 
 def _emit(blob: bytes, element: list[roster.Property],
-          payloads: dict[str, bytes]) -> bytes:
-    """One struct element: its properties, patched, plus the "None" terminator."""
+          payloads: dict[str, bytes], bools: dict[str, bool] | None = None) -> bytes:
+    """One struct element: its properties, patched, plus the "None" terminator.
+
+    A BoolProperty keeps its value in the tag rather than the payload, so
+    `bools` sets that byte instead.
+    """
     parts: list[bytes] = []
     for prop in element:
         payload = payloads.get(prop.name,
                                blob[prop.value_at:prop.value_at + prop.size])
         head = bytearray(blob[prop.tag_at:prop.value_at])
         struct.pack_into("<i", head, 16, len(payload))
+        if bools and prop.name in bools and prop.type == "BoolProperty":
+            head[BOOL_AT] = 1 if bools[prop.name] else 0
         parts.append(bytes(head))
         parts.append(payload)
     last = element[-1]
@@ -371,8 +447,14 @@ def apply_campaign(original: bytes, edits: dict[str, dict] | None = None) -> byt
         uid = roster.read_value(blob, _prop(element, "UID"), names)
         edit = dict(edits.get(uid) or {})
         round_edits = edit.pop("rounds", {}) or {}
+        edit.pop(PACKS, None)                   # written to its own array below
 
         payloads: dict[str, bytes] = {}
+        if ARENA in edit:
+            arena = str(edit.pop(ARENA))
+            if arena not in arena_classes(campaign):
+                raise CampaignError(f"{arena} is not one of the game's arenas")
+            payloads[ARENA] = struct.pack("<i", _arena_index(package, arena))
         for name, enum in TOURNAMENT_ENUMS.items():
             if name in edit:
                 payloads[name] = _enum_payload(package, enum, str(edit.pop(name)))
@@ -395,11 +477,28 @@ def apply_campaign(original: bytes, edits: dict[str, dict] | None = None) -> byt
         built.append(_emit(blob, element, payloads))
 
     value = _emit_array(blob, campaign.array, built)
+    replaced = {id(campaign.array): value}
+
+    pack_edits = _pack_edits(campaign, edits)
+    packs_array = _find(campaign.properties, PACKS_ARRAY)
+    if pack_edits and packs_array is not None:
+        rebuilt = []
+        for element in _elements(blob, names, packs_array, "pack config"):
+            which = roster.read_value(blob, _prop(element, "Tournament"), names)
+            change = pack_edits.get(which, {})
+            payloads = {}
+            for k, v in change.items():
+                if k in PACK_INTS:
+                    payloads[k] = struct.pack("<i", v)
+                elif k in PACK_FLOATS:
+                    payloads[k] = struct.pack("<f", v)
+            bools = {k: v for k, v in change.items() if k in PACK_BOOLS}
+            rebuilt.append(_emit(blob, element, payloads, bools))
+        replaced[id(packs_array)] = _emit_array(blob, packs_array, rebuilt)
 
     parts: list[bytes] = []
     for prop in campaign.properties:
-        payload = value if prop is campaign.array else blob[prop.value_at:
-                                                            prop.value_at + prop.size]
+        payload = replaced.get(id(prop), blob[prop.value_at:prop.value_at + prop.size])
         head = bytearray(blob[prop.tag_at:prop.value_at])
         struct.pack_into("<i", head, 16, len(payload))
         parts.append(bytes(head))

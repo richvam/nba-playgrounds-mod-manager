@@ -69,6 +69,27 @@ def main() -> int:
               and levels[0] != levels[-1], f"{levels[0]} .. {levels[-1]}")
         first = camp.tournaments[0].rounds[0].opponents
         check("the applied bracket reads back", first == rising["T001"]["rounds"][0]["Opponents"])
+        print("arena and packs")
+        camp0 = mm.shipped_campaign()
+        arenas = campaign.arena_classes(camp0)
+        check("13 arenas", len(arenas) == 13 and "Arena_Miami_C" in arenas)
+        mm.apply_campaign({"T002": {"Arena": "Arena_Miami_C",
+                                    "Packs": {"NumPacks": 4, "PacksAreGold": False,
+                                              "ProbabilityLegendary": 25.0}}})
+        t2 = mm.campaign().by_uid("T002")
+        check("arena swapped", t2.arena == "Arena_Miami_C")
+        check("pack reward written", t2.packs["NumPacks"] == 4 and t2.packs["PacksAreGold"] is False
+              and t2.packs["ProbabilityLegendary"] == 25.0, str(t2.packs))
+        check("other tournaments untouched",
+              mm.campaign().by_uid("T003").packs == camp0.by_uid("T003").packs)
+        for bad in ({"Arena": "Arena_Mars_C"}, {"Packs": {"NumPacks": 99}},
+                    {"Packs": {"Nonsense": 1}}):
+            try:
+                mm.apply_campaign({"T001": bad})
+                check(f"refuses {bad}", False)
+            except modmanager.ModManagerError:
+                pass
+        check("bad edits refused", mm.campaign().by_uid("T001").arena == "Arena_NewYork_C")
         mm.commit()
     finally:
         try:

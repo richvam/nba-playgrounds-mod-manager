@@ -233,10 +233,24 @@ class CampaignTab(ttk.Frame):
             row += 1
 
         self.arena_var = tk.StringVar()
-        ttk.Label(form, text="Arena", width=21, anchor="w").grid(
-            row=row, column=0, sticky="w", pady=2)
-        ttk.Label(form, textvariable=self.arena_var, foreground=QUIET_COLOUR).grid(
-            row=row, column=1, sticky="w", pady=2)
+        label = ttk.Label(form, text="Arena", width=21, anchor="w")
+        label.grid(row=row, column=0, sticky="w", pady=2)
+        self.field_labels[campaign.ARENA] = label
+        self.arena_box = ttk.Combobox(form, textvariable=self.arena_var, state="readonly",
+                                      width=46)
+        self.arena_box.grid(row=row, column=1, sticky="ew", pady=2)
+        self.arena_box.bind("<<ComboboxSelected>>", lambda e: self._on_arena())
+        row += 1
+
+        label = ttk.Label(form, text="Pack reward", width=21, anchor="w")
+        label.grid(row=row, column=0, sticky="w", pady=2)
+        self.field_labels[campaign.PACKS] = label
+        packs_row = ttk.Frame(form)
+        packs_row.grid(row=row, column=1, sticky="ew", pady=2)
+        self.packs_var = tk.StringVar()
+        ttk.Button(packs_row, text="Edit...", command=self._edit_packs).pack(side="left")
+        ttk.Label(packs_row, textvariable=self.packs_var, foreground=QUIET_COLOUR).pack(
+            side="left", padx=6)
 
     # ------------------------------------------------------------- loading
 
@@ -383,11 +397,14 @@ class CampaignTab(ttk.Frame):
         edit = self._tournament_edit(tournament.uid)
         if name in edit:
             return edit[name]
+        if name == campaign.ARENA:
+            return tournament.arena
         return tournament.enums.get(name, "")
 
     def _is_edited(self, tournament: campaign.Tournament,
                    round_: campaign.Round | None, name: str) -> bool:
-        if round_ is not None and name != "CrazyEventToUnlock":
+        if round_ is not None and name not in ("CrazyEventToUnlock", campaign.ARENA,
+                                               campaign.PACKS):
             return name in self._round_edit(tournament.uid, round_.index)
         return name in self._tournament_edit(tournament.uid)
 
@@ -412,7 +429,8 @@ class CampaignTab(ttk.Frame):
             return
 
         if tournament_level:
-            shipped = tournament.enums.get(name, "")
+            shipped = (tournament.arena if name == campaign.ARENA
+                       else tournament.enums.get(name, ""))
             target = self._tournament_edit(tournament.uid, create=True)
         else:
             shipped = (round_.enums.get(name, "") if name in campaign.ROUND_ENUMS
@@ -481,8 +499,8 @@ class CampaignTab(ttk.Frame):
             self.round_list.insert("end", self._round_label(tournament, round_))
         self.round_list.selection_clear(0, "end")
         self.round_list.selection_set(0)
-        self.arena_var.set(tournament.arena.removesuffix("_C").removeprefix("Arena_")
-                           or "unchanged")
+        self.arena_box.configure(values=[_arena_short(a)
+                                         for a in campaign.arena_classes(self.bracket)])
         self._show_round()
 
     def _show_round(self) -> None:
@@ -510,6 +528,9 @@ class CampaignTab(ttk.Frame):
             for name, _, _ in TOURNAMENT_FIELDS:
                 self.choice_vars[name].set(
                     campaign.short(self._value_of(tournament, None, name)))
+            self.arena_var.set(_arena_short(self._value_of(tournament, None, campaign.ARENA)))
+            self.packs_var.set(_packs_text({**tournament.packs, **self._tournament_edit(
+                tournament.uid).get(campaign.PACKS, {})}))
         finally:
             self.syncing = False
 
@@ -563,6 +584,34 @@ class CampaignTab(ttk.Frame):
                         if campaign.short(v) == short), "")
         if literal:
             self._record(name, literal, tournament_level)
+
+    def _on_arena(self) -> None:
+        if self.syncing:
+            return
+        short = self.arena_var.get()
+        full = next((a for a in campaign.arena_classes(self.bracket)
+                     if _arena_short(a) == short), "")
+        if full:
+            self._record(campaign.ARENA, full, tournament_level=True)
+
+    def _edit_packs(self) -> None:
+        tournament = self._tournament()
+        if tournament is None or not tournament.packs:
+            return
+        edit = self._tournament_edit(tournament.uid).get(campaign.PACKS, {})
+        dialog = PacksDialog(self.winfo_toplevel(), tournament, {**tournament.packs, **edit})
+        self.wait_window(dialog)
+        if dialog.result is None:
+            return
+        changed = {k: v for k, v in dialog.result.items() if tournament.packs.get(k) != v}
+        target = self._tournament_edit(tournament.uid, create=True)
+        if changed:
+            target[campaign.PACKS] = changed
+        else:
+            target.pop(campaign.PACKS, None)
+        self._prune(tournament.uid)
+        self._show_round()
+        self._refresh_tournament_labels()
 
     def _on_challenge_value(self) -> None:
         if self.syncing:
@@ -779,4 +828,90 @@ class GenerateDialog(tk.Toplevel):
         except ValueError:
             seed = 0
         self.result = (self.theme.get(), seed, self.rising.get())
+        self.destroy()
+
+
+def _arena_short(class_name: str) -> str:
+    return class_name.removesuffix("_C").removeprefix("Arena_") if class_name else ""
+
+
+def _packs_text(p: dict) -> str:
+    if not p:
+        return ""
+    kind = "gold" if p.get("PacksAreGold") else "silver"
+    return (f"{p.get('NumPacks', 0)} {kind} pack(s); odds common/epic/legendary "
+            f"{p.get('ProbabilityCommon', 0):g}/{p.get('ProbabilityEpic', 0):g}/"
+            f"{p.get('ProbabilityLegendary', 0):g}%")
+
+
+PACK_LABELS = (
+    ("NumPacks", "Packs awarded"),
+    ("PacksAreGold", "Gold packs (unticked: silver)"),
+    ("ProbabilityCommon", "Chance per card - common %"),
+    ("ProbabilityEpic", "Chance per card - epic %"),
+    ("ProbabilityLegendary", "Chance per card - legendary %"),
+    ("AtLeast1Common", "At least one common - chance %"),
+    ("AtLeast1Epic", "At least one epic - chance %"),
+    ("AtLeast1Legendary", "At least one legendary - chance %"),
+    ("NumCommonsNotRepeated", "New commons guaranteed"),
+    ("NumEpicsNotRepeated", "New epics guaranteed"),
+    ("NumLegendariesNotRepeated", "New legendaries guaranteed"),
+)
+
+
+class PacksDialog(tk.Toplevel):
+    """The card packs a tournament awards when you win it."""
+
+    def __init__(self, parent, tournament, values: dict):
+        super().__init__(parent)
+        self.title(f"Pack reward - {tournament.city}")
+        self.transient(parent)
+        self.result = None
+        self.vars = {}
+        body = ttk.Frame(self, padding=12)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, foreground=QUIET_COLOUR, wraplength=380, justify="left",
+                  text="What winning this tournament awards. Field meanings are read "
+                       "from their names in the game data.").grid(
+            row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
+        for i, (key, label) in enumerate(PACK_LABELS, start=1):
+            if key not in values:
+                continue
+            ttk.Label(body, text=label).grid(row=i, column=0, sticky="w", pady=1)
+            if key in campaign.PACK_BOOLS:
+                var = tk.BooleanVar(value=bool(values[key]))
+                ttk.Checkbutton(body, variable=var).grid(row=i, column=1, sticky="w")
+            else:
+                var = tk.StringVar(value=f"{values[key]:g}" if isinstance(values[key], float)
+                                   else str(values[key]))
+                ttk.Entry(body, textvariable=var, width=8, justify="right").grid(
+                    row=i, column=1, sticky="w")
+            self.vars[key] = var
+        buttons = ttk.Frame(body)
+        buttons.grid(row=99, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+        ttk.Button(buttons, text="OK", command=self._ok).pack(side="right")
+        ttk.Button(buttons, text="Cancel", command=self.destroy).pack(side="right", padx=6)
+
+    def _ok(self) -> None:
+        out = {}
+        try:
+            for key, var in self.vars.items():
+                if key in campaign.PACK_BOOLS:
+                    out[key] = bool(var.get())
+                elif key in campaign.PACK_INTS:
+                    lo, hi = campaign.PACK_INTS[key]
+                    value = int(var.get())
+                    if not lo <= value <= hi:
+                        raise ValueError(f"{key} must be {lo}-{hi}")
+                    out[key] = value
+                else:
+                    lo, hi = campaign.PACK_FLOATS[key]
+                    value = float(var.get())
+                    if not lo <= value <= hi:
+                        raise ValueError(f"{key} must be {lo}-{hi}")
+                    out[key] = value
+        except ValueError as exc:
+            messagebox.showerror("Pack reward", str(exc), parent=self)
+            return
+        self.result = out
         self.destroy()

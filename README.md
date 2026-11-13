@@ -130,6 +130,18 @@ original is instant and needs no backup.
   from the shipped game - and dropping an edit is what restores it.
 
 
+#### Arena and pack reward per tournament
+
+The Tournament section of the Campaign tab now sets each tournament's
+**Arena** (any of the 13 courts) and its **Pack reward**: how many packs,
+gold or silver, the per-card odds of common, epic and legendary, the chance of
+at least one of each, and how many new (not yet owned) cards are guaranteed.
+Checked in game (2026-11-13): with Miami set to the Tokyo arena, the
+tournament map and its preview title read "Tokyo" (the preview picture stayed
+Miami's). Not checked: that the match is played on the new court, and the pack
+reward, which only shows after winning - both would mean playing a tournament
+on your own save.
+
 #### Generate a campaign
 
 **Generate...** on the Campaign tab fills all 13 tournaments with new
