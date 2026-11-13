@@ -1976,7 +1976,18 @@ class RosterTab(ttk.Frame):
             filetypes=[("Roster files", "*.json *.csv"), ("All files", "*.*")])
         if not path:
             return
-        if not messagebox.askyesno(
+        sync = False
+        if manager.is_update_sheet(path):
+            answer = messagebox.askyesnocancel(
+                "Import update sheet",
+                "This is an update sheet: it names players and lists only what "
+                "changes. It is added on top of your own edits.\n\n"
+                "Also set gameplay ratings to match any card stats it changes?\n\n"
+                "Yes - apply and sync   No - apply only   Cancel - stop")
+            if answer is None:
+                return
+            sync = answer
+        elif not messagebox.askyesno(
                 "Import roster",
                 "Apply this roster file?\n\n"
                 "Players it does not mention are left alone, and values that a "
@@ -1988,7 +1999,7 @@ class RosterTab(ttk.Frame):
             self.app.worker.post(self.app._batch_progress, "Importing", done, total)
 
         def work():
-            return manager.import_roster(path, progress)
+            return manager.import_roster(path, progress, sync=sync)
 
         def done(result):
             self.app.progress.configure(value=0)

@@ -141,6 +141,23 @@ GREYED_COLUMNS = [(0, 142), (158, 300)]
 GREYED_ROWS = [(0, 142), (159, 301), (318, 460), (476, 618), (635, 777)]
 
 
+# Column headings a hand-written update sheet may use, mapped to field keys.
+SHEET_ALIASES = {
+    "name": "player", "player name": "player", "3pt": "PT3", "2pt": "PT2",
+    "dunk": "DNK", "steal": "STL", "block": "BLK", "speed": "SPD", "stamina": "STM",
+    "rebound": "RBD", "dnk": "DNK", "stl": "STL", "blk": "BLK", "spd": "SPD",
+    "stm": "STM", "rbd": "RBD", "pt3": "PT3", "pt2": "PT2", "new_team": "team",
+    "new team": "team", "current team": "current_team", "from_team": "current_team",
+}
+
+
+def _name_key(text: str) -> str:
+    """"Shaquille O'Neal" and "shaquille oneal" compare equal; accents ignored."""
+    import unicodedata
+    plain = unicodedata.normalize("NFKD", str(text)).encode("ascii", "ignore").decode()
+    return "".join(ch for ch in plain.lower() if ch.isalnum())
+
+
 def _is_tile(img: Image.Image) -> bool:
     """A logo drawn on a solid square (opaque at the middle of each edge)."""
     w, h = img.size
@@ -3303,7 +3320,8 @@ class ModManager:
                 rows = list(csv.DictReader(fh))
             out = []
             for raw in rows:
-                row = {k: (v if v is not None else "") for k, v in raw.items()}
+                row = {SHEET_ALIASES.get(str(k).strip().lower(), str(k).strip()):
+                       (v if v is not None else "") for k, v in raw.items() if k is not None}
                 stats = {}
                 for key in roster.ALL_FIELDS:
                     text = (row.pop(key, "") or "").strip()
@@ -3325,10 +3343,59 @@ class ModManager:
             return blob
         raise ModManagerError(f"{path.name} is not a roster file")
 
+    def is_update_sheet(self, path: str | os.PathLike) -> bool:
+        """True for a sheet that names players rather than their files."""
+        try:
+            rows = self._load_roster_file(Path(path))
+        except Exception:
+            return False
+        return bool(rows) and not any(r.get("file") or r.get("asset") for r in rows)
+
+    def _team_from_sheet(self, text: str) -> str | None:
+        """A team by blueprint name ("ChicagoBulls") or shown name ("Chicago Bulls")."""
+        key = _name_key(text)
+        for team in self.teams():
+            if _name_key(team) == key:
+                return team
+        for team in self.teams():
+            try:
+                if _name_key(self.team_display_name(team)) == key:
+                    return team
+            except Exception:
+                continue
+        return None
+
+    def _match_sheet_row(self, row: dict, players: list) -> tuple[str | None, str]:
+        """(asset, problem) for a row that names a player."""
+        name = str(row.get("player") or " ".join(
+            str(row.get(k) or "") for k in ("first_name", "last_name"))).strip()
+        if not name:
+            return None, "no player name"
+        hits = [p for p in players if _name_key(p.name) == _name_key(name)]
+        where = str(row.get("current_team") or "").strip()
+        if where:
+            team = self._team_from_sheet(where)
+            hits = [p for p in hits if p.team == team]
+        if len(hits) > 1:
+            base = [p for p in hits if not p.is_variant]
+            hits = base if len(base) == 1 else hits
+        if not hits:
+            return None, f"{name}: no such player"
+        if len(hits) > 1:
+            return None, (f"{name}: {len(hits)} players have this name; add a "
+                          "current_team column")
+        return hits[0].asset, ""
+
     def import_roster(self, path: str | os.PathLike,
-                      progress: Callable[[int, int, str], bool | None] | None = None
-                      ) -> dict:
-        """Apply a roster file. Returns a summary of what changed."""
+                      progress: Callable[[int, int, str], bool | None] | None = None,
+                      merge: bool | None = None, sync: bool = False) -> dict:
+        """Apply a roster file. Returns a summary of what changed.
+
+        A full export names each player's file and replaces his edits. An
+        update sheet names players ("Kevin Durant") and lists only what
+        changes, so by default it is added on top of the edits already there.
+        `sync` sets gameplay ratings from any card stats the file changes.
+        """
         path = Path(path)
         try:
             rows = self._load_roster_file(path)
@@ -3339,8 +3406,16 @@ class ModManager:
         if not rows:
             raise ModManagerError(f"{path.name} contains no players")
 
-        by_file = {p.file_name: p.asset for p in self.players()}
-        by_asset = {p.asset for p in self.players()}
+        players = self.players()
+        by_file = {p.file_name: p.asset for p in players}
+        by_asset = {p.asset for p in players}
+        sheet = not any(r.get("file") or r.get("asset") for r in rows)
+        if merge is None:
+            merge = sheet
+        tables = None
+        if sync:
+            from . import ratings as ratings_mod
+            tables = self.rating_tables()
 
         applied = unchanged = 0
         unmatched: list[str] = []
@@ -3351,6 +3426,11 @@ class ModManager:
             asset = row.get("asset")
             if asset not in by_asset:
                 asset = by_file.get(str(row.get("file", "")).strip())
+            if not asset and sheet:
+                asset, problem = self._match_sheet_row(row, players)
+                if not asset:
+                    unmatched.append(problem)
+                    continue
             if not asset:
                 unmatched.append(str(row.get("file") or row.get("asset") or "?"))
                 continue
@@ -3368,13 +3448,32 @@ class ModManager:
                         continue
                     edits[key] = float(value)
 
+                if tables is not None and any(k in edits for k in ratings_mod.CARD_KEYS):
+                    current = {k: f.value for k, f in self.player_fields(asset).items()}
+                    card = {k: edits.get(k, current.get(k)) for k in ratings_mod.CARD_KEYS}
+                    for key, value in ratings_mod.synced_values(card, tables).items():
+                        prop = player.by_name.get(key)
+                        if key not in stats and prop is not None and prop.editable:
+                            edits[key] = float(value)
+
                 identity = {}
                 for key in self.IDENTITY_KEYS:
                     if key in row and row[key] not in (None, ""):
                         identity[key] = str(row[key])
+                if sheet:
+                    # The name only finds the player; it is not a rename.
+                    identity.pop("first_name", None)
+                    identity.pop("last_name", None)
                 if identity.get("team") and identity["team"] not in self.teams():
-                    errors.append((asset, f"unknown team {identity['team']}"))
-                    identity.pop("team")
+                    team = self._team_from_sheet(identity["team"])
+                    if team:
+                        identity["team"] = team
+                    else:
+                        errors.append((asset, f"unknown team {identity['team']}"))
+                        identity.pop("team")
+                if merge:
+                    edits = {**self._current_edits(asset), **edits}
+                    identity = {**self._current_identity(asset), **identity}
 
                 record = self.edit_player(asset, edits, identity,
                                           label=str(row.get("last_name") or ""),
@@ -3397,6 +3496,7 @@ class ModManager:
             "errors": errors,
             "locked_fields": sorted(locked),
             "total": len(rows),
+            "sheet": sheet,
         }
 
     # -------------------------------------------------------------- sliders

@@ -263,6 +263,31 @@ default player rather than stores cannot be changed, so they are not counted.
 gameplay ratings to match. Checked in game (2026-11-12): a randomised card
 showed its new numbers in the team picker.
 
+### Roster update sheets
+
+**Import roster...** also takes a hand-written *update sheet*: a CSV that names
+players and lists only what changes, so a community can keep one sheet of
+trades and rating changes and everyone applies it on top of their own setup.
+See `docs/roster-update-sheet-example.csv`:
+
+```
+player,current_team,team,DNK,3PT,2PT,STL,BLK,SPD,STM,RBD
+Jimmy Butler,,Miami Heat,,,,,,,,
+Kevin Durant,,,,9,,,,,,
+Shaquille O'Neal,Los Angeles Lakers,,10,,,,,,,
+```
+
+- `player` finds the player by name (case, accents and apostrophes ignored).
+- `current_team` picks one when several share a name (Shaq has six entries).
+- `team` is the new team, by its shown name or its blueprint name.
+- Card stats can be headed `DNK`, `3PT`, `2PT`... or `Dunk`, `Speed`...; any
+  field from a full export works too. Blank cells change nothing.
+
+A sheet is added on top of each player's existing edits rather than replacing
+them, and the import can set gameplay ratings to match the card stats it
+changes (see Rating tools). Names it cannot match are listed afterwards.
+Checked in game (2026-11-12): a sheet trade moved Jimmy Butler off the Bulls.
+
 ### Teams
 
 The **Teams** tab lists every team with its player count. For the selected
