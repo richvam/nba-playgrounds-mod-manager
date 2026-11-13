@@ -18,7 +18,7 @@ from nbapg import roster
 QUIET = "#888"
 # Placeholders the game may treat specially (no team, the old default); not
 # real teams, so they are kept out of this tab.
-HIDDEN_TEAMS = {"EmptyTeam", "EmptyOldTeam", "TeamDefault"}
+HIDDEN_TEAMS = {"EmptyTeam", "EmptyTeamOld", "TeamDefault"}
 CHANGED = "#a06000"
 
 
