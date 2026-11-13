@@ -598,7 +598,7 @@ A6 fall out of the same manifest. Recommended first.
 | # | Feature | What the user gets | Builds on | Unknowns |
 |---|---|---|---|---|
 | D1 | **Campaign extras** | Arena per tournament, pack rewards per tournament, XP payouts | The deferred list in section 1 | Tournament reorder — **in-game** |
-| D2 | **Progression sliders** | XP per action, level thresholds, pack prices and odds | Plain ints and floats in `NBDefaultContent`, same layering as sliders | None |
+| D2 | **Progression sliders** — *built 2026-11-12 (three Sliders categories); rank thresholds seen working in game; PC has no coin store so pack prices are unconfirmed; pack odds (`CardsPacksConfig*` struct arrays) not done* | XP per action, level thresholds, pack prices and odds | Plain ints and floats in `NBDefaultContent`, same layering as sliders | None |
 | D3 | **Bracket generator** | A themed or random campaign (all legends, one team per tournament, rising difficulty curve) produced as a bracket file | `apply_campaign` and bracket files | None |
 | D4 | **Save manager** | Named save slots, swap between them, reset or complete tournament progress, tied to a profile | Save backups and the save picker | **Data check**: tournament progress and currency fields in the save have not been decoded; checksum as in B1 |
 | D5 | **Fresh-start campaign** | Pair a modded bracket with a clean save so the new campaign is playable from round one | D4, A2 | Same as D4 |

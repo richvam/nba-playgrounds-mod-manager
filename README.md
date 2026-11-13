@@ -275,6 +275,22 @@ the mod pak, are staged until Save, and travel in mod packs (a pack can be
 merged with your own tips). Checked in game (2026-11-12): the loading screen
 showed a rewritten tip.
 
+### Progression
+
+Three groups on **Gameplay > Sliders** tune progression, layered into
+`NBDefaultContent` like the Crazy Event sliders:
+
+- **Progression - Your Level**: profile XP for wins, losses, rounds and
+  tournaments, offline and online.
+- **Progression - Player Cards**: XP each player earns per match, XP from
+  duplicate cards, and the XP needed for silver and gold rank. Checked in game
+  (2026-11-12): with the thresholds lowered, bronze players showed as gold.
+- **Card Packs**: silver and gold pack prices and pack-content counts. The PC
+  menus have no coin store, so these are unconfirmed.
+
+Choosing a CPU difficulty preset now changes only the CPU sliders; event,
+progression and pack values stay as you set them.
+
 ### Match rules
 
 **Gameplay > Rules** sets the game length (`RoundTime`, shipped 300 seconds),
