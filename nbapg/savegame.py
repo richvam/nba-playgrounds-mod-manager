@@ -484,7 +484,7 @@ class SaveFile:
         the tournament finished. Rewards already shown are left alone on
         complete, so finishing it this way does not hand out packs again.
         Returns True if anything changed."""
-        if mode not in ("reset", "complete"):
+        if mode not in ("reset", "complete", "lock"):
             raise SaveError(f"unknown mode {mode}")
         changed = False
         for element in self._tournament_structs():
@@ -493,12 +493,16 @@ class SaveFile:
             if name.split("::")[-1].removeprefix("Tournament_") != tournament:
                 continue
             want: list[tuple[Prop, bool]] = []
-            if mode == "reset":
+            if mode in ("reset", "lock"):
+                # "lock" is a reset that also closes the tournament, as on a
+                # new save where only the first one is open.
                 want += [(f["Finished"], False), (f["TournamentRewardsShown"], False),
-                         (f["BallRewardShown"], False), (f["Unlocked"], True)]
+                         (f["BallRewardShown"], False), (f["Unlocked"], mode == "reset")]
+                if "IsNew" in f:
+                    want.append((f["IsNew"], False))
                 for i, r in enumerate(f["Rounds"].children or []):
                     rf = {p.name: p for p in r}
-                    want += [(rf["Unlocked"], i == 0), (rf["Played"], False),
+                    want += [(rf["Unlocked"], i == 0 and mode == "reset"), (rf["Played"], False),
                              (rf["ChallengeDone"], False)]
             else:
                 want += [(f["Finished"], True), (f["Unlocked"], True)]

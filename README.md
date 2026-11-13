@@ -152,6 +152,11 @@ Changes wait for Save, and the save is backed up first. Checked in game
 map. Completing one whose challenge ball was never awarded makes the game
 award it on the spot ("Congrats! You have completed all challenges").
 
+**Fresh start...** resets every tournament and locks all but the first, as on
+a new save, while keeping players, cards, XP and coins - the way to play a new
+or generated bracket from round one. Checked in game (2026-11-13): only New
+York was open (0/4) and the other twelve showed locked.
+
 #### Generate a campaign
 
 **Generate...** on the Campaign tab fills all 13 tournaments with new

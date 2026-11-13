@@ -3073,6 +3073,18 @@ class ModManager:
             self.write_save_game()
         return changed
 
+    def fresh_start_campaign(self, write: bool = True) -> int:
+        """Every tournament back to unplayed, only the first one open - the
+        campaign as a new save has it, keeping everything else in the save."""
+        names = [t["tournament"] for t in self.tournament_progress()]
+        if not names:
+            return 0
+        changed = self.set_tournament_progress(names[:1], "reset", write=False)
+        changed += self.set_tournament_progress(names[1:], "lock", write=False)
+        if changed and write:
+            self.write_save_game()
+        return changed
+
     def write_save_game(self):
         """Write the save back, keeping a timestamped copy of what was there."""
         save = self.save_game()

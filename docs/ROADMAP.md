@@ -601,7 +601,7 @@ A6 fall out of the same manifest. Recommended first.
 | D2 | **Progression sliders** — *built 2026-11-12 (three Sliders categories); rank thresholds seen working in game; PC has no coin store so pack prices are unconfirmed; pack odds (`CardsPacksConfig*` struct arrays) not done* | XP per action, level thresholds, pack prices and odds | Plain ints and floats in `NBDefaultContent`, same layering as sliders | None |
 | D3 | **Bracket generator** — *built 2026-11-12 (Campaign > Generate..., `nbapg/bracket.py`): four themes, seeds, rising difficulty; seen in game* | A themed or random campaign (all legends, one team per tournament, rising difficulty curve) produced as a bracket file | `apply_campaign` and bracket files | None |
 | D4 | **Save manager** — *2026-11-13: tournament progress decoded (`Data.Tournaments`: Unlocked/Finished/reward flags, rounds Unlocked/Played/ChallengeDone, all in-tag bools, no resize); reset/complete on the Campaign tab, seen on the in-game map. Named save slots are the profiles' saves (A2). Coins (`GoldCoins`) not edited* | Named save slots, swap between them, reset or complete tournament progress, tied to a profile | Save backups and the save picker | **Data check**: tournament progress and currency fields in the save have not been decoded; checksum as in B1 |
-| D5 | **Fresh-start campaign** | Pair a modded bracket with a clean save so the new campaign is playable from round one | D4, A2 | Same as D4 |
+| D5 | **Fresh-start campaign** — *built 2026-11-13: Tournament progress > Fresh start (reset all, lock all but the first, keep cards/XP); seen in game* | Pair a modded bracket with a clean save so the new campaign is playable from round one | D4, A2 | Same as D4 |
 
 ### Recommended order
 

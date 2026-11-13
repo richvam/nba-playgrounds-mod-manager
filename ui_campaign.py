@@ -955,8 +955,25 @@ class ProgressWindow(tk.Toplevel):
                    command=lambda: self._change("reset")).pack(side="left")
         ttk.Button(buttons, text="Complete selected",
                    command=lambda: self._change("complete")).pack(side="left", padx=6)
+        ttk.Button(buttons, text="Fresh start...", command=self._fresh).pack(side="left")
         ttk.Button(buttons, text="Close", command=self.destroy).pack(side="right")
         self.load()
+
+    def _fresh(self) -> None:
+        if not messagebox.askyesno(
+                "Fresh start",
+                "Reset every tournament and lock all but the first, as on a new save?\n\n"
+                "Players, cards, XP and coins are kept. Good for playing a new or "
+                "generated bracket from the start. The save is backed up first.",
+                parent=self):
+            return
+        manager = self.app.manager
+
+        def done(count):
+            self.app.set_status(f"Fresh start: {count} tournament(s) reset. Save to keep it.")
+            self.load()
+
+        self.app.worker.submit(manager.fresh_start_campaign, done, self.app.report_error)
 
     def load(self) -> None:
         def done(rows):

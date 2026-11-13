@@ -68,6 +68,14 @@ def main() -> int:
         r = next(x for x in mm.tournament_progress() if x["tournament"] == name)
         check("complete marks every round", r["challenges"] == 4 and r["Finished"]
               and all(x["Played"] for x in r["rounds"]))
+        print("fresh start")
+        mm.fresh_start_campaign()
+        rows2 = mm.tournament_progress()
+        check("first open, the rest locked, nothing played",
+              rows2[0]["Unlocked"] and rows2[0]["rounds"][0]["Unlocked"]
+              and not any(r["Unlocked"] for r in rows2[1:])
+              and not any(x["Played"] or x["ChallengeDone"] for r in rows2 for x in r["rounds"]))
+        mm.commit()
         print("game writes the save after a Save")
         mm.close()
         changed = savegame.load(save)
