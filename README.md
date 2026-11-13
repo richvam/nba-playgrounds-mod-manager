@@ -138,9 +138,8 @@ gold or silver, the per-card odds of common, epic and legendary, the chance of
 at least one of each, and how many new (not yet owned) cards are guaranteed.
 Checked in game (2026-11-13): with Miami set to the Tokyo arena, the
 tournament map and its preview title read "Tokyo" (the preview picture stayed
-Miami's). Not checked: that the match is played on the new court, and the pack
-reward, which only shows after winning - both would mean playing a tournament
-on your own save.
+Miami's), and the tournament's round was played on the Tokyo court. Not
+checked: the pack reward, which only shows after winning a tournament.
 
 #### Generate a campaign
 
