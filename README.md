@@ -265,6 +265,16 @@ flat picture, is updated too. **Shipped logos** puts them all back. Checked in
 game (2026-11-12): the main menu, both team-picker grids and the background
 logo all showed the new art.
 
+### Loading tips
+
+**Gameplay > Loading tips** lists the 30 tips the game shows on the match
+loading screen. Pick one, rewrite it (up to 300 characters) and **Apply**;
+**Shipped tip** and **Restore all shipped tips** undo it. Tips live in
+`NBDefaultContent` beside the roster list and campaign edits, so they go into
+the mod pak, are staged until Save, and travel in mod packs (a pack can be
+merged with your own tips). Checked in game (2026-11-12): the loading screen
+showed a rewritten tip.
+
 ### Match rules
 
 **Gameplay > Rules** sets the game length (`RoundTime`, shipped 300 seconds),

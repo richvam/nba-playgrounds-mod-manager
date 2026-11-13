@@ -29,6 +29,7 @@ from . import (animations, appearance, audio, campaign, catalog, gameconfig, gam
                meshexport, meshimport, meshindex, render3d, roster, rosteradd,
                restorepoints, savegame, sliders, uasset, upackage, upak)
 from . import jersey as jersey_art
+from . import tips as tips_mod
 
 
 TEXTURE = "texture"
@@ -242,6 +243,7 @@ class ModManager:
         self._save: savegame.SaveFile | None = None
         self._sliders: dict[str, float] = {}
         self._campaign: dict[str, dict] = {}
+        self._tips: dict[int, str] = {}
         self._slider_preset = ""
         self._slider_tournaments = False
         self._slider_presets: dict[str, dict[str, float]] | None = None
@@ -270,6 +272,7 @@ class ModManager:
         self._load_audio_state()
         self._load_slider_state()
         self._load_campaign_state()
+        self._load_tips_state()
         self._reconcile()
         self.restore_points = restorepoints.RestorePoints(
             self.data_dir / "restore_points", self.data_dir / "mods",
@@ -2844,8 +2847,9 @@ class ModManager:
         paths = [rosteradd.package_path_of(a) for a in sorted(self.added_assets())]
         slider_values = self._sliders if self._content_sliders_active() else {}
         edits = self._campaign
+        tip_edits = self._tips
 
-        if not paths and not slider_values and not edits:
+        if not paths and not slider_values and not edits and not tip_edits:
             record = self._mods.get(asset)
             if record is not None and record.kind in (ROSTER_LIST, SLIDERS, CAMPAIGN):
                 self._mods.pop(asset)
@@ -2867,7 +2871,9 @@ class ModManager:
                 data = built.get(asset, data)
             if edits:
                 data = campaign.apply_campaign(data, edits)
-        except (rosteradd.RosterAddError, sliders.SliderError,
+            if tip_edits:
+                data = tips_mod.build_tips(data, tip_edits)
+        except (tips_mod.TipsError, rosteradd.RosterAddError, sliders.SliderError,
                 campaign.CampaignError, upackage.PackageError, ValueError) as exc:
             raise ModManagerError(f"could not rebuild {asset.rsplit('/', 1)[-1]}: {exc}") from exc
 
@@ -2877,6 +2883,8 @@ class ModManager:
             kind, label = ROSTER_LIST, f"Roster list ({len(paths)} added)"
         elif edits:
             kind, label = CAMPAIGN, f"Campaign ({len(edits)} tournament(s))"
+        elif tip_edits and not slider_values:
+            kind, label = CAMPAIGN, f"Loading tips ({len(tip_edits)} changed)"
         else:
             kind, label = SLIDERS, "NBDefaultContent"
         self._mod_file(asset).write_bytes(data)
@@ -3563,6 +3571,62 @@ class ModManager:
             self.rebuild_mod_pak()
         return len(clean)
 
+    # ------------------------------------------------------- loading tips
+
+    @property
+    def _tips_state_path(self) -> Path:
+        return self.data_dir / "mods" / "tips.json"
+
+    def _load_tips_state(self) -> None:
+        try:
+            blob = json.loads(self._tips_state_path.read_text(encoding="utf-8"))
+            self._tips = {int(k): str(v) for k, v in blob.get("tips", {}).items()}
+        except (OSError, ValueError, AttributeError):
+            self._tips = {}
+
+    def _save_tips_state(self) -> None:
+        if not self._tips:
+            self._tips_state_path.unlink(missing_ok=True)
+            return
+        tmp = self._tips_state_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"tips": {str(k): v for k, v in self._tips.items()}},
+                                  indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, self._tips_state_path)
+
+    def shipped_tips(self) -> list[str]:
+        return tips_mod.read_tips(self.archive.read(DEFAULT_CONTENT_ASSET))
+
+    def loading_tips(self) -> list[str]:
+        """The 30 tips as the game will show them."""
+        out = self.shipped_tips()
+        for i, text in self._tips.items():
+            if 0 <= i < len(out):
+                out[i] = text
+        return out
+
+    def tip_edits(self) -> dict[int, str]:
+        return dict(self._tips)
+
+    def set_loading_tips(self, edits: dict[int, str], apply: bool = True) -> int:
+        """Replace the tip edits. A tip equal to the shipped one is dropped."""
+        shipped = self.shipped_tips()
+        try:
+            clean = tips_mod.clean_edits(edits or {}, len(shipped))
+        except tips_mod.TipsError as exc:
+            raise ModManagerError(str(exc)) from exc
+        clean = {i: t for i, t in clean.items() if t != " ".join(shipped[i].split())}
+        previous, self._tips = self._tips, clean
+        try:
+            self._rebuild_default_content()
+        except ModManagerError:
+            self._tips = previous
+            raise
+        self._save_tips_state()
+        self._save_state()
+        if apply:
+            self.rebuild_mod_pak()
+        return len(clean)
+
     def restore_campaign(self, uid: str = "", apply: bool = True) -> bool:
         """Drop one tournament's edits, or all of them. True if anything changed."""
         if uid:
@@ -4238,6 +4302,8 @@ class ModManager:
         self._save_slider_state()
         self._campaign = {}
         self._save_campaign_state()
+        self._tips = {}
+        self._save_tips_state()
         # Everything that contributes to NBDefaultContent is now gone, but a
         # stale entry here would otherwise keep the pak alive with nothing in it.
         self._rebuild_default_content()
