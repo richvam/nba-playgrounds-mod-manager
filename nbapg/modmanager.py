@@ -210,6 +210,23 @@ def _pg2_chest(details: dict) -> str:
     return str(value.get("HomeMaterialInstanceAP", "")) if isinstance(value, dict) else ""
 
 
+# Team codes in PG2 kit names -> PG1 team blueprints.
+KIT_TEAMS = {
+    "ATL": "AtlantaHawks", "BOS": "BostonCeltics", "BRK": "BrooklynNets",
+    "NJN": "BrooklynNets", "CHO": "CharlotteHornets", "CHA": "CharlotteHornets",
+    "CHI": "ChicagoBulls", "CLE": "ClevelandCavaliers", "DAL": "DallasMavericks",
+    "DEN": "DenverNuggets", "DET": "DetroitPistons", "GSW": "GoldenStateWarriors",
+    "HOU": "HoustonRockets", "IND": "IndianaPacers", "LAC": "LosAngelesClippers",
+    "LAL": "LosAngelesLakers", "MEM": "MemphisGrizzlies", "MIA": "MiamiHeat",
+    "MIL": "MilwaukeeBucks", "MIN": "MinnesotaTimberwolves", "NOP": "NewOrleansPelicans",
+    "NYK": "NewYorkKnicks", "OKC": "OklahomaCityThunder", "ORL": "OrlandoMagic",
+    "PHI": "Philadelphia76ers", "PHO": "PhoenixSuns", "PHX": "PhoenixSuns",
+    "POR": "PortlandTrailBlazers", "SAC": "SacramentoKings", "SAS": "SanAntonioSpurs",
+    "SEA": "SeattleSuperSonics", "TOR": "TorontoRaptors", "UTA": "UtahJazz",
+    "WAS": "WashingtonWizards",
+}
+
+
 def _pg2_kit(material_path: str) -> str:
     """'CHI_1992' out of '..._CHI_1992_Shirt_Assoc...', or ''."""
     m = re.search(r"_([A-Z]{3}_\d{4})_", material_path or "")
@@ -1150,6 +1167,17 @@ class ModManager:
             if progress is not None and (i % 25 == 0 or i == len(assets) - 1):
                 if progress(i + 1, len(assets)) is False:
                     raise KeyboardInterrupt("roster scan cancelled")
+        # A player who stores no Team inherits the default player's, which is
+        # the Hawks - nine shipped Hawks (Pettit, Wilkins, Webb...) do this.
+        try:
+            default_team = roster.parse_player(
+                self.read_original(DEFAULT_PLAYER_ASSET), DEFAULT_PLAYER_ASSET).team()
+        except Exception:
+            default_team = ""
+        if default_team:
+            for entry in found:
+                if not entry.team:
+                    entry.team = default_team
         found.sort(key=lambda e: e.sort_key)
         self._players = found
         return found
@@ -2341,6 +2369,14 @@ class ModManager:
         first, last = roster.split_name(full)
         short = str(details.get("ShortCharacterName") or "")
         team = str(details.get("Team") or "").removesuffix("_C")
+        if team not in self.teams():
+            # Some PG2 players name no team but wear a team's kit
+            # ("..._ATL_2007_Shirt..."): take the team from the kit's code.
+            code = _pg2_kit(_pg2_chest(details)).split("_")[0]
+            team = KIT_TEAMS.get(code, "")
+        if team not in self.teams():
+            from . import pg2_numbers
+            team = pg2_numbers.team_for(pg2_player.name)
         if team not in self.teams():
             team = ""
         port_mesh = port_mesh and bool(pg2_player.head_mesh)

@@ -147,6 +147,20 @@ NUMBERS: dict[str, str] = {
 }
 
 
+# PG2 players that name no team and whose kit carries no team code.
+TEAMS: dict[str, str] = {
+    "Dennis Smith": "DallasMavericks",
+    "Luca Doncic": "DallasMavericks",
+    "Scottie Pipen": "ChicagoBulls",
+    "Taurean Prince": "AtlantaHawks",
+    "Trae Young": "AtlantaHawks",
+}
+
+
+def team_for(name: str) -> str:
+    return TEAMS.get(name, "")
+
+
 def number_for(name: str) -> str:
     """The jersey number for a PG2 player, or "" when the list has none."""
     return NUMBERS.get(name, "")
