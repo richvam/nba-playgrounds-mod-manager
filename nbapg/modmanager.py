@@ -2990,7 +2990,11 @@ class ModManager:
     def save_game(self, reload: bool = False) -> savegame.SaveFile:
         """The parsed save file. Raises SaveError when there is none."""
         if self._save is None or reload:
-            if self.staging and self._staged_save_path.is_file():
+            # The staged copy only matters while a save edit waits for Save.
+            # Otherwise the game may have written newer progress since, and
+            # editing on top of the old copy would throw that progress away.
+            if (self.staging and "save" in self.pending
+                    and self._staged_save_path.is_file()):
                 self._save = savegame.load(self._staged_save_path)
                 self._save.path = self.configured_save_path
             else:
@@ -3049,6 +3053,25 @@ class ModManager:
         if done and write:
             self.write_save_game()
         return done
+
+    def tournament_progress(self) -> list[dict]:
+        """Per tournament in the save: flags, rounds and challenges done."""
+        try:
+            return self.save_game().tournament_progress()
+        except savegame.SaveError as exc:
+            raise ModManagerError(str(exc)) from exc
+
+    def set_tournament_progress(self, tournaments: list[str], mode: str,
+                                write: bool = True) -> int:
+        """Reset or complete tournaments in the save. Returns how many changed."""
+        save = self.save_game()
+        try:
+            changed = sum(1 for t in tournaments if save.set_tournament_progress(t, mode))
+        except savegame.SaveError as exc:
+            raise ModManagerError(str(exc)) from exc
+        if changed and write:
+            self.write_save_game()
+        return changed
 
     def write_save_game(self):
         """Write the save back, keeping a timestamped copy of what was there."""

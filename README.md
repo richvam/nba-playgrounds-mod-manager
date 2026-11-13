@@ -141,6 +141,17 @@ tournament map and its preview title read "Tokyo" (the preview picture stayed
 Miami's), and the tournament's round was played on the Tokyo court. Not
 checked: the pack reward, which only shows after winning a tournament.
 
+#### Tournament progress in your save
+
+**Tournament progress...** on the Campaign tab lists each tournament's state
+from your save - challenges done (the map's "2/4"), finished, rounds played -
+and can **Reset** tournaments (playable from the first round again, rewards
+winnable again) or **Complete** them (every round won with its challenge).
+Changes wait for Save, and the save is backed up first. Checked in game
+(2026-11-13): a reset tournament showed 0/4 and a completed one 4/4 on the
+map. Completing one whose challenge ball was never awarded makes the game
+award it on the spot ("Congrats! You have completed all challenges").
+
 #### Generate a campaign
 
 **Generate...** on the Campaign tab fills all 13 tournaments with new

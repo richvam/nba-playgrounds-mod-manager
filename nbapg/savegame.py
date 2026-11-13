@@ -443,6 +443,78 @@ class SaveFile:
         self.dirty = True
         return True
 
+    # ---------------------------------------------------- tournament progress
+    #
+    # `Data.Tournaments` holds one struct per tournament: its enum, flags for
+    # Unlocked / IsNew / Finished / TournamentRewardsShown / BallRewardShown,
+    # and four rounds each with Unlocked / Played / ChallengeDone. Every flag
+    # is a BoolProperty, whose value is a byte inside the tag (two bytes before
+    # the empty payload), so changing progress never resizes the file. The
+    # map's "2/4" next to a tournament counts its done challenges.
+
+    def _tournament_structs(self):
+        props, _ = _read_properties(bytes(self.data), _read_header(bytes(self.data)))
+        data = next((p for p in props if p.name == "Data"), None)
+        lst = next((p for p in (data.children or []) if p.name == "Tournaments"), None) \
+            if data else None
+        if lst is None or not lst.children:
+            raise SaveError("this save has no tournament progress")
+        return lst.children
+
+    def _flag(self, prop: Prop) -> bool:
+        return bool(self.data[prop.value_at - 2])
+
+    def tournament_progress(self) -> list[dict]:
+        """Per tournament: name, flags and per-round flags, in campaign order."""
+        out = []
+        for element in self._tournament_structs():
+            f = {p.name: p for p in element}
+            name = _fstring(bytes(self.data), f["Tournament"].value_at)[0].split("::")[-1]
+            rounds = [{p.name: self._flag(p) for p in r if p.type == "BoolProperty"}
+                      for r in (f["Rounds"].children or [])]
+            row = {k: self._flag(v) for k, v in f.items() if v.type == "BoolProperty"}
+            row.update(tournament=name.removeprefix("Tournament_"), rounds=rounds,
+                       challenges=sum(1 for r in rounds if r.get("ChallengeDone")))
+            out.append(row)
+        return out
+
+    def set_tournament_progress(self, tournament: str, mode: str) -> bool:
+        """`mode` "reset": back to never played (the tournament stays unlocked,
+        its first round open). "complete": every round won with its challenge,
+        the tournament finished. Rewards already shown are left alone on
+        complete, so finishing it this way does not hand out packs again.
+        Returns True if anything changed."""
+        if mode not in ("reset", "complete"):
+            raise SaveError(f"unknown mode {mode}")
+        changed = False
+        for element in self._tournament_structs():
+            f = {p.name: p for p in element}
+            name = _fstring(bytes(self.data), f["Tournament"].value_at)[0]
+            if name.split("::")[-1].removeprefix("Tournament_") != tournament:
+                continue
+            want: list[tuple[Prop, bool]] = []
+            if mode == "reset":
+                want += [(f["Finished"], False), (f["TournamentRewardsShown"], False),
+                         (f["BallRewardShown"], False), (f["Unlocked"], True)]
+                for i, r in enumerate(f["Rounds"].children or []):
+                    rf = {p.name: p for p in r}
+                    want += [(rf["Unlocked"], i == 0), (rf["Played"], False),
+                             (rf["ChallengeDone"], False)]
+            else:
+                want += [(f["Finished"], True), (f["Unlocked"], True)]
+                for r in f["Rounds"].children or []:
+                    rf = {p.name: p for p in r}
+                    want += [(rf["Unlocked"], True), (rf["Played"], True),
+                             (rf["ChallengeDone"], True)]
+            for prop, value in want:
+                if self._flag(prop) != value:
+                    self.data[prop.value_at - 2] = 1 if value else 0
+                    changed = True
+            if changed:
+                self.dirty = True
+            return changed
+        raise SaveError(f"no tournament {tournament} in this save")
+
     # -------------------------------------------------------------- saving
 
     def write(self, path: str | os.PathLike | None = None,

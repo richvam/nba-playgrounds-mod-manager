@@ -99,6 +99,9 @@ class CampaignTab(ttk.Frame):
         self.btn_generate = ttk.Button(row1, text="Generate...",
                                        command=self._generate_bracket)
         self.btn_generate.pack(side="right", padx=6)
+        self.btn_progress = ttk.Button(row1, text="Tournament progress...",
+                                       command=self._progress_window)
+        self.btn_progress.pack(side="right")
 
         row2 = ttk.Frame(top)
         row2.pack(fill="x", pady=(6, 0))
@@ -719,6 +722,11 @@ class CampaignTab(ttk.Frame):
             return
         self.app.set_status(f"Saved the bracket to {Path(path).name}.")
 
+    def _progress_window(self) -> None:
+        if self.app.manager is None:
+            return
+        ProgressWindow(self.winfo_toplevel(), self.app)
+
     def _generate_bracket(self) -> None:
         manager = self.app.manager
         if not self.loaded or manager is None:
@@ -915,3 +923,69 @@ class PacksDialog(tk.Toplevel):
             return
         self.result = out
         self.destroy()
+
+
+class ProgressWindow(tk.Toplevel):
+    """Your save's tournament progress: reset or complete tournaments."""
+
+    def __init__(self, parent, app):
+        super().__init__(parent)
+        self.app = app
+        self.title("Tournament progress")
+        self.geometry("620x440")
+        body = ttk.Frame(self, padding=10)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, foreground=QUIET_COLOUR, wraplength=590, justify="left",
+                  text="Progress stored in your save. Reset makes a tournament playable "
+                       "from its first round again (its rewards can be won again). "
+                       "Complete marks every round won with its challenge. The save is "
+                       "backed up first; changes wait for Save like other edits.").pack(
+            anchor="w", pady=(0, 6))
+        cols = ("tournament", "challenges", "finished", "rounds")
+        self.tree = ttk.Treeview(body, columns=cols, show="headings", height=13,
+                                 selectmode="extended")
+        for c, title, w in (("tournament", "Tournament", 150), ("challenges", "Challenges", 90),
+                            ("finished", "Finished", 80), ("rounds", "Rounds played", 220)):
+            self.tree.heading(c, text=title)
+            self.tree.column(c, width=w, anchor="w" if c == "tournament" else "center")
+        self.tree.pack(fill="both", expand=True)
+        buttons = ttk.Frame(body)
+        buttons.pack(fill="x", pady=(8, 0))
+        ttk.Button(buttons, text="Reset selected",
+                   command=lambda: self._change("reset")).pack(side="left")
+        ttk.Button(buttons, text="Complete selected",
+                   command=lambda: self._change("complete")).pack(side="left", padx=6)
+        ttk.Button(buttons, text="Close", command=self.destroy).pack(side="right")
+        self.load()
+
+    def load(self) -> None:
+        def done(rows):
+            self.tree.delete(*self.tree.get_children())
+            for r in rows:
+                played = " ".join("x" if x.get("Played") else "-" for x in r["rounds"])
+                self.tree.insert("", "end", iid=r["tournament"], values=(
+                    r["tournament"], f"{r['challenges']}/{len(r['rounds'])}",
+                    "yes" if r.get("Finished") else "no", played))
+
+        self.app.worker.submit(self.app.manager.tournament_progress, done,
+                               self.app.report_error)
+
+    def _change(self, mode: str) -> None:
+        picked = list(self.tree.selection())
+        if not picked:
+            messagebox.showinfo("Tournament progress", "Select tournaments first.",
+                                parent=self)
+            return
+        verb = "Reset" if mode == "reset" else "Complete"
+        if not messagebox.askyesno("Tournament progress",
+                                   f"{verb} {len(picked)} tournament(s) in your save?",
+                                   parent=self):
+            return
+        manager = self.app.manager
+
+        def done(count):
+            self.app.set_status(f"{verb}: {count} tournament(s) changed. Save to keep it.")
+            self.load()
+
+        self.app.worker.submit(lambda: manager.set_tournament_progress(picked, mode),
+                               done, self.app.report_error)
