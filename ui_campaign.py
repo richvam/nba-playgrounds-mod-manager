@@ -96,6 +96,9 @@ class CampaignTab(ttk.Frame):
         self.btn_export = ttk.Button(row1, text="Save Bracket...",
                                      command=self._export_bracket)
         self.btn_export.pack(side="right")
+        self.btn_generate = ttk.Button(row1, text="Generate...",
+                                       command=self._generate_bracket)
+        self.btn_generate.pack(side="right", padx=6)
 
         row2 = ttk.Frame(top)
         row2.pack(fill="x", pady=(6, 0))
@@ -667,6 +670,28 @@ class CampaignTab(ttk.Frame):
             return
         self.app.set_status(f"Saved the bracket to {Path(path).name}.")
 
+    def _generate_bracket(self) -> None:
+        manager = self.app.manager
+        if not self.loaded or manager is None:
+            return
+        dialog = GenerateDialog(self.winfo_toplevel())
+        self.wait_window(dialog)
+        if not dialog.result:
+            return
+        theme, seed, rising = dialog.result
+
+        def done(edits):
+            self.edits = edits
+            self._show_round()
+            self._refresh_tournament_labels()
+            self._refresh_round_labels()
+            self.app.set_status(
+                f"Generated a {theme} bracket (seed {seed}). Look it over, then "
+                "Apply to Game - this replaces your own campaign edits.")
+
+        self.app.worker.submit(lambda: manager.generate_bracket(theme, seed, rising),
+                               done, self.app.report_error)
+
     def _import_bracket(self) -> None:
         if not self.loaded:
             return
@@ -712,3 +737,46 @@ class CampaignTab(ttk.Frame):
         self.app.set_status(
             f"Loaded {len(clean)} tournament(s) from {Path(path).name}. "
             "Apply to Game to install them.")
+
+
+class GenerateDialog(tk.Toplevel):
+    """Theme, seed and difficulty curve for a generated campaign."""
+
+    def __init__(self, parent):
+        import random as _random
+        from nbapg import bracket
+        super().__init__(parent)
+        self.title("Generate a campaign")
+        self.transient(parent)
+        self.result = None
+        body = ttk.Frame(self, padding=12)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text="Opponents for all 13 tournaments. Your added players "
+                             "are left out.", foreground=QUIET_COLOUR).pack(anchor="w")
+        self.theme = tk.StringVar(value="Shuffle")
+        for name, blurb in bracket.THEMES.items():
+            ttk.Radiobutton(body, text=f"{name} - {blurb}", value=name,
+                            variable=self.theme).pack(anchor="w", pady=1)
+        row = ttk.Frame(body)
+        row.pack(fill="x", pady=(8, 0))
+        ttk.Label(row, text="Seed:").pack(side="left")
+        self.seed = tk.StringVar(value=str(_random.randint(1, 99999)))
+        ttk.Entry(row, textvariable=self.seed, width=8).pack(side="left", padx=4)
+        ttk.Label(row, text="the same seed and theme give the same bracket",
+                  foreground=QUIET_COLOUR).pack(side="left")
+        self.rising = tk.BooleanVar(value=False)
+        ttk.Checkbutton(body, variable=self.rising,
+                        text="Rising difficulty: spread the CPU levels evenly from the first "
+                             "round to the last").pack(anchor="w", pady=(6, 0))
+        buttons = ttk.Frame(body)
+        buttons.pack(fill="x", pady=(10, 0))
+        ttk.Button(buttons, text="Generate", command=self._ok).pack(side="right")
+        ttk.Button(buttons, text="Cancel", command=self.destroy).pack(side="right", padx=6)
+
+    def _ok(self) -> None:
+        try:
+            seed = int(self.seed.get())
+        except ValueError:
+            seed = 0
+        self.result = (self.theme.get(), seed, self.rising.get())
+        self.destroy()

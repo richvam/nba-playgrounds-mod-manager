@@ -129,6 +129,19 @@ original is instant and needs no backup.
 - Only what you changed is stored, so anything you leave alone keeps coming
   from the shipped game - and dropping an edit is what restores it.
 
+
+#### Generate a campaign
+
+**Generate...** on the Campaign tab fills all 13 tournaments with new
+opponents. Pick a theme - *Shuffle*, *Legends only*, *One team per
+tournament* or *Rising stars* (commons early, Legendaries last) - and a seed;
+the same theme and seed always give the same bracket, so a seed can be shared.
+**Rising difficulty** spreads the game's 39 CPU levels evenly from the first
+round to the last. The result loads into the editor to look over; **Apply to
+Game** installs it and replaces your own campaign edits. Your added players
+are left out, so removing one later cannot break the campaign. Checked in
+game (2026-11-12): a generated Legends bracket showed on the tournament screen.
+
 ### Match camera
 
 - **Camera presets** on the Gameplay tab: **Broadcast** (the shipped sideline

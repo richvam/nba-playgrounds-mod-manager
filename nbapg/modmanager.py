@@ -3520,6 +3520,39 @@ class ModManager:
                        encoding="utf-8")
         os.replace(tmp, self._campaign_state_path)
 
+    def bracket_opponents(self) -> list:
+        """Every player as a campaign opponent, with team and card rarity."""
+        from . import bracket
+        out = []
+        added = set(self.added_assets())
+        for p in self.players():
+            # An added player could later be removed, leaving the campaign
+            # pointing at a class that no longer exists; shipped players only.
+            if p.asset in added:
+                continue
+            try:
+                rarity = roster.parse_player(self.read_effective(p.asset), p.asset).get(
+                    roster.RARITY)
+                if rarity is None and p.is_variant:
+                    rarity = roster.parse_player(self.read_effective(p.parent),
+                                                 p.parent).get(roster.RARITY)
+            except Exception:
+                rarity = None
+            short_rarity = str(rarity or "PR_Common").split("::")[-1].removeprefix("PR_")
+            if short_rarity == "VIP":
+                short_rarity = "Legendary"
+            out.append(bracket.Opponent(f"{p.file_name}_C", p.name, p.team, short_rarity))
+        return out
+
+    def generate_bracket(self, theme: str, seed: int, rising: bool = False) -> dict[str, dict]:
+        """Campaign edits for a generated bracket; apply them with apply_campaign."""
+        from . import bracket
+        try:
+            return bracket.generate(self.shipped_campaign(), self.bracket_opponents(),
+                                    theme, seed, rising)
+        except bracket.BracketError as exc:
+            raise ModManagerError(str(exc)) from exc
+
     def campaign(self) -> campaign.Campaign:
         """The bracket the game will actually play, added players included."""
         return campaign.read_campaign(self.read_effective(DEFAULT_CONTENT_ASSET))
