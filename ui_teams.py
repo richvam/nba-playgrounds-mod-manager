@@ -11,7 +11,7 @@ The host app supplies `worker`, `manager`, `set_status()` and `report_error()`.
 from __future__ import annotations
 
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 
 from nbapg import roster
 
@@ -55,8 +55,22 @@ class TeamsTab(ttk.Frame):
         self.shipped_label.pack(side="left", padx=8)
         ttk.Label(right, foreground=CHANGED, wraplength=560, justify="left",
                   text="Seen in game: the menus, cards and match screens show team logos, "
-                       "not this name. To change what players see, repaint the team's logo "
-                       "textures on the Textures tab.").pack(anchor="w", pady=(4, 0))
+                       "not this name. To change what players see, repaint the logos "
+                       "below.").pack(anchor="w", pady=(4, 0))
+
+        logo_box = ttk.LabelFrame(right, text="Logos shown in game", padding=8)
+        logo_box.pack(fill="x", pady=(10, 0))
+        self.logo_row = ttk.Frame(logo_box)
+        self.logo_row.pack(fill="x")
+        self.logo_images: list = []
+        buttons = ttk.Frame(logo_box)
+        buttons.pack(fill="x", pady=(6, 0))
+        ttk.Button(buttons, text="Repaint logos from image...",
+                   command=self._repaint_logos).pack(side="left")
+        ttk.Button(buttons, text="Shipped logos", command=self._reset_logos).pack(
+            side="left", padx=6)
+        ttk.Label(buttons, foreground=QUIET,
+                  text="A square PNG with a clear background works best.").pack(side="left")
 
         members = ttk.LabelFrame(right, text="Players on this team", padding=8)
         members.pack(fill="both", expand=True, pady=(10, 0))
@@ -131,6 +145,67 @@ class TeamsTab(ttk.Frame):
         for p in sorted((p for p in self.players if p.team == team), key=lambda p: p.name):
             self.members.insert("end", p.name)
         self._fill_pool()
+        self._show_logos(team)
+
+    def _show_logos(self, team: str) -> None:
+        manager = self.app.manager
+        for child in self.logo_row.winfo_children():
+            child.destroy()
+        self.logo_images = []
+        if manager is None:
+            return
+
+        def work():
+            out = []
+            for asset in manager.team_logos(team):
+                img = manager.load_image(asset)
+                img.thumbnail((84, 84))
+                out.append((asset, img, manager.is_modded(asset)))
+            return out
+
+        def done(rows):
+            if self._team() != team:
+                return
+            from PIL import ImageTk
+            for asset, img, modded in rows:
+                photo = ImageTk.PhotoImage(img)
+                self.logo_images.append(photo)
+                cell = ttk.Frame(self.logo_row)
+                cell.pack(side="left", padx=(0, 8))
+                ttk.Label(cell, image=photo).pack()
+                ttk.Label(cell, text="repainted" if modded else "shipped",
+                          foreground=CHANGED if modded else QUIET).pack()
+
+        self.app.worker.submit(work, done, self.app.report_error)
+
+    def _repaint_logos(self) -> None:
+        team, manager = self._team(), self.app.manager
+        if not team or manager is None:
+            return
+        path = filedialog.askopenfilename(
+            title=f"Logo image for {team}",
+            filetypes=[("Images", "*.png *.jpg *.jpeg *.webp *.bmp"), ("All files", "*.*")])
+        if not path:
+            return
+
+        def done(result):
+            count, errors = result
+            self._after(f"Repainted {count} logo(s) for {team}. Save to play it.")(None)
+            if errors:
+                messagebox.showwarning("Teams", "Not repainted:\n" + "\n".join(
+                    f"{a.rsplit('/', 1)[-1]}: {e}" for a, e in errors))
+
+        self.app.worker.submit(lambda: manager.repaint_team_logos(team, path), done,
+                               self.app.report_error)
+
+    def _reset_logos(self) -> None:
+        team, manager = self._team(), self.app.manager
+        if not team or manager is None:
+            return
+        self.app.worker.submit(lambda: manager.restore_team_logos(team),
+                               lambda n: self._after(
+                                   f"{team}: {n} logo(s) back to shipped.")(None),
+                               self.app.report_error)
 
     def _fill_pool(self) -> None:
         team, text = self._team(), self.filter_var.get().strip().lower()

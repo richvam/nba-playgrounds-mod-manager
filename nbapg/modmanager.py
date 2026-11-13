@@ -22,7 +22,7 @@ from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Callable
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from . import (animations, appearance, audio, campaign, catalog, gameconfig, gamepath, material,
                mesh, meshbuild,
@@ -132,6 +132,52 @@ class ModRecord:
     def change_count(self) -> int:
         return (len(self.edits) + len(self.identity) + len(self.animations)
                 + (1 if self.is_added else 0))
+
+
+# The idle second-player team grid: a flat picture of team tiles 01-10.
+GREYED_PICKER = "NBAPlaygrounds/Content/UI/Textures/Disable_teams.uasset"
+GREYED_COLUMNS = [(0, 142), (158, 300)]
+GREYED_ROWS = [(0, 142), (159, 301), (318, 460), (476, 618), (635, 777)]
+
+
+def _is_tile(img: Image.Image) -> bool:
+    """A logo drawn on a solid square (opaque at the middle of each edge)."""
+    w, h = img.size
+    alpha = img.getchannel("A")
+    edges = [(3, h // 2), (w - 4, h // 2), (w // 2, 3), (w // 2, h - 4)]
+    return all(alpha.getpixel(p) > 200 for p in edges)
+
+
+def _logo_canvas(shipped: Image.Image, art: Image.Image) -> Image.Image:
+    """Place `art` centred on the shipped image's size.
+
+    A tile keeps its backing colour and its rounded-corner outline, so the new
+    logo sits in the same frame the menus expect; a free-standing logo gets a
+    clear background.
+    """
+    w, h = shipped.size
+    if not _is_tile(shipped):
+        canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        canvas.alpha_composite(art, ((w - art.width) // 2, (h - art.height) // 2))
+        return canvas
+    # Keep the shipped frame; cover what is inside it with the tile's own fill
+    # colour, read from the bottom corners where team art rarely reaches.
+    edge = shipped.getpixel((1, h // 2))
+    inset = 1
+    while inset < min(w, h) // 8 and sum(
+            abs(a - b) for a, b in zip(shipped.getpixel((inset, h // 2))[:3], edge[:3])) < 60:
+        inset += 1
+    inset += 1
+    patch = [shipped.getpixel((x, y))[:3]
+             for cx in (round(w * 0.12), round(w * 0.88)) for x in range(cx - 3, cx + 4)
+             for y in range(round(h * 0.88) - 3, round(h * 0.88) + 4)]
+    fill = tuple(sum(px[c] for px in patch) // len(patch) for c in range(3))
+    canvas = shipped.copy()
+    ImageDraw.Draw(canvas).rounded_rectangle(
+        (inset, inset, w - 1 - inset, h - 1 - inset), radius=max(6, w // 14), fill=fill + (255,))
+    canvas.alpha_composite(art, ((w - art.width) // 2, (h - art.height) // 2))
+    canvas.putalpha(shipped.getchannel("A"))
+    return canvas
 
 
 class ModManagerError(RuntimeError):
@@ -1177,6 +1223,118 @@ class ModManager:
         if moved and apply:
             self.rebuild_mod_pak()
         return moved, errors
+
+    def team_logos(self, team: str) -> list[str]:
+        """The logo and team-card textures a team's blueprint points at.
+
+        In game these images are the only place a team's name is seen, so
+        repainting them is how a rename becomes visible.
+        """
+        data = self.read_original(self.team_asset(team))
+        out = []
+        for ref in re.findall(rb"/Game/UI/Textures/[A-Za-z0-9_/\-]+", data):
+            asset = "NBAPlaygrounds/Content/" + ref.decode()[len("/Game/"):] + ".uasset"
+            if asset in self.archive and asset not in out:
+                out.append(asset)
+        # The cooked name table stores "TeamLogo_14" as "TeamLogo" plus a
+        # number, so the small logos are found through the team's card number.
+        numbers = {m.group(1) for a in out
+                   for m in [re.search(r"/TeamCard_(\d+[A-Z]?)(?:_ON)?\.uasset$", a)] if m}
+        folder = "NBAPlaygrounds/Content/UI/Textures/TeamLogo/"
+        for n in sorted(numbers):
+            for asset in (f"{folder}TeamLogo_{n}.uasset", f"{folder}TeamLogo_{n}_ON.uasset"):
+                if asset in self.archive and asset not in out:
+                    out.insert(0, asset)
+            # The card Stats page has its own copy, not linked from the team.
+            stats = f"NBAPlaygrounds/Content/UI/Textures/TeamLogo_Stats/TeamCard_Stat_{n}_"
+            out.extend(a for a in sorted(self.archive.names())
+                       if a.startswith(stats) and a.endswith(".uasset") and a not in out)
+        return out
+
+    def _team_number(self, team: str) -> int | None:
+        for asset in self.team_logos(team):
+            m = re.search(r"/TeamLogo_(\d+)\.uasset$", asset)
+            if m:
+                return int(m.group(1))
+        return None
+
+    def _refresh_greyed_picker(self) -> None:
+        """Keep the greyed second-player team grid in step with repainted tiles.
+
+        That grid is one flat picture of the first ten team tiles (two columns
+        of five, numbered down each column), not the tiles themselves.
+        """
+        sheet = GREYED_PICKER
+        if sheet not in self.archive:
+            return
+        cells = {}
+        for n in range(1, 11):
+            tile = f"NBAPlaygrounds/Content/UI/Textures/TeamLogo/TeamLogo_{n:02d}.uasset"
+            if tile in self._mods:
+                cells[n] = tile
+        if not cells:
+            if sheet in self._mods:
+                self.restore(sheet, apply=False)
+            return
+        img = self.load_image(sheet, modded=False)
+        for n, tile in cells.items():
+            col, row = (n - 1) // 5, (n - 1) % 5
+            x0, x1 = GREYED_COLUMNS[col]
+            y0, y1 = GREYED_ROWS[row]
+            art = self.load_image(tile).resize((x1 - x0 + 1, y1 - y0 + 1), Image.LANCZOS)
+            img.paste(art, (x0, y0))
+        tmp = self._source_file(sheet, ".fit.png")
+        img.save(tmp)
+        self.import_image(sheet, tmp, apply=False)
+        tmp.unlink(missing_ok=True)
+        self._mods[sheet].label = "Greyed team picker"
+
+    def repaint_team_logos(self, team: str, image_path: str | os.PathLike,
+                           assets: list[str] | None = None,
+                           apply: bool = True) -> tuple[int, list[tuple[str, str]]]:
+        """Paint one image onto every logo of a team, centred and not stretched."""
+        targets = assets if assets is not None else self.team_logos(team)
+        with Image.open(image_path) as opened:
+            art = opened.convert("RGBA")
+        done, errors = 0, []
+        for asset in targets:
+            try:
+                info = self.texture_info(asset)
+                w, h = info.top_width, info.top_height
+                shipped = self.load_image(asset, modded=False)
+                margin = 0.82 if _is_tile(shipped) else 1.0
+                scale = margin * min(w / art.width, h / art.height)
+                fitted = art.resize((max(1, round(art.width * scale)),
+                                     max(1, round(art.height * scale))), Image.LANCZOS)
+                canvas = _logo_canvas(shipped, fitted)
+                tmp = self._source_file(asset, ".fit.png")
+                canvas.save(tmp)
+                self.import_image(asset, tmp, apply=False)
+                record = self._mods.get(asset)
+                if record is not None:
+                    record.label = f"{team} logo"
+                tmp.unlink(missing_ok=True)
+                done += 1
+            except Exception as exc:
+                errors.append((asset, str(exc)))
+        if done:
+            self._refresh_greyed_picker()
+            self._save_state()
+            if apply:
+                self.rebuild_mod_pak()
+        return done, errors
+
+    def restore_team_logos(self, team: str, apply: bool = True) -> int:
+        """Put a team's shipped logos back."""
+        modded = [a for a in self.team_logos(team) if a in self._mods]
+        for asset in modded:
+            self.restore(asset, apply=False)
+        if modded:
+            self._refresh_greyed_picker()
+            self._save_state()
+            if apply:
+                self.rebuild_mod_pak()
+        return len(modded)
 
     def boost_team(self, team: str, values: dict[str, float]):
         """Set attributes for every player on a team (apply-to-all, one team)."""

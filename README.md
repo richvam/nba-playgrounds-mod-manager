@@ -252,9 +252,18 @@ looked.** With the Bulls and Celtics renamed, the main menu, Exhibition team
 picker, Cards Collection grid, a team's card page, the card's Stats and Bio
 pages, the match loading screen, the match HUD and the results screen all
 showed the shipped logos and player names only - every team name you see in
-the game is painted into a logo image. To change what players see, repaint
-the team's logo textures on the Textures tab. A rename is still stored (and
-loads fine), in case Tournaments, online lobbies or a later feature read it.
+the game is painted into a logo image. A rename is still stored (and loads
+fine), in case Tournaments, online lobbies or a later feature read it.
+
+**Repaint logos from image...** is how a new team name becomes visible. Pick
+one picture (a square PNG with a clear background works best) and it is
+fitted onto all six of the team's logo images: the menu tile and its
+highlighted version, the big faded background logo, the two team-card badges
+and the card Stats page logo. Tiles keep their shipped frame and backing
+colour. For teams 1-10 the greyed second-player team grid, which is a single
+flat picture, is updated too. **Shipped logos** puts them all back. Checked in
+game (2026-11-12): the main menu, both team-picker grids and the background
+logo all showed the new art.
 
 ### Match rules
 

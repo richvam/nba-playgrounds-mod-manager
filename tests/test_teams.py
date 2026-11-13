@@ -52,6 +52,31 @@ def main() -> int:
         check("renaming back to shipped removes the mod",
               mm.team_asset("ChicagoBulls") not in mm.modded_assets())
 
+        print("\nlogos")
+        from PIL import Image
+        logos = mm.team_logos("ChicagoBulls")
+        check("the Bulls point at six logo images", len(logos) == 6, str(logos))
+        art = tmp / "logo.png"
+        Image.new("RGBA", (300, 200), (10, 200, 30, 255)).save(art)
+        count, errors = mm.repaint_team_logos("ChicagoBulls", art)
+        check("all six repaint", count == 6 and not errors, str(errors))
+        big = next(x for x in logos if "TeamLogos_Bg" in x)
+        img = mm.load_image(big)
+        w, h = img.size
+        check("a free logo is centred, not stretched",
+              img.getpixel((w // 2, h // 2))[1] > 150 and img.getpixel((w // 2, 2))[3] < 20)
+        tile = next(x for x in logos if x.endswith("TeamLogo_05.uasset"))
+        shipped, now = mm.load_image(tile, modded=False), mm.load_image(tile)
+        diff = sum(abs(p - q) for p, q in zip(shipped.getchannel("A").getdata(),
+                                              now.getchannel("A").getdata()))
+        check("a tile keeps its shipped outline", diff < w * 4, str(diff))
+        mm.commit()
+        names = __import__("nbapg.upak", fromlist=["x"]).read_index(str(test_pak))[1]
+        check("the logos are in the pak", all(x in names for x in logos))
+        check("the greyed team grid follows", modmanager.GREYED_PICKER in mm.modded_assets())
+        check("shipped logos restores all six", mm.restore_team_logos("ChicagoBulls") == 6
+              and not any(x in mm.modded_assets() for x in logos + [modmanager.GREYED_PICKER]))
+
         print("\nmove and boost")
         movers = [p for p in mm.players() if p.team == "BostonCeltics"][:2]
         moved, errors = mm.move_players_to_team([p.asset for p in movers], "ChicagoBulls")
