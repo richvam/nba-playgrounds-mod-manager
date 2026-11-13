@@ -2233,6 +2233,11 @@ class ModManager:
             candidates = [p for p in self.players() if p.asset == source_asset]
         else:
             candidates = self.team_outfit_sources(team) if team else []
+            # Only players wearing the kit the game shipped them in: an edited
+            # or added player may wear anything (seen: a Timberwolves entry in
+            # a Knicks kit, which an import then copied).
+            shipped = [p for p in candidates if p.asset not in self._mods]
+            candidates = shipped or candidates
         parts = self.appearance_parts()
         scored = []
         for p in candidates:
