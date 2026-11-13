@@ -322,6 +322,17 @@ flat picture, is updated too. **Shipped logos** puts them all back. Checked in
 game (2026-11-12): the main menu, both team-picker grids and the background
 logo all showed the new art.
 
+### Physics
+
+**Gameplay > Physics** offers 30 ball, rim and player settings from the game's
+`DefaultGame.ini` that the Sliders tab does not reach: tip-off height, rim and
+net bounce, how soft a shot can be and still drop, hoop and scoring radius,
+dunk and alley-oop distances, block reach, goaltending angle, turn speed and
+more. Like the match rules they go into your own `Game.ini` (only the ones
+that differ from shipped), are read when the game starts, are staged until
+Save, and travel in mod packs. Not yet seen in game: whether every key wins
+over the values stored in the ball and player assets.
+
 ### Loading tips
 
 **Gameplay > Loading tips** lists the 30 tips the game shows on the match

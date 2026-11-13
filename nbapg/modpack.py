@@ -44,11 +44,12 @@ MAX_FILE = 64 * 1024 * 1024
 TEXTURE, MODEL, AUDIO = "texture", "model", "audio"
 PLAYER, ADDED, PG2 = "player", "added", "pg2"
 SLIDERS, CAMPAIGN, RULES, CAMERA = "sliders", "campaign", "rules", "camera"
-TEAM, TIPS = "team", "tips"
+TEAM, TIPS, PHYSICS = "team", "tips", "physics"
 ORDER = (ADDED, PG2, TEAM, PLAYER, TEXTURE, MODEL, AUDIO, SLIDERS, CAMPAIGN, TIPS, RULES,
-         CAMERA)
+         PHYSICS, CAMERA)
 KIND_TITLES = {
     "tips": "Loading tips",
+    "physics": "Physics",
     TEXTURE: "Texture", MODEL: "Model", AUDIO: "Sound", PLAYER: "Player edit",
     ADDED: "Added player", PG2: "PG2 player", TEAM: "Team name", SLIDERS: "CPU sliders",
     CAMPAIGN: "Campaign", RULES: "Match rules", CAMERA: "Camera",
@@ -173,6 +174,10 @@ def collect(mm) -> tuple[Pack, dict[str, Path]]:
     if rules:
         pack.entries.append(Entry("rules", RULES, ", ".join(f"{k}={v}" for k, v in rules.items()),
                                   {"values": rules}))
+    physics = mm.user_physics()
+    if physics:
+        pack.entries.append(Entry("physics", PHYSICS, f"{len(physics)} setting(s)",
+                                  {"values": physics}))
     camera = mm.user_camera()
     if camera:
         pack.entries.append(Entry("camera", CAMERA, f"{len(camera)} setting(s)",
@@ -278,6 +283,8 @@ def preview(mm, pack: Pack) -> list[tuple[Entry, str, bool]]:
             rows.append((e, "replaces your loading tips" if mm._tips else "new", True))
         elif e.kind == RULES:
             rows.append((e, "replaces your rules" if mm.user_rules() else "new", True))
+        elif e.kind == PHYSICS:
+            rows.append((e, "replaces your physics" if mm.user_physics() else "new", True))
         elif e.kind == CAMERA:
             rows.append((e, "replaces your camera" if mm.user_camera() else "new", True))
     return rows
@@ -288,7 +295,7 @@ def preview(mm, pack: Pack) -> list[tuple[Entry, str, bool]]:
 # --------------------------------------------------------------------------
 
 KEEP, TAKE, MERGE = "mine", "pack", "merge"
-MERGEABLE = (PLAYER, RULES, CAMERA, CAMPAIGN, TIPS)
+MERGEABLE = (PLAYER, RULES, CAMERA, CAMPAIGN, TIPS, PHYSICS)
 
 
 @dataclass
@@ -390,8 +397,9 @@ def conflicts(mm, pack: Pack) -> list[Conflict]:
                      [f"both change tip {i + 1}" for i in both]
                      or ["you change other tips; merge keeps both"])
             out.append(Conflict(e, lines, True, same=same))
-        elif e.kind in (RULES, CAMERA):
-            current = mm.user_rules() if e.kind == RULES else mm.user_camera()
+        elif e.kind in (RULES, CAMERA, PHYSICS):
+            current = (mm.user_rules() if e.kind == RULES else mm.user_camera()
+                       if e.kind == CAMERA else mm.user_physics())
             if current:
                 lines = _dict_diff(current, d["values"])
                 out.append(Conflict(e, lines, True, same=not lines))
@@ -411,6 +419,8 @@ def _merged(mm, e: Entry) -> Entry:
         d["values"] = {**mm.user_rules(), **d["values"]}
     elif e.kind == CAMERA:
         d["values"] = {**mm.user_camera(), **d["values"]}
+    elif e.kind == PHYSICS:
+        d["values"] = {**mm.user_physics(), **d["values"]}
     elif e.kind == CAMPAIGN:
         merged = {t: dict(v) for t, v in mm._campaign.items()}
         for t, v in d["edits"].items():
@@ -489,6 +499,8 @@ def install(mm, pack: Pack, entry_ids: list[str] | None = None,
                     mm.apply_rules(d["values"])
                 elif e.kind == CAMERA:
                     mm.apply_user_camera(d["values"])
+                elif e.kind == PHYSICS:
+                    mm.apply_physics(d["values"])
                 done.append(f"{KIND_TITLES[e.kind]}: {e.title}")
             except Exception as exc:          # one bad entry must not stop the rest
                 problems.append(f"{KIND_TITLES[e.kind]} {e.title}: {exc}")

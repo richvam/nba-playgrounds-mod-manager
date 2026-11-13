@@ -3977,6 +3977,39 @@ class ModManager:
         except gameconfig.ConfigError as exc:
             raise ModManagerError(str(exc)) from exc
 
+    # ------------------------------------------------------------ physics
+
+    def shipped_physics(self) -> dict[str, str]:
+        return gameconfig.shipped_physics(self.config_original())
+
+    def user_physics(self) -> dict[str, str]:
+        return gameconfig.user_physics(self.config_target())
+
+    def apply_physics(self, values: dict[str, str]) -> Path | None:
+        """Write the physics settings that differ from shipped into Game.ini."""
+        shipped = self.shipped_physics()
+
+        def same(k, v):
+            try:
+                return float(str(v)) == float(shipped.get(k, "nan"))
+            except ValueError:
+                return False
+        changed = {k: str(v).strip() for k, v in values.items() if not same(k, v)}
+        try:
+            if not changed:
+                self._staged_config(gameconfig.clear_user_physics(self.config_target()))
+                return None
+            return self._staged_config(
+                gameconfig.write_user_physics(changed, self.config_target()))
+        except gameconfig.ConfigError as exc:
+            raise ModManagerError(f"could not write the physics settings: {exc}") from exc
+
+    def restore_physics(self) -> bool:
+        try:
+            return self._staged_config(gameconfig.clear_user_physics(self.config_target()))
+        except gameconfig.ConfigError as exc:
+            raise ModManagerError(str(exc)) from exc
+
     def apply_mode(self, mode) -> list[str]:
         """Apply a `modes.Mode`: rules, then sliders, then camera.
 

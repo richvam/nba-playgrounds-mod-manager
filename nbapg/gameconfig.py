@@ -675,3 +675,154 @@ def clear_user_rules(path: Path | None = None) -> bool:
         return False
     _rewrite(target, lambda ini: [ini.drop_section(s, RULES_BANNER) for s in RULE_SECTIONS])
     return True
+
+
+
+# --------------------------------------------------------------------------
+# extended physics
+# --------------------------------------------------------------------------
+#
+# Ball, basket and character keys in the packaged `DefaultGame.ini` that the
+# slider tab does not reach. Only keys that change play are offered; socket
+# names, network-sync thresholds and animation blend times are left alone.
+
+PHYSICS_BANNER = (
+    "; Written by NBA Playgrounds Mod Manager (physics). Remove this section, "
+    "or use Restore in the app, to go back to the game's own physics."
+)
+BALL_SECTION = "/Script/NBAPlaygrounds.NBBall"
+BASKET_SECTION = "/Script/NBAPlaygrounds.NBBasket"
+CHARACTER_SECTION = "/Script/NBAPlaygrounds.NBCharacter"
+PHYSICS_SECTIONS = (BALL_SECTION, BASKET_SECTION, CHARACTER_SECTION)
+
+
+class Setting:
+    def __init__(self, key, section, group, label, low, high, unit="", note=""):
+        self.key, self.section, self.group, self.label = key, section, group, label
+        self.low, self.high, self.unit, self.note = low, high, unit, note
+
+
+def _b(key, label, low, high, unit="", note=""):
+    return Setting(key, BALL_SECTION, "Ball", label, low, high, unit, note)
+
+
+def _r(key, label, low, high, unit="", note=""):
+    return Setting(key, BASKET_SECTION, "Rim and backboard", label, low, high, unit, note)
+
+
+def _c(key, label, low, high, unit="", note=""):
+    return Setting(key, CHARACTER_SECTION, "Players", label, low, high, unit, note)
+
+
+PHYSICS = (
+    _b("InitialThrowInParabolaHeight", "Tip-off height", 50, 5000, "cm"),
+    _b("InitialThrowInFlyTime", "Tip-off flight time", 0.5, 10, "s"),
+    _b("MaxLinearVelocity", "Top ball speed", 300, 6000, "cm/s"),
+    _b("OkShotHoopRestitution", "Rim bounce on good shots", 0, 1.5, "",
+       "How lively the ball comes off the rim when a shot is going in."),
+    _b("NetRestitution", "Net bounce", 0, 1.5),
+    _b("MinRestitutionSpeed", "Rim bounce - slowest", 0, 2000, "cm/s"),
+    _b("MaxRestitutionSpeed", "Rim bounce - fastest", 0, 3000, "cm/s"),
+    _b("MaxOkShotSpeed", "Softest touch that still drops", 0, 2000, "cm/s",
+       "A shot arriving slower than this can still roll in."),
+    _b("MaxOkBankShotSpeed", "Bank shot - softest that drops", 0, 2000, "cm/s"),
+    _b("ReboundMinHeight", "Lowest rebound height", 0, 1000, "cm"),
+    _b("AfterDunkReboundForceScale", "Ball kick after a dunk", 0, 5, "x"),
+    _b("AfterDunkReboundMaxForce", "Ball kick after a dunk - cap", 0, 5000),
+    _b("AlleyOopAcceptDistance", "Alley-oop catch window", 0, 1000, "cm"),
+    _b("FailedPassTime", "Bad pass flight time", 0.1, 5, "s"),
+    _b("ValidGrabCandidateHorizontalDistance", "Loose ball grab reach", 0, 1000, "cm"),
+    _r("ScoreHoopRadius", "Scoring hoop radius", 5, 60, "cm",
+       "The ring a ball must pass through to count."),
+    _r("HoopRadius", "Rim radius", 5, 60, "cm"),
+    _r("CloseToHoopRadius", "Close-to-hoop area", 0, 1000, "cm"),
+    _r("BankShotHeightDispersion", "Bank shot scatter", 0, 100, "cm"),
+    _r("ReboundPullOffAreaRadius", "Rebound pull-off area", 0, 1000, "cm"),
+    _c("DunkMinDistance", "Dunk - closest start", 0, 2000, "cm"),
+    _c("DunkMaxDistance", "Dunk - farthest start", 0, 3000, "cm",
+       "Raise it for dunks from further out."),
+    _c("AlleyOopMaxDistance", "Alley-oop - farthest start", 0, 3000, "cm"),
+    _c("AlleyOopMinFlyTime", "Alley-oop - shortest flight", 0, 3, "s"),
+    _c("FingerRollAdjustDistance", "Finger roll reach", 0, 1000, "cm"),
+    _c("MaxBlockDistance", "Block reach", 0, 2000, "cm"),
+    _c("MaxGoalTendingAngle", "Goaltending angle", 0, 90, "deg"),
+    _c("MaxReboundVelocityFactor", "Rebound jump speed", 0, 3, "x"),
+    _c("DefaultYawSpeed", "Turn speed", 100, 5000, "deg/s"),
+    _c("ThrowInForceTime", "Inbound time limit", 0.5, 10, "s"),
+)
+PHYSICS_BY_KEY = {s.key: s for s in PHYSICS}
+
+
+def shipped_physics(original: bytes) -> dict[str, str]:
+    ini = IniFile.parse(original)
+    out = {}
+    for s in PHYSICS:
+        try:
+            value = ini.values(s.section).get(s.key)
+        except ConfigError:
+            value = None
+        if value is not None:
+            out[s.key] = value
+    return out
+
+
+def validate_physics(values: dict[str, str]) -> dict[str, str]:
+    clean = {}
+    for key, value in values.items():
+        s = PHYSICS_BY_KEY.get(key)
+        if s is None:
+            raise ConfigError(f"not a physics setting: {key}")
+        try:
+            number = float(str(value).strip())
+        except ValueError:
+            raise ConfigError(f"{s.label} must be a number, not {value!r}")
+        if not s.low <= number <= s.high:
+            raise ConfigError(f"{s.label} must be between {s.low} and {s.high}")
+        clean[key] = f"{number:g}"
+    return clean
+
+
+def user_physics(path: Path | None = None) -> dict[str, str]:
+    target = Path(path) if path else user_config_path()
+    try:
+        ini = IniFile.parse(target.read_bytes())
+    except OSError:
+        return {}
+    out = {}
+    for section in PHYSICS_SECTIONS:
+        try:
+            vals = ini.values(section)
+        except ConfigError:
+            continue
+        out.update({k: v for k, v in vals.items()
+                    if k in PHYSICS_BY_KEY and PHYSICS_BY_KEY[k].section == section})
+    return out
+
+
+def write_user_physics(values: dict[str, str], path: Path | None = None) -> Path:
+    clean = validate_physics(values)
+    target = Path(path) if path else user_config_path()
+
+    def edit(ini: IniFile):
+        for section in PHYSICS_SECTIONS:
+            ini.drop_section(section, PHYSICS_BANNER)
+        if not any(line.strip() for line in ini.lines):
+            ini.lines = []
+        for section in PHYSICS_SECTIONS:
+            keys = {k: v for k, v in clean.items() if PHYSICS_BY_KEY[k].section == section}
+            if keys:
+                ini.ensure_section(section, PHYSICS_BANNER)
+                ini.update(section, keys)
+        if ini.lines and ini.lines[-1].strip():
+            ini.lines.append("")
+
+    _rewrite(target, edit)
+    return target
+
+
+def clear_user_physics(path: Path | None = None) -> bool:
+    target = Path(path) if path else user_config_path()
+    if not target.is_file() or not user_physics(target):
+        return False
+    _rewrite(target, lambda ini: [ini.drop_section(s, PHYSICS_BANNER) for s in PHYSICS_SECTIONS])
+    return True

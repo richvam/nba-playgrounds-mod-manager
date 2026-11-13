@@ -38,6 +38,7 @@ from ui_campaign import CampaignTab
 from ui_camera import CameraPage
 from ui_rules import RulesPage
 from ui_tips import TipsPage
+from ui_physics import PhysicsPage
 from ui_modes import ModesPage
 from ui_home import HomeTab
 from ui_teams import TeamsTab
@@ -234,6 +235,8 @@ class App(tk.Tk):
         self.gameplay.add(self.rules_page, text="  Rules  ")
         self.modes_page = ModesPage(self.gameplay, self)
         self.gameplay.add(self.modes_page, text="  Modes  ")
+        self.physics_page = PhysicsPage(self.gameplay, self)
+        self.gameplay.add(self.physics_page, text="  Physics  ")
         self.tips_page = TipsPage(self.gameplay, self)
         self.gameplay.add(self.tips_page, text="  Loading tips  ")
         self.notebook.add(self.gameplay, text="  Gameplay  ")
@@ -378,6 +381,7 @@ class App(tk.Tk):
             self.camera_page.load()
             self.rules_page.load()
             self.tips_page.load()
+            self.physics_page.load()
         elif tab == "Campaign":
             self.audio_tab._stop()
             self.campaign_tab.load()
@@ -407,6 +411,7 @@ class App(tk.Tk):
             self.camera_page.invalidate()
             self.rules_page.invalidate()
             self.tips_page.invalidate()
+            self.physics_page.invalidate()
         keep = self.status_var.get()
         if self.modded_only.get():
             self._apply_filter()
