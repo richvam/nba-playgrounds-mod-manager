@@ -330,8 +330,12 @@ net bounce, how soft a shot can be and still drop, hoop and scoring radius,
 dunk and alley-oop distances, block reach, goaltending angle, turn speed and
 more. Like the match rules they go into your own `Game.ini` (only the ones
 that differ from shipped), are read when the game starts, are staged until
-Save, and travel in mod packs. Not yet seen in game: whether every key wins
-over the values stored in the ball and player assets.
+Save, and travel in mod packs. Checked in game (2026-11-13): with the tip-off
+raised from 350 to 2500 cm, the players waited at center court for a ball
+that never came down until the 12-second shot clock ran out - so these keys
+do reach the game. Big changes can break play like that; move in small steps.
+Each key's interaction with the matching slider (where one exists) has not
+been tested one by one.
 
 ### Loading tips
 
