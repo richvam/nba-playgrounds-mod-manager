@@ -879,7 +879,10 @@ class RosterTab(ttk.Frame):
                                      command=self._import_roster)
         self.btn_import.grid(row=3, column=1, sticky="ew", padx=2, pady=2)
         self.btn_add = ttk.Button(actions, text="Add player...", command=self._add_player)
-        self.btn_add.grid(row=4, column=0, columnspan=2, sticky="ew", padx=2, pady=2)
+        self.btn_add.grid(row=4, column=0, sticky="ew", padx=2, pady=2)
+        self.btn_ratings = ttk.Button(actions, text="Rating tools...",
+                                      command=self._rating_tools)
+        self.btn_ratings.grid(row=4, column=1, sticky="ew", padx=2, pady=2)
         actions.columnconfigure(0, weight=1)
         actions.columnconfigure(1, weight=1)
 
@@ -1723,6 +1726,13 @@ class RosterTab(ttk.Frame):
             self._reload_players(message)
 
         self.app.worker.submit(work, done, self.app.report_error)
+
+    def _rating_tools(self):
+        if self.app.manager is None:
+            return
+        from ui_ratings import RatingsWindow
+        RatingsWindow(self.winfo_toplevel(), self.app,
+                      on_change=lambda: self._reload_players())
 
     def _reload_players(self, status: str | None = None):
         """Re-read the roster after an edit, keeping the selection."""

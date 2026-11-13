@@ -3151,6 +3151,88 @@ class ModManager:
         self._invalidate_roster()
         return changed, skipped, errors
 
+    def apply_player_values(self, per_asset: dict[str, dict[str, float]]
+                            ) -> tuple[int, list[tuple[str, str]]]:
+        """Set different values on different players in one step.
+
+        Like apply-to-all, a field an alternate-team entry inherits rather
+        than stores is left to the entry it inherits from.
+        """
+        changed, errors = 0, []
+        for asset, values in per_asset.items():
+            try:
+                player = roster.parse_player(self.read_original(asset), asset)
+                usable = {k: v for k, v in values.items()
+                          if player is not None and k in player.by_name
+                          and player.by_name[k].editable}
+                if not usable:
+                    continue
+                merged = dict(self._current_edits(asset))
+                merged.update(usable)
+                if self.edit_player(asset, merged, identity=self._current_identity(asset),
+                                    apply=False) is not None:
+                    changed += 1
+            except Exception as exc:
+                errors.append((asset, str(exc)))
+        self.rebuild_mod_pak()
+        self._invalidate_roster()
+        return changed, errors
+
+    # ------------------------------------------------------- rating tools
+
+    def rating_tables(self):
+        """Card value -> gameplay value tables, read from the shipped roster."""
+        from . import ratings
+        if getattr(self, "_rating_tables", None) is None:
+            added = set(self.added_assets())
+            rows = [{k: f.value for k, f in self.player_original_fields(p.asset).items()}
+                    for p in self.players() if p.asset not in added]
+            self._rating_tables = ratings.build_tables(rows)
+        return self._rating_tables
+
+    def ratings_overview(self) -> list[dict]:
+        """Per player: card stats, overall and how many ratings are out of step."""
+        from . import ratings
+        tables = self.rating_tables()
+        out = []
+        for p in self.players():
+            resolved = self.player_fields(p.asset)
+            card = {k: resolved[k].value if k in resolved else None for k in ratings.CARD_KEYS}
+            # Only ratings this player stores can be changed, so only those
+            # count as out of step; inherited ones follow the default player.
+            stored = {k: f.value for k, f in resolved.items() if f.stored}
+            out.append({"asset": p.asset, "name": p.name, "team": p.team, "card": card,
+                        "overall": ratings.overall(card),
+                        "out_of_step": ratings.out_of_step({**stored, **card}, tables)})
+        return out
+
+    def sync_ratings(self, assets: list[str]) -> tuple[int, list[tuple[str, str]]]:
+        """Set each player's gameplay ratings from his card stats."""
+        from . import ratings
+        tables = self.rating_tables()
+        per = {}
+        for asset in assets:
+            fields = {k: f.value for k, f in self.player_fields(asset).items()}
+            per[asset] = ratings.synced_values(fields, tables)
+        return self.apply_player_values(per)
+
+    def randomize_ratings(self, assets: list[str], seed: int, spread: int = 2,
+                          sync: bool = True) -> tuple[int, list[tuple[str, str]]]:
+        """Nudge card stats at random (repeatable by seed), then sync gameplay."""
+        import random
+        from . import ratings
+        rng = random.Random(seed)
+        tables = self.rating_tables()
+        per = {}
+        for asset in sorted(assets):
+            fields = {k: f.value for k, f in self.player_fields(asset).items()}
+            card = ratings.randomised_card(fields, rng, spread)
+            values = dict(card)
+            if sync:
+                values.update(ratings.synced_values(card, tables))
+            per[asset] = values
+        return self.apply_player_values(per)
+
     def _current_edits(self, asset: str) -> dict:
         record = self._mods.get(asset)
         return dict(record.edits) if record and record.kind == ROSTER else {}

@@ -244,6 +244,25 @@ has already played, because the game crashes at the title screen when a
 played player is missing. Profiles live in
 `%LOCALAPPDATA%\NBAPlaygroundsModManager\profiles`, with each file stored once.
 
+### Rating tools
+
+**Rating tools...** on the Roster tab opens a sortable table of every player
+with his card stats and an overall rating (the card average x10).
+
+The game keeps a player's 0-10 card stats and his gameplay ratings in step by
+fixed tables (card DNK 7 means DunkStat and AlleyOopStat 85; SPD sets the four
+run speeds; STM sets stamina recovery), but editing a card does not move the
+gameplay side. The tables here are read from the shipped roster - 96-100% of
+players follow them. **Out of step** counts the ratings that no longer match
+the card; **Sync** puts them back. 2PT and the stamina costs follow no rule in
+the shipped data and are left alone. Ratings a player inherits from the
+default player rather than stores cannot be changed, so they are not counted.
+
+**Randomise selected...** moves each card stat up or down by up to N points
+(kept within 1-10) with a seed, so a shuffle can be repeated, and syncs the
+gameplay ratings to match. Checked in game (2026-11-12): a randomised card
+showed its new numbers in the team picker.
+
 ### Teams
 
 The **Teams** tab lists every team with its player count. For the selected
