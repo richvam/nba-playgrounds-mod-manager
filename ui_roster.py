@@ -1504,6 +1504,18 @@ class RosterTab(ttk.Frame):
     def _unlock_all(self):
         if self.app.manager is None:
             return
+        # Seen in game 2026-11-13: a save with entries added this way opened on
+        # the licence screen, i.e. the game treated it as unreadable. Until the
+        # save checksum is understood, do not write such saves.
+        messagebox.showwarning(
+            "Unlock all players",
+            "Unlocking is switched off for now.\n\n"
+            "In a test, the game would not load a save that this button had "
+            "changed: it opened on the licence agreement as if starting fresh, "
+            "which risks replacing your progress. Earlier testing found the game "
+            "adds new players to the save by itself; when exactly is not yet "
+            "confirmed.")
+        return
         try:
             locked = self.app.manager.locked_players()
         except Exception as exc:

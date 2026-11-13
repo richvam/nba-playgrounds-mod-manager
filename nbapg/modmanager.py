@@ -2024,6 +2024,43 @@ class ModManager:
         scored.sort()
         return [asset for _, asset in scored[:limit]]
 
+    def import_pg2_batch(self, archive, players: list,
+                         progress: Callable[[int, int, str], bool | None] | None = None
+                         ) -> tuple[list[ModRecord], list[tuple[str, str]]]:
+        """Import several PG2 players with the single-import defaults.
+
+        Each gets the PG1 head closest to his skin tone, his own head mesh and
+        face when PG2 ships one (name and stats only when it does not), his
+        PG2 stats, and a kit chosen as for a single import. The pak is built
+        once at the end. Returns (records, [(name, error)]).
+        """
+        from . import pg2port
+        done: list[ModRecord] = []
+        errors: list[tuple[str, str]] = []
+        neutral = (0.35, 0.22, 0.16)        # a mid tone, for players without a face
+        for i, player in enumerate(players):
+            if progress is not None and progress(i, len(players), player.name) is False:
+                break
+            try:
+                tone = neutral
+                if player.textures:
+                    tone = pg2port.load_face(archive, player, size=256).skin_linear()
+                heads = self.suggest_pg2_head(tone)
+                if not heads:
+                    raise ModManagerError("no PG1 head to start from")
+                own = bool(player.head_mesh)
+                done.append(self.import_pg2_player(
+                    archive, player, head_asset=heads[0], port_textures=own,
+                    port_mesh=own, face_route="own" if own else "repaint", apply=False))
+                self._players = None
+            except Exception as exc:          # one bad player must not stop the rest
+                errors.append((player.name, str(exc)))
+        if done:
+            self.rebuild_mod_pak()
+        if progress is not None:
+            progress(len(players), len(players), "")
+        return done, errors
+
     def head_users(self, head_asset: str) -> list[str]:
         """Names of roster players whose blueprint wears this head."""
         soft = appearance.soft_path(head_asset)

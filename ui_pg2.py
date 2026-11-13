@@ -78,7 +78,8 @@ class PG2Tab(ttk.Frame):
         self.new_only = tk.BooleanVar(value=True)
         ttk.Checkbutton(filt, text="New to PG1 only", variable=self.new_only,
                         command=self._fill_list).pack(side="left")
-        self.listbox = tk.Listbox(left, width=36, height=24, exportselection=False)
+        self.listbox = tk.Listbox(left, width=36, height=24, exportselection=False,
+                                  selectmode="extended")
         self.listbox.pack(fill="y", expand=True, pady=(4, 0))
         self.listbox.bind("<<ListboxSelect>>", lambda _e: self._on_select())
         self.count_label = ttk.Label(left, text="", foreground=QUIET_COLOUR)
@@ -167,8 +168,16 @@ class PG2Tab(ttk.Frame):
             variable=self.port_mesh)
         self.mesh_box.pack(anchor="w")
 
-        self.import_btn = ttk.Button(right, text="Import into PG1 roster", command=self._import)
-        self.import_btn.pack(anchor="w", pady=(4, 8))
+        buttons = ttk.Frame(right)
+        buttons.pack(anchor="w", pady=(4, 8))
+        self.import_btn = ttk.Button(buttons, text="Import into PG1 roster",
+                                     command=self._import)
+        self.import_btn.pack(side="left")
+        self.batch_btn = ttk.Button(buttons, text="Import all selected...",
+                                    command=self._import_batch)
+        self.batch_btn.pack(side="left", padx=6)
+        ttk.Label(buttons, foreground=QUIET_COLOUR,
+                  text="Ctrl- or Shift-click to pick several").pack(side="left")
         ttk.Label(right, text=LIMITATIONS, foreground=QUIET_COLOUR, justify="left").pack(anchor="w")
 
     # ----------------------------------------------------------- loading
@@ -362,6 +371,59 @@ class PG2Tab(ttk.Frame):
         self.app.worker.submit(work, done, self.app.report_error)
 
     # ----------------------------------------------------------- import
+
+    def _import_batch(self) -> None:
+        picked = [self.shown[i] for i in self.listbox.curselection()]
+        picked = [p for p in picked if not p.in_pg1]
+        if self.archive is None or not picked:
+            messagebox.showinfo("PG2 Import", "Select players that are not in PG1 yet "
+                                              "(Ctrl- or Shift-click for several).")
+            return
+        faces = sum(1 for p in picked if p.head_mesh)
+        if not messagebox.askyesno(
+                "PG2 Import",
+                f"Import {len(picked)} player(s)?\n\n"
+                f"{faces} get their own PG2 head and face; the rest name and stats "
+                "only. Each gets the PG1 head closest to his skin tone and the same "
+                "defaults as a single import. Each adds roughly 15 MB to the mod pak, "
+                "and this can take a while. Save to play them."):
+            return
+        manager, archive = self.app.manager, self.archive
+        self.batch_btn.state(["disabled"])
+        self.import_btn.state(["disabled"])
+        self.app.progress.configure(value=0, maximum=100)
+
+        def progress(i, total, name):
+            self.app.worker.post(self.app._batch_progress, "Importing", i, total)
+            if name:
+                self.app.worker.post(self.app.set_status,
+                                     f"Importing {name} ({i + 1} of {total})...")
+
+        def done(result):
+            records, errors = result
+            self.batch_btn.state(["!disabled"])
+            self.import_btn.state(["!disabled"])
+            self.app.progress.configure(value=0)
+            for p in picked:
+                if p.name not in {n for n, _ in errors}:
+                    p.in_pg1 = True
+            self._fill_list()
+            roster_tab = getattr(self.app, "roster_tab", None)
+            if roster_tab is not None and hasattr(roster_tab, "invalidate"):
+                roster_tab.invalidate()
+            self.app.refresh_mod_state()
+            self.app.set_status(f"Imported {len(records)} PG2 player(s). Save to play them.")
+            if errors:
+                messagebox.showwarning("PG2 Import", "Not imported:\n" + "\n".join(
+                    f"{n}: {e}" for n, e in errors[:12]))
+
+        def failed(exc, *rest):
+            self.batch_btn.state(["!disabled"])
+            self.import_btn.state(["!disabled"])
+            self.app.report_error(exc, *rest)
+
+        self.app.worker.submit(lambda: manager.import_pg2_batch(archive, picked, progress),
+                               done, failed)
 
     def _import(self) -> None:
         player = self._selected()

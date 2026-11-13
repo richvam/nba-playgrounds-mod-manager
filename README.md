@@ -271,6 +271,22 @@ has already played, because the game crashes at the title screen when a
 played player is missing. Profiles live in
 `%LOCALAPPDATA%\NBAPlaygroundsModManager\profiles`, with each file stored once.
 
+### Batch PG2 import
+
+On the **PG2 Import** tab, Ctrl- or Shift-click several players and press
+**Import all selected...** to bring them in one run: each gets the PG1 head
+closest to his skin tone, his own PG2 head and face when PG2 ships one (name
+and stats only when it does not), his PG2 stats, and the usual kit - the same
+defaults as a single import - and the pak is built once at the end. Each adds
+roughly 15 MB to the mod pak. Checked (2026-11-13): three players imported in
+one run; in game they were on the roster data but did not appear in their
+team's list, because new players start locked in your save.
+
+**Unlock all players is switched off.** In the same test, a save with players
+unlocked by this app opened on the game's licence screen, as if it could not be
+read - accepting that screen would likely start a new save. Until the save's
+checksum is understood, the button only explains this.
+
 ### Rating tools
 
 **Rating tools...** on the Roster tab opens a sortable table of every player
