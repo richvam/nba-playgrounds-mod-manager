@@ -280,6 +280,17 @@ and stats only when it does not), his PG2 stats, and the usual kit - the same
 defaults as a single import - and the pak is built once at the end. Each adds
 roughly 15 MB to the mod pak.
 
+**Jersey numbers.** PG2 stores no number in a player's data, only in his
+shirt artwork, so `nbapg/pg2_numbers.py` lists the number each PG2-only player
+wore for the team PG2 dresses him in (125 of 128; the three influencer players
+are left out). Both imports use it: the batch fills it in automatically, and
+the single import pre-fills its number box. The number is painted onto the
+borrowed team-mate kit; kits whose numbers cannot be read reliably (some older
+templates, such as the early-80s 76ers) are skipped in favour of one that
+re-letters cleanly, so a player can end up in a newer-style kit of his team.
+Kits are only borrowed from players you have not edited. Checked in game
+(2026-11-13): Kevin Garnett in Minnesota #21, Moses Malone in Phila #2.
+
 New players start locked. To unlock them, start the game and press **Q (Check
 Add-ons)** on the main menu: the game adds every new player to your save
 itself ("Additional content has been refreshed"). Checked in game

@@ -318,6 +318,8 @@ class PG2Tab(ttk.Frame):
             self.port_mesh.set(bool(player.head_mesh))
             self.mesh_box.state(["!disabled"] if player.head_mesh else ["disabled"])
             self._face = face
+            from nbapg import pg2_numbers
+            self.jersey_var.set(pg2_numbers.number_for(player.name))
             if face is not None:
                 self._show(self.pg2_pic, pg2port.preview(face, PREVIEW), "PG2 face (synthesised colour)")
                 self._suggest_head()

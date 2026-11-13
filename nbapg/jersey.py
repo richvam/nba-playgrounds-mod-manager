@@ -726,6 +726,14 @@ def renumber(kit: KitArt, bare: KitArt, number: str, library: dict,
     if not number.isdigit() or not 1 <= len(number) <= 2:
         raise JerseyError("a jersey number is one or two digits")
     numbers = (kit.lines or layout(kit, bare))["numbers"]
+    # A front and a back number, each a modest box on the sheet. Anything else
+    # means the lettering was misread (seen on an older 76ers template, where
+    # most of the sheet was taken for the number and a giant digit painted).
+    height, width = kit.maps["D"].shape[:2]
+    if len(numbers) != 2 or any(
+            (g.box[3] - g.box[1]) > 0.3 * height or (g.box[2] - g.box[0]) > 0.35 * width
+            for g in numbers):
+        raise JerseyError("the numbers on this kit could not be found reliably")
     original = kit.copy()
     for side, group in enumerate(numbers):
         slots = _cell_slots(group, len(number))

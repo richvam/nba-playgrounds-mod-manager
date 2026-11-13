@@ -68,6 +68,11 @@ def main() -> int:
         listing = rosteradd.read_roster_list(mm.read_effective(rosteradd.DEFAULT_CONTENT_ASSET))
         check("and in the roster list", all(listing.has(rosteradd.package_path_of(r.asset))
                                             for r in records))
+        from nbapg import pg2_numbers
+        numbered = [r for r, p in zip(records, picked) if pg2_numbers.number_for(p.name)]
+        check("players on the number list get their own numbered jersey",
+              all(r.added.get("pg2", {}).get("own_jersey") for r in numbered),
+              str([r.added.get("pg2", {}).get("own_jersey") for r in numbered]))
         own = [r for r in records if r.added.get("pg2", {}).get("own_head")]
         check("players with a PG2 head got their own", len(own) == len(with_head))
         check("one pak for the whole batch", pak_path.is_file()

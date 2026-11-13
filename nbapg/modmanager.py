@@ -2049,9 +2049,11 @@ class ModManager:
                 if not heads:
                     raise ModManagerError("no PG1 head to start from")
                 own = bool(player.head_mesh)
+                from . import pg2_numbers
                 done.append(self.import_pg2_player(
                     archive, player, head_asset=heads[0], port_textures=own,
-                    port_mesh=own, face_route="own" if own else "repaint", apply=False))
+                    port_mesh=own, face_route="own" if own else "repaint", apply=False,
+                    jersey_number=pg2_numbers.number_for(player.name)))
                 self._players = None
             except Exception as exc:          # one bad player must not stop the rest
                 errors.append((player.name, str(exc)))
@@ -2217,7 +2219,7 @@ class ModManager:
 
     def pg2_team_outfit(self, team: str, size: str = "", frame: str = "",
                         kit_hint: str = "", source_asset: str = "",
-                        prefer: set | None = None) -> dict:
+                        prefer: set | None = None, number: str = "") -> dict:
         """The outfit an imported player should wear, borrowed from a PG1 player.
 
         PG1 dresses a player through his blueprint: the outfit mesh (which must
@@ -2263,6 +2265,17 @@ class ModManager:
             return {}
         scored.sort(key=lambda s: (s[0], s[1]))
         _, _, p, look, outfit_part = scored[0]
+        if number and not source_asset:
+            # The new number is painted onto the borrowed kit, which only works
+            # where the kit's own numbers can be read: try it in memory and
+            # take the best-ranked kit that re-letters cleanly.
+            for entry in scored:
+                try:
+                    self.own_jersey_art(entry[2].asset, number=number)
+                except Exception:
+                    continue
+                _, _, p, look, outfit_part = entry
+                break
         editor = roster.PlayerEditor(self.read_effective(p.asset), p.asset)
         models = {}
         for struct_key in appearance.OUTFIT_STRUCTS:
@@ -2375,7 +2388,8 @@ class ModManager:
                     except Exception:
                         pass
         kit_source = self.pg2_team_outfit(team, size, frame, kit,
-                                          source_asset=outfit_source, prefer=prefer)
+                                          source_asset=outfit_source, prefer=prefer,
+                                          number=jersey_number)
         notes: list[str] = []
         if kit_source:
             outfit = kit_source["outfit"]
