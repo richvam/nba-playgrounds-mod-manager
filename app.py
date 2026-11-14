@@ -244,8 +244,11 @@ class App(tk.Tk):
         self.campaign_tab = CampaignTab(self.notebook, self)
         self.notebook.add(self.campaign_tab, text="  Campaign  ")
 
-        self.pg2_tab = PG2Tab(self.notebook, self)
-        self.notebook.add(self.pg2_tab, text="  PG2 Import  ")
+        from nbapg import features
+        self.pg2_tab = None
+        if features.PG2_IMPORT:
+            self.pg2_tab = PG2Tab(self.notebook, self)
+            self.notebook.add(self.pg2_tab, text="  PG2 Import  ")
         self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
 
         # --- left: filters + table
@@ -385,7 +388,7 @@ class App(tk.Tk):
         elif tab == "Campaign":
             self.audio_tab._stop()
             self.campaign_tab.load()
-        elif tab == "PG2 Import":
+        elif tab == "PG2 Import" and self.pg2_tab is not None:
             self.audio_tab._stop()
             self.pg2_tab.load()
         elif tab == "Audio":

@@ -267,6 +267,8 @@ def preview(mm, pack: Pack) -> list[tuple[Entry, str, bool]]:
                 rows.append((e, "already added here - skipped", False))
             elif index in taken:
                 rows.append((e, f"slot {index:03d} is taken here - skipped", False))
+            elif e.kind == PG2 and not _pg2_enabled():
+                rows.append((e, "PG2 import is switched off in this version - skipped", False))
             elif e.kind == PG2:
                 if pg2_ok is None:
                     from . import pg2
@@ -526,6 +528,11 @@ def _install_added(mm, d: dict, extract) -> None:
                        animations=d.get("animations") or None)
     for art in d.get("art", []):
         mm.import_image(art["asset"], extract(art["file"]), apply=False)
+
+
+def _pg2_enabled() -> bool:
+    from . import features
+    return features.PG2_IMPORT
 
 
 def _install_pg2(mm, d: dict) -> None:

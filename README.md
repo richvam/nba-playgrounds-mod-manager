@@ -273,6 +273,13 @@ played player is missing. Profiles live in
 
 ### Batch PG2 import
 
+> **Switched off for now (2026-11-14).** PG2 import is hidden while the
+> imports are curated: kits, numbers, skin tone and card art still come out
+> wrong for some players. The code is kept; set `PG2_IMPORT = True` in
+> `nbapg/features.py` to bring the tab back. Players you already imported stay
+> installed, and mod packs skip PG2 players until it returns.
+
+
 On the **PG2 Import** tab, Ctrl- or Shift-click several players and press
 **Import all selected...** to bring them in one run: each gets the PG1 head
 closest to his skin tone, his own PG2 head and face when PG2 ships one (name
@@ -447,6 +454,13 @@ the sliders or camera as they are. Game time and target score are picked in
 the game's own Match Options.
 
 ### PG2 Import
+
+> **Switched off for now (2026-11-14).** PG2 import is hidden while the
+> imports are curated: kits, numbers, skin tone and card art still come out
+> wrong for some players. The code is kept; set `PG2_IMPORT = True` in
+> `nbapg/features.py` to bring the tab back. Players you already imported stay
+> installed, and mod packs skip PG2 players until it returns.
+
 
 > **Requires your own copy of NBA Playgrounds 2** (Steam), installed on the same
 > PC. The mod manager ships no PG2 content: everything is read from your PG2
