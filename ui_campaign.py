@@ -75,12 +75,12 @@ class CampaignTab(ttk.Frame):
         top = ttk.LabelFrame(self, text="Campaign", padding=6)
         top.pack(fill="x")
 
-        row1 = ttk.Frame(top)
-        row1.pack(fill="x")
         ttk.Label(
-            row1,
+            top,
             text="Rewrite who you face, how hard they play, and what each round asks of you.",
-            foreground=QUIET_COLOUR).pack(side="left")
+            foreground=QUIET_COLOUR).pack(anchor="w")
+        row1 = ttk.Frame(top)
+        row1.pack(fill="x", pady=(4, 0))
 
         self.btn_apply = ttk.Button(row1, text="Apply to Game", command=self._apply)
         self.btn_apply.pack(side="right")
@@ -101,7 +101,7 @@ class CampaignTab(ttk.Frame):
         self.btn_generate = ttk.Button(row1, text="Generate...",
                                        command=self._generate_bracket)
         self.btn_generate.pack(side="right", padx=6)
-        self.btn_progress = ttk.Button(row1, text="Tournament progress...",
+        self.btn_progress = ttk.Button(row1, text="Progress...",
                                        command=self._progress_window)
         self.btn_progress.pack(side="right")
 

@@ -157,7 +157,7 @@ its preview picture stayed New York's.
 
 #### Tournament progress in your save
 
-**Tournament progress...** on the Campaign tab lists each tournament's state
+**Progress...** on the Campaign tab lists each tournament's state
 from your save - challenges done (the map's "2/4"), finished, rounds played -
 and can **Reset** tournaments (playable from the first round again, rewards
 winnable again) or **Complete** them (every round won with its challenge).
