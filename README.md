@@ -509,6 +509,21 @@ About 40 PG1 stars have their own dunks, jump shots, dribbles, passes, finger
 rolls, blocks or rebounds. The Roster tab's **Signature animations** box gives
 any player any star's set per action, or puts them back on the shipped set.
 
+**Pick moves...** beside it builds one action's set move by move. The left list
+is the player's set now; the right list is every distinct move in the game,
+with when it is picked (direction, side of the hoop, distance band) and who
+plays it. Add moves, remove them, switch them on or off, reorder them and set
+their weight (how often one is picked among the moves that fit a situation).
+Each move is copied whole, with all its conditions; only its on/off flag and
+weight can be changed. The stock set already carries about 45 signature
+moves switched off - Pippen's and Shaq's dunks, Nowitzki's and
+Bird's jumpers, Iverson's and Maravich's dribbles, Magic's passes and more are
+in every player's set - so switching one on is all it takes to share it. **Shipped set**
+puts the player back. Picked sets travel in mod packs. Checked in game
+(2026-11-26): Al Horford with a picked 67-move dunk set (ten stock moves
+removed, Pippen's dunk switched on at weight 100) loaded and played an
+Exhibition match. Which dunk the game then chose was not watched for.
+
 ## Requirements
 
 - Windows

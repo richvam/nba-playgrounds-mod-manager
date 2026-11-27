@@ -274,6 +274,7 @@ class ModManager:
         self._lowercase_assets: dict[str, str] | None = None
         self._mesh_cache: tuple[tuple[str, bool], mesh.MeshAsset] | None = None
         self._anim_index: dict[str, list[str]] | None = None
+        self._move_cache: dict | None = None
         self._save: savegame.SaveFile | None = None
         self._sliders: dict[str, float] = {}
         self._campaign: dict[str, dict] = {}
@@ -1559,17 +1560,141 @@ class ModManager:
         player = roster.parse_player(self.read_original(DEFAULT_PLAYER_ASSET))
         return [p.name for p in player.properties] if player is not None else []
 
-    def _graft_animations(self, data: bytes, asset: str, sets: dict[str, str]) -> bytes:
-        """Copy each action's array from its source player into `data`."""
+    def _graft_animations(self, data: bytes, asset: str, sets: dict) -> bytes:
+        """Give `data` each action's set.
+
+        A set is either a source player's asset (his whole array is copied) or
+        a list of picked moves, `{"from": asset, "index": n, "disabled":
+        bool|None, "weight": int|None}`, built into a new array.
+        """
         sources = {}
+        picked = {}
         for action, source in sets.items():
+            if isinstance(source, list):
+                picked[action] = source
+                continue
             sources[action] = self.read_original(source)
             self._check_montages(sources[action], action, source)
+        order = self._default_property_order()
         try:
-            return animations.copy_sets(data, sources, self._default_property_order(),
-                                        asset)
-        except animations.AnimationError as exc:
-            raise ModManagerError(str(exc)) from exc
+            if sources:
+                data = animations.copy_sets(data, sources, order, asset)
+            for action, moves in picked.items():
+                cache: dict[str, bytes] = {}
+                picks = []
+                for move in moves:
+                    src = str(move.get("from") or DEFAULT_PLAYER_ASSET)
+                    if src not in cache:
+                        cache[src] = self.read_original(src)
+                        self._check_montages(cache[src], action, src)
+                    picks.append((cache[src], int(move["index"]), move.get("disabled"),
+                                  move.get("weight")))
+                data = animations.build_set(data, action, picks, order, asset)
+            return data
+        except (animations.AnimationError, KeyError, TypeError, ValueError) as exc:
+            raise ModManagerError(f"could not build the animation set: {exc}") from exc
+
+    def animation_moves(self, asset: str, action: str) -> list[dict]:
+        """The moves `asset` plays for `action` now, as move-set entries.
+
+        Each entry is a pick (`from`, `index`, `disabled`, `weight`) plus the
+        move's `label`, so the editor can show it and hand the list straight
+        back to `set_animation_moves`.
+        """
+        current = self.player_animations(asset).get(action)
+        record = self._mods.get(asset)
+        stored = record.animations.get(action) if record is not None else None
+        if isinstance(stored, list):
+            out = []
+            for move in stored:
+                src = move.get("from") or DEFAULT_PLAYER_ASSET
+                info = self._move_info(src, action, int(move["index"]))
+                out.append({**move, "from": src, "label": info.label if info else "?",
+                            "situation": info.situation if info else "",
+                            "disabled": move.get("disabled") if move.get("disabled") is not None
+                            else (info.disabled if info else False),
+                            "weight": move.get("weight") if move.get("weight") is not None
+                            else (info.weight if info else None)})
+            return out
+        src = (current if current and current != "own"
+               else asset if current == "own" else DEFAULT_PLAYER_ASSET)
+        return [{"from": src, "index": m.index, "disabled": m.disabled, "weight": m.weight,
+                 "label": m.label, "situation": m.situation}
+                for m in self._moves_of(src, action)]
+
+    def _moves_of(self, asset: str, action: str) -> list:
+        key = (asset, action)
+        if self._move_cache is None:
+            self._move_cache = {}
+        if key not in self._move_cache:
+            try:
+                self._move_cache[key] = animations.list_moves(self.read_original(asset),
+                                                              action, asset)
+            except animations.AnimationError:
+                self._move_cache[key] = []
+        return self._move_cache[key]
+
+    def _move_info(self, asset: str, action: str, index: int):
+        moves = self._moves_of(asset, action)
+        return moves[index] if 0 <= index < len(moves) else None
+
+    def move_pool(self, action: str) -> list[dict]:
+        """Every distinct move for `action` in the shipped game, stock first.
+
+        Each is a pick (`from`, `index`) with its `label`, whether the stock
+        set has it switched off, and `owners`: the players whose own set plays
+        it when the stock set does not ("" entries never appear). A move
+        several sets share is listed once.
+        """
+        by_key: dict[str, dict] = {}
+        out = []
+        owners = [(DEFAULT_PLAYER_ASSET, "")] + [
+            (e.asset, e.name) for e in self.animation_sources(action)]
+        for asset, owner in owners:
+            for move in self._moves_of(asset, action):
+                entry = by_key.get(move.key)
+                if entry is None:
+                    entry = by_key[move.key] = {
+                        "from": asset, "index": move.index, "label": move.label,
+                        "situation": move.situation,
+                        "stock": not owner and not move.disabled, "owners": [],
+                        "weight": move.weight}
+                    out.append(entry)
+                if owner and not move.disabled and not entry["stock"] \
+                        and owner not in entry["owners"]:
+                    entry["owners"].append(owner)
+        return out
+
+    def set_animation_moves(self, target_asset: str, action: str, moves: list[dict] | None,
+                            apply: bool = True) -> ModRecord | None:
+        """Give `target_asset` a move-by-move set for `action` (None: his shipped set)."""
+        if action not in animations.ACTIONS:
+            raise ModManagerError(f"unknown animation action {action}")
+        clean = None
+        if moves is not None:
+            if not moves:
+                raise ModManagerError("a move set needs at least one move")
+            clean = []
+            for move in moves:
+                src = str(move.get("from") or DEFAULT_PLAYER_ASSET)
+                index = int(move["index"])
+                info = self._move_info(src, action, index)
+                if info is None:
+                    raise ModManagerError(f"{src.rsplit('/', 1)[-1]} has no {action} move {index}")
+                entry = {"from": src, "index": index}
+                if move.get("disabled") is not None and bool(move["disabled"]) != info.disabled:
+                    entry["disabled"] = bool(move["disabled"])
+                if move.get("weight") is not None and info.weight is not None \
+                        and int(move["weight"]) != info.weight:
+                    entry["weight"] = max(0, int(move["weight"]))
+                clean.append(entry)
+            # Exactly the set he ships with is no edit at all.
+            own = action in animations.overridden_actions(self.read_original(target_asset))
+            shipped = target_asset if own else DEFAULT_PLAYER_ASSET
+            if clean == [{"from": shipped, "index": i}
+                         for i in range(len(self._moves_of(shipped, action)))]:
+                clean = None
+        return self._store_animation_sets(target_asset, {action: clean}, apply)
 
     def _check_montages(self, data: bytes, action: str, source: str) -> None:
         """Refuse a set that names a montage the paks do not have (case-blind)."""
@@ -1603,14 +1728,19 @@ class ModManager:
     def player_animations(self, asset: str) -> dict[str, str]:
         """action -> where the player's set comes from.
 
-        The source player's asset for a copied set, "own" for a set his
-        shipped blueprint stores itself, "" for the stock `_Default` set.
+        The source player's asset for a copied set, "picked" for a set built
+        move by move, "own" for a set his shipped blueprint stores itself, ""
+        for the stock `_Default` set.
         """
         record = self._mods.get(asset)
         copied = dict(record.animations) if record is not None else {}
         own = set(animations.overridden_actions(self.read_original(asset)))
-        return {action: copied.get(action) or ("own" if action in own else "")
-                for action in animations.ACTIONS}
+        out = {}
+        for action in animations.ACTIONS:
+            value = copied.get(action)
+            out[action] = ("picked" if isinstance(value, list) else value) \
+                or ("own" if action in own else "")
+        return out
 
     def copy_animation_set(self, target_asset: str, source_asset: str | None,
                            actions: list[str], apply: bool = True) -> ModRecord | None:
@@ -1631,22 +1761,32 @@ class ModManager:
                 if action not in have:
                     raise ModManagerError(
                         f"{source_asset.rsplit('/', 1)[-1]} has no {action} set of his own")
+        return self._store_animation_sets(
+            target_asset, {a: (source_asset or None) for a in actions}, apply)
+
+    def _store_animation_sets(self, target_asset: str, changes: dict,
+                              apply: bool = True) -> ModRecord | None:
+        """Record `changes` (action -> source asset, move list, or None for the
+        shipped set) on the player and rebuild his blueprint."""
         existing = self._mods.get(target_asset)
         sets = dict(existing.animations) if existing is not None else {}
-        for action in actions:
-            if source_asset:
-                sets[action] = source_asset
+        for action, value in changes.items():
+            if value:
+                sets[action] = value
             else:
                 sets.pop(action, None)
+        put = {a: v for a, v in changes.items() if v}
+        drop = [a for a, v in changes.items() if not v]
 
         if existing is not None and existing.is_added:
             # Part of who the added player is: baseline and current file both,
             # as with his jersey, so reverting his attributes keeps them.
             def regraft(data: bytes) -> bytes:
-                if source_asset:
-                    return self._graft_animations(
-                        data, target_asset, {a: source_asset for a in actions})
-                return animations.remove_sets(data, actions, target_asset)
+                if drop:
+                    data = animations.remove_sets(data, drop, target_asset)
+                if put:
+                    data = self._graft_animations(data, target_asset, put)
+                return data
             current = regraft(self.read_effective(target_asset))
             base = regraft(self.read_original(target_asset))
             self._added_base_file(target_asset).write_bytes(base)
