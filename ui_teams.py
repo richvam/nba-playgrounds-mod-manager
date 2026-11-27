@@ -34,12 +34,15 @@ class TeamsTab(ttk.Frame):
 
         left = ttk.Frame(self)
         left.pack(side="left", fill="y")
-        self.tree = ttk.Treeview(left, columns=("name", "players"), show="headings",
+        self.tree = ttk.Treeview(left, columns=("name", "players"), show="tree headings",
                                  height=24, selectmode="browse")
+        # Column #0 holds each team's logo, read from the game's own paks.
+        self.tree.column("#0", width=48, stretch=False, anchor="center")
+        self._icons: dict[str, object] = {}
         self.tree.heading("name", text="Team")
         self.tree.heading("players", text="Players")
         self.tree.column("name", width=220)
-        self.tree.column("players", width=60, anchor="e")
+        self.tree.column("players", width=80, anchor="e")
         self.tree.tag_configure("renamed", foreground=CHANGED)
         self.tree.pack(fill="y", expand=True)
         self.tree.bind("<<TreeviewSelect>>", lambda e: self._show())
@@ -129,8 +132,25 @@ class TeamsTab(ttk.Frame):
             elif self.teams:
                 self.tree.selection_set(self.teams[0][0])
             self._show()
+            self._load_icons([row[0] for row in self.teams])
 
         self.app.worker.submit(work, done, self.app.report_error)
+
+    def _load_icons(self, teams: list[str]) -> None:
+        manager = self.app.manager
+        size = max(24, ui_theme.row_height(self) - 6)
+
+        def work():
+            return {t: manager.team_icon(t, (size, size)) for t in teams}
+
+        def done(icons):
+            from PIL import ImageTk
+            for team, img in icons.items():
+                if img is not None and self.tree.exists(team):
+                    self._icons[team] = ImageTk.PhotoImage(img)
+                    self.tree.item(team, image=self._icons[team])
+
+        self.app.worker.submit(work, done, lambda *_: None)
 
     def _team(self) -> str:
         sel = self.tree.selection()

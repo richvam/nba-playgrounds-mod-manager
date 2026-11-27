@@ -178,6 +178,16 @@ class CampaignTab(ttk.Frame):
             self.field_labels[f"opponent{slot}"] = label
             row += 1
 
+        # The two opponents' cards, read from the game's own paks.
+        cards = ttk.Frame(form)
+        cards.grid(row=row, column=1, sticky="w", pady=(4, 2))
+        self.opponent_cards = [ttk.Label(cards) for _ in range(campaign.OPPONENTS_PER_ROUND)]
+        for label in self.opponent_cards:
+            label.pack(side="left", padx=(0, 8))
+        self._opponent_photos: list = [None] * campaign.OPPONENTS_PER_ROUND
+        self._opponents_shown: list[str] = [""] * campaign.OPPONENTS_PER_ROUND
+        row += 1
+
         # --- round rules
         ttk.Label(form, text="Round", font=("Segoe UI", 9, "bold")).grid(
             row=row, column=0, columnspan=2, sticky="w", pady=(10, 2))
@@ -529,6 +539,7 @@ class CampaignTab(ttk.Frame):
             opponents = self._value_of(tournament, round_, campaign.OPPONENTS_ARRAY)
             for slot, var in enumerate(self.opponent_vars):
                 var.set(self._label_for(opponents[slot]) if slot < len(opponents) else "")
+                self._show_opponent_card(slot, opponents[slot] if slot < len(opponents) else "")
             self._filter_players()
 
             for name, _, _ in ROUND_FIELDS:
@@ -589,6 +600,26 @@ class CampaignTab(ttk.Frame):
         chosen = [self.label_to_class.get(var.get(), "") or round_.opponents[i]
                   for i, var in enumerate(self.opponent_vars)]
         self._record(campaign.OPPONENTS_ARRAY, chosen, tournament_level=False)
+        self._show_opponent_card(slot, chosen[slot])
+
+    def _show_opponent_card(self, slot: int, class_name: str) -> None:
+        manager = self.app.manager
+        if manager is None or self._opponents_shown[slot] == class_name:
+            return
+        self._opponents_shown[slot] = class_name
+        stem = class_name.removesuffix("_C")
+        asset = next((p.asset for p in self.players if p.file_name == stem), "")
+
+        def done(img):
+            if self._opponents_shown[slot] != class_name:
+                return
+            from PIL import ImageTk
+            self._opponent_photos[slot] = ImageTk.PhotoImage(img) if img is not None else None
+            self.opponent_cards[slot].configure(image=self._opponent_photos[slot] or "")
+
+        self.app.worker.submit(
+            lambda: manager.player_card(asset, (96, 134)) if asset else None,
+            done, lambda *_: None)
 
     def _on_choice(self, name: str, enum: str, tournament_level: bool) -> None:
         if self.syncing:
