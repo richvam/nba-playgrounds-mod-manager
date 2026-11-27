@@ -13,8 +13,10 @@ from tkinter import ttk
 
 from nbapg import tips as tips_mod
 
-CHANGED = "#a06000"
-QUIET = "#888"
+import ui_theme
+
+CHANGED = ui_theme.CHANGED
+QUIET = ui_theme.QUIET
 
 
 class TipsPage(ttk.Frame):

@@ -15,11 +15,13 @@ from tkinter import filedialog, messagebox, ttk
 
 from nbapg import roster
 
-QUIET = "#888"
+import ui_theme
+
+QUIET = ui_theme.QUIET
 # Placeholders the game may treat specially (no team, the old default); not
 # real teams, so they are kept out of this tab.
 HIDDEN_TEAMS = {"EmptyTeam", "EmptyTeamOld", "TeamDefault"}
-CHANGED = "#a06000"
+CHANGED = ui_theme.CHANGED
 
 
 class TeamsTab(ttk.Frame):

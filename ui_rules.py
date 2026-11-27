@@ -16,8 +16,10 @@ from tkinter import messagebox, ttk
 
 from nbapg import gameconfig
 
-CHANGED_COLOUR = "#a06000"
-QUIET_COLOUR = "#888"
+import ui_theme
+
+CHANGED_COLOUR = ui_theme.CHANGED
+QUIET_COLOUR = ui_theme.QUIET
 
 
 class RulesPage(ttk.Frame):

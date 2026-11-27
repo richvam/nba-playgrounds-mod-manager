@@ -34,6 +34,7 @@ except ImportError as _exc:  # pragma: no cover - startup guard
 
 from nbapg import APP_NAME, __version__, catalog, gamepath, modmanager
 from ui_courts import CourtFilter
+import ui_theme
 from ui_audio import AudioTab
 from ui_campaign import CampaignTab
 from ui_camera import CameraPage
@@ -145,10 +146,8 @@ class App(tk.Tk):
         self._preview_ref: ImageTk.PhotoImage | None = None
         self._current: catalog.TextureEntry | None = None
 
-        try:
-            ttk.Style().theme_use("vista")
-        except tk.TclError:
-            pass
+        ui_theme.apply(self)
+        ui_theme.set_icon(self)
 
         self.worker = Worker(self)
         self._build_ui()
@@ -165,7 +164,7 @@ class App(tk.Tk):
         bar = ttk.LabelFrame(root, text="Game folder", padding=6)
         bar.pack(fill="x")
         self.path_var = tk.StringVar(value="Detecting...")
-        ttk.Label(bar, textvariable=self.path_var, foreground="#333").pack(side="left", padx=(2, 8))
+        ttk.Label(bar, textvariable=self.path_var).pack(side="left", padx=(2, 8))
         ttk.Button(bar, text="Re-scan textures", command=self._rescan).pack(side="right")
         ttk.Button(bar, text="Auto-detect", command=self._autodetect).pack(side="right", padx=4)
         ttk.Button(bar, text="Choose folder...", command=self._choose_folder).pack(side="right")
@@ -185,7 +184,7 @@ class App(tk.Tk):
         self.discard_btn.pack(side="left", padx=(6, 0))
         self.unsaved_var = tk.StringVar(value="")
         self.unsaved_label = ttk.Label(savebar, textvariable=self.unsaved_var,
-                                       foreground="#a06000")
+                                       foreground=ui_theme.CHANGED)
         self.unsaved_label.pack(side="left", padx=10)
 
         # Profiles: named setups, switched from here.
@@ -297,7 +296,7 @@ class App(tk.Tk):
         self.tree.configure(yscrollcommand=vsb.set)
         self.tree.pack(side="left", fill="both", expand=True)
         vsb.pack(side="right", fill="y")
-        self.tree.tag_configure("modded", foreground="#0a7d28")
+        self.tree.tag_configure("modded", foreground=ui_theme.GOOD)
         self.tree.bind("<<TreeviewSelect>>", self._on_select)
         # Select every row shown - a whole court, say - for Export selected.
         self.tree.bind("<Control-a>", lambda e: (
@@ -321,7 +320,7 @@ class App(tk.Tk):
 
         preview_box = ttk.LabelFrame(right, text="Preview", padding=6)
         preview_box.pack(side="top", fill="both", expand=True)
-        self.canvas = tk.Canvas(preview_box, background="#2b2b2b",
+        self.canvas = tk.Canvas(preview_box, background=ui_theme.PREVIEW,
                                 width=PREVIEW_MIN, height=240, highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
         self.canvas.bind("<Configure>", lambda e: self._render_preview())

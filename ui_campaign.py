@@ -25,9 +25,10 @@ from tkinter import filedialog, messagebox, ttk
 from nbapg import campaign
 
 from ui_roster import ScrollableFrame
+import ui_theme
 
-CHANGED_COLOUR = "#a06000"
-QUIET_COLOUR = "#888"
+CHANGED_COLOUR = ui_theme.CHANGED
+QUIET_COLOUR = ui_theme.QUIET
 BRACKET_TYPES = [("Campaign bracket", "*.json"), ("All files", "*.*")]
 
 # The tournament-level and round-level fields the tab edits, as
