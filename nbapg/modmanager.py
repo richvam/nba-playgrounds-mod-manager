@@ -4599,6 +4599,15 @@ class ModManager:
         texture = self.resolve_asset(animations.asset_of_package(str(path).split(".", 1)[0]))
         return self._thumbnail(texture, size)
 
+    def team_icon(self, team: str, size: tuple[int, int] = (32, 32)) -> Image.Image | None:
+        """A team's small logo (the plain one, not its highlighted twin), or None."""
+        try:
+            logos = self.team_logos(team)
+        except Exception:
+            return None
+        plain = [a for a in logos if "/TeamLogo/" in a and not a.endswith("_ON.uasset")]
+        return self._thumbnail(plain[0], size) if plain else None
+
     def arena_card(self, arena_class: str, size: tuple[int, int] = (240, 150)
                    ) -> Image.Image | None:
         """The card art of an arena (`Arena_Tokyo_C`), or None."""

@@ -543,7 +543,8 @@ on the Home tab; it takes effect the next time the app starts.
 
 Game art from your own install shows where it helps: the selected player's
 card beside his details on the Roster tab (your repainted card, if you made
-one), and each tournament's arena card on the Campaign tab. Nothing from the
+one), each team's logo in the Teams list, and on the Campaign tab the two
+opponents' cards and the arena card of the round you are editing. Nothing from the
 game is bundled with the app; it is read from your paks when shown.
 
 ## Running it

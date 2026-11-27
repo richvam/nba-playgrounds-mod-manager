@@ -83,6 +83,8 @@ def main() -> int:
         arenas = [t.arena for t in mm.shipped_campaign().tournaments]
         missing = [a for a in arenas if mm.arena_card(a) is None]
         check("every tournament arena has a card", not missing, str(missing))
+        no_logo = [t for t in mm.teams() if t not in ("TeamDefault",) and mm.team_icon(t) is None]
+        check("every team has a small logo", not no_logo, str(no_logo))
     finally:
         mm.close()
         shutil.rmtree(_STORE, ignore_errors=True)
