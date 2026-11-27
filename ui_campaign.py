@@ -75,12 +75,12 @@ class CampaignTab(ttk.Frame):
         top = ttk.LabelFrame(self, text="Campaign", padding=6)
         top.pack(fill="x")
 
-        row1 = ttk.Frame(top)
-        row1.pack(fill="x")
         ttk.Label(
-            row1,
+            top,
             text="Rewrite who you face, how hard they play, and what each round asks of you.",
-            foreground=QUIET_COLOUR).pack(side="left")
+            foreground=QUIET_COLOUR).pack(anchor="w")
+        row1 = ttk.Frame(top)
+        row1.pack(fill="x", pady=(4, 0))
 
         self.btn_apply = ttk.Button(row1, text="Apply to Game", command=self._apply)
         self.btn_apply.pack(side="right")
@@ -90,6 +90,8 @@ class CampaignTab(ttk.Frame):
         self.btn_restore_one = ttk.Button(row1, text="Restore Tournament",
                                           command=self._restore_selected)
         self.btn_restore_one.pack(side="right")
+        self.btn_swap = ttk.Button(row1, text="Swap with...", command=self._swap)
+        self.btn_swap.pack(side="right", padx=(0, 6))
         self.btn_import = ttk.Button(row1, text="Load Bracket...",
                                      command=self._import_bracket)
         self.btn_import.pack(side="right", padx=6)
@@ -99,7 +101,7 @@ class CampaignTab(ttk.Frame):
         self.btn_generate = ttk.Button(row1, text="Generate...",
                                        command=self._generate_bracket)
         self.btn_generate.pack(side="right", padx=6)
-        self.btn_progress = ttk.Button(row1, text="Tournament progress...",
+        self.btn_progress = ttk.Button(row1, text="Progress...",
                                        command=self._progress_window)
         self.btn_progress.pack(side="right")
 
@@ -298,7 +300,7 @@ class CampaignTab(ttk.Frame):
     def _enable(self, on: bool) -> None:
         state = "normal" if on else "disabled"
         for widget in (self.btn_apply, self.btn_restore_all, self.btn_restore_one,
-                       self.btn_export, self.btn_import, self.challenge_box,
+                       self.btn_swap, self.btn_export, self.btn_import, self.challenge_box,
                        self.description_box):
             widget.configure(state=state)
         combo = "readonly" if on else "disabled"
@@ -660,6 +662,31 @@ class CampaignTab(ttk.Frame):
 
         self.app.worker.submit(work, done, failed)
 
+    def _swap(self) -> None:
+        """Trade arena and rounds with another tournament - a reorder."""
+        tournament = self._tournament()
+        if not self.loaded or tournament is None:
+            return
+        others = [t for t in self.bracket.tournaments if t.uid != tournament.uid]
+        dialog = SwapDialog(self.winfo_toplevel(), tournament, others)
+        self.wait_window(dialog)
+        if dialog.result is None:
+            return
+        other = dialog.result
+        try:
+            self.edits = campaign.swap_tournaments(self.bracket, self.edits,
+                                                   tournament.uid, other.uid)
+        except campaign.CampaignError as exc:
+            messagebox.showerror("Swap", str(exc))
+            return
+        self._show_round()
+        self._refresh_state()
+        self._refresh_tournament_labels()
+        self._refresh_round_labels()
+        self.app.set_status(
+            f"{tournament.uid} and {other.uid} now play each other's arena and rounds; "
+            "their rewards stay put. Apply to Game to install.")
+
     def _restore_selected(self) -> None:
         tournament = self._tournament()
         if tournament is not None:
@@ -836,6 +863,43 @@ class GenerateDialog(tk.Toplevel):
         except ValueError:
             seed = 0
         self.result = (self.theme.get(), seed, self.rising.get())
+        self.destroy()
+
+
+class SwapDialog(tk.Toplevel):
+    """Pick the tournament to trade arena and rounds with."""
+
+    def __init__(self, parent, tournament, others):
+        super().__init__(parent)
+        self.title("Swap tournaments")
+        self.transient(parent)
+        self.result = None
+        self.others = others
+        body = ttk.Frame(self, padding=12)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text=f"Swap {tournament.uid} {tournament.city} with:").pack(anchor="w")
+        ttk.Label(body, wraplength=360, justify="left", foreground=QUIET_COLOUR,
+                  text="The two trade arenas, opponents, difficulty, match length "
+                       "and challenges - in effect, a change of order. What each "
+                       "position unlocks (Crazy Event, ball, prize pack) stays with "
+                       "the position, and so does your progress in the save.").pack(
+            anchor="w", pady=(2, 6))
+        self.listbox = tk.Listbox(body, height=min(13, len(others)), exportselection=False,
+                                  activestyle="none")
+        for t in others:
+            self.listbox.insert("end", f"{t.uid}  {t.city}  ({_arena_short(t.arena)})")
+        self.listbox.pack(fill="both", expand=True)
+        self.listbox.bind("<Double-1>", lambda e: self._ok())
+        buttons = ttk.Frame(body)
+        buttons.pack(fill="x", pady=(10, 0))
+        ttk.Button(buttons, text="Swap", command=self._ok).pack(side="right")
+        ttk.Button(buttons, text="Cancel", command=self.destroy).pack(side="right", padx=6)
+
+    def _ok(self) -> None:
+        selection = self.listbox.curselection()
+        if not selection:
+            return
+        self.result = self.others[selection[0]]
         self.destroy()
 
 

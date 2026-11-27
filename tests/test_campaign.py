@@ -166,6 +166,33 @@ def main() -> int:
     check("an arena that is not one of the game's",
           rejects({"T001": {"Arena": "NotAnArena_C"}}))
 
+    # ------------------------------------------------------- swap (reorder)
+    print("\nswap")
+    camp = campaign.read_campaign(ORIGINAL)
+    t1, t2 = camp.tournaments[0], camp.tournaments[5]
+    swapped = campaign.swap_tournaments(camp, {}, t1.uid, t2.uid)
+    rebuilt = campaign.read_campaign(campaign.apply_campaign(ORIGINAL, swapped))
+    n1, n2 = rebuilt.by_uid(t1.uid), rebuilt.by_uid(t2.uid)
+    check("arenas trade places", n1.arena == t2.arena and n2.arena == t1.arena,
+          f"{n1.arena} / {n2.arena}")
+    check("opponents and difficulty trade places",
+          [r.opponents for r in n1.rounds] == [r.opponents for r in t2.rounds]
+          and [r.ai_level for r in n2.rounds] == [r.ai_level for r in t1.rounds])
+    check("each slot keeps its own enum, rewards and round names",
+          n1.enums == t1.enums and n1.packs == t1.packs
+          and [r.enums["Round"] for r in n1.rounds] == [r.enums["Round"] for r in t1.rounds])
+    check("the rest of the bracket is untouched",
+          all(rebuilt.tournaments[i].rounds == camp.tournaments[i].rounds
+              for i in range(len(camp.tournaments)) if i not in (0, 5)))
+    check("swapping back gives no edits at all",
+          campaign.swap_tournaments(camp, swapped, t1.uid, t2.uid) == {})
+    own = {t1.uid: {"rounds": {0: {"ChallengeValue": 7}}}, "T013": {"Arena": t1.arena}}
+    both = campaign.swap_tournaments(camp, own, t1.uid, t2.uid)
+    check("an edit travels with its tournament",
+          both[t2.uid]["rounds"][0]["ChallengeValue"] == 7 and both["T013"] == own["T013"]
+          and own == {t1.uid: {"rounds": {0: {"ChallengeValue": 7}}},
+                      "T013": {"Arena": t1.arena}})
+
     # -------------------------------------------------- through the manager
     print("\napply and restore")
     try:
