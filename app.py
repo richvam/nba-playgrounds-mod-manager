@@ -33,6 +33,7 @@ except ImportError as _exc:  # pragma: no cover - startup guard
     raise SystemExit(1)
 
 from nbapg import APP_NAME, __version__, catalog, gamepath, modmanager
+from ui_courts import CourtFilter
 from ui_audio import AudioTab
 from ui_campaign import CampaignTab
 from ui_camera import CameraPage
@@ -278,6 +279,8 @@ class App(tk.Tk):
         self.format_box.pack(side="left", padx=(4, 10))
         self.format_box.bind("<<ComboboxSelected>>", lambda e: self._apply_filter())
 
+        self.court_filter = CourtFilter(filters, self, self._apply_filter)
+
         self.modded_only = tk.BooleanVar(value=False)
         ttk.Checkbutton(filters, text="Modded only", variable=self.modded_only,
                         command=self._apply_filter).pack(side="left")
@@ -296,6 +299,9 @@ class App(tk.Tk):
         vsb.pack(side="right", fill="y")
         self.tree.tag_configure("modded", foreground="#0a7d28")
         self.tree.bind("<<TreeviewSelect>>", self._on_select)
+        # Select every row shown - a whole court, say - for Export selected.
+        self.tree.bind("<Control-a>", lambda e: (
+            self.tree.selection_set(self.tree.get_children()), "break")[1])
 
         # --- right: preview + actions
         right = ttk.Frame(body, width=410)
@@ -569,6 +575,8 @@ class App(tk.Tk):
             if term and term not in entry.name.lower() and term not in entry.asset.lower():
                 continue
             if modded_only and not is_modded(entry.asset):
+                continue
+            if not self.court_filter.allows(entry.asset):
                 continue
             rows.append(entry)
 

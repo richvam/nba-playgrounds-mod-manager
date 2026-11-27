@@ -24,6 +24,8 @@ from PIL import Image, ImageTk
 
 from nbapg import mesh, meshexport, meshimport, meshindex, render3d
 
+from ui_courts import CourtFilter
+
 CHECK = "✓"
 
 COLUMNS = (
@@ -115,6 +117,8 @@ class ModelsTab(ttk.Frame):
                                 state="readonly", values=["All", "Static", "Skeletal"])
         kind_box.pack(side="left", padx=(4, 12))
         kind_box.bind("<<ComboboxSelected>>", lambda _e: self._apply_filter())
+
+        self.court_filter = CourtFilter(bar, self.app, self._apply_filter)
 
         self.modded_only = tk.BooleanVar(value=False)
         ttk.Checkbutton(bar, text="Modded only", variable=self.modded_only,
@@ -275,6 +279,8 @@ class ModelsTab(ttk.Frame):
         if kind != "All" and entry.kind_label != kind:
             return False
         if modded_only and not self.app.manager.is_modded(entry.asset):
+            return False
+        if not self.court_filter.allows(entry.asset):
             return False
         return True
 
