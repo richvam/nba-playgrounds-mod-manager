@@ -18,6 +18,7 @@ from PIL import Image, ImageTk
 from nbapg import animations, appearance, roster, rosteradd, savegame
 
 import ui_theme
+from ui_card import CardEditor
 
 CHECK = "✓"
 ADDED = "+"
@@ -891,12 +892,8 @@ class RosterTab(ttk.Frame):
         header = ttk.LabelFrame(right, text="Player", padding=6)
         header.pack(side="top", fill="x")
         self.header_var = tk.StringVar(value="Select a player.")
-        # His card, read from the game's own paks (mods included), beside the text.
-        self.card_label = ttk.Label(header)
-        self.card_label.pack(side="left", anchor="n", padx=(0, 8))
-        self._card_photo = None
         ttk.Label(header, textvariable=self.header_var, justify="left", anchor="w",
-                  wraplength=280).pack(side="left", fill="x", expand=True)
+                  wraplength=396).pack(fill="x")
 
         xp_box = ttk.LabelFrame(right, text="XP and level (save game)", padding=6)
         xp_box.pack(side="top", fill="x", pady=(8, 0))
@@ -997,6 +994,12 @@ class RosterTab(ttk.Frame):
         self._build_form(self.form.inner)
         self._set_enabled(False)
         self._set_roster_tools_enabled(False)
+
+        # The player's card, set out as the game's character select shows it,
+        # between the list and the details; its values edit the form's fields.
+        self.card_editor = CardEditor(self)
+        self.card_editor.pack(side="right", anchor="n", padx=(10, 0))
+        self.card_editor.bind_fields(self.rows, self.identity)
 
     def _build_form(self, parent):
         row = 0
@@ -1128,7 +1131,7 @@ class RosterTab(ttk.Frame):
         self.current = None
         self.tree.delete(*self.tree.get_children())
         self.header_var.set("Select a player.")
-        self.card_label.configure(image="")
+        self.card_editor.clear()
         self._set_enabled(False)
         self._set_roster_tools_enabled(False)
 
@@ -1417,18 +1420,23 @@ class RosterTab(ttk.Frame):
         self._show_card(entry)
 
     def _show_card(self, entry):
+        """Put the player's card in the card editor."""
         manager = self.app.manager
         if manager is None:
             return
+        xp = self.experience.get(entry.uid) if entry is not None else None
+        rank = (savegame.level_of(xp, self.thresholds) - 1) if xp is not None else None
 
-        def done(img):
+        def work():
+            return manager.card_parts(entry.asset), manager.player_rarity(entry.asset)
+
+        def done(result):
             if self.current is not entry:
                 return
-            self._card_photo = ImageTk.PhotoImage(img) if img is not None else None
-            self.card_label.configure(image=self._card_photo or "")
+            parts, rarity = result
+            self.card_editor.show(parts, rarity, rank)
 
-        self.app.worker.submit(lambda: manager.player_card(entry.asset), done,
-                               lambda *_: None)
+        self.app.worker.submit(work, done, lambda *_: None)
 
     # ----------------------------------------------------------------- XP
 
