@@ -97,7 +97,7 @@ def main() -> int:
 
         mistyped = []
         for spec in sliders.ALL_SLIDERS.values():
-            if spec.part:
+            if spec.part or spec.array:         # array fields are never appended
                 continue
             adds = sliders._ADD_AS.get(
                 spec.key, "IntProperty" if spec.kind == "int" else "FloatProperty")
