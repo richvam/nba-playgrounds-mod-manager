@@ -74,6 +74,15 @@ def main() -> int:
         lookup = courts.courts_of({k: sorted(v) for k, v in index.items()})
         floor = next(a for a in index["Paris"] if "Floor_Cobblestone_D" in a)
         check("courts_of names the courts an asset belongs to", "Paris" in lookup[floor])
+
+        print("\ngame art for the app")
+        bird = mm.player_card("NBAPlaygrounds/Content/Characters/Blueprints/Parameters/"
+                              "037_Larry_Bird.uasset")
+        check("a player's card is read from the paks and fits the box",
+              bird is not None and bird.width <= 150 and bird.height <= 210, str(bird and bird.size))
+        arenas = [t.arena for t in mm.shipped_campaign().tournaments]
+        missing = [a for a in arenas if mm.arena_card(a) is None]
+        check("every tournament arena has a card", not missing, str(missing))
     finally:
         mm.close()
         shutil.rmtree(_STORE, ignore_errors=True)

@@ -891,8 +891,12 @@ class RosterTab(ttk.Frame):
         header = ttk.LabelFrame(right, text="Player", padding=6)
         header.pack(side="top", fill="x")
         self.header_var = tk.StringVar(value="Select a player.")
+        # His card, read from the game's own paks (mods included), beside the text.
+        self.card_label = ttk.Label(header)
+        self.card_label.pack(side="left", anchor="n", padx=(0, 8))
+        self._card_photo = None
         ttk.Label(header, textvariable=self.header_var, justify="left", anchor="w",
-                  wraplength=396).pack(fill="x")
+                  wraplength=280).pack(side="left", fill="x", expand=True)
 
         xp_box = ttk.LabelFrame(right, text="XP and level (save game)", padding=6)
         xp_box.pack(side="top", fill="x", pady=(8, 0))
@@ -1124,6 +1128,7 @@ class RosterTab(ttk.Frame):
         self.current = None
         self.tree.delete(*self.tree.get_children())
         self.header_var.set("Select a player.")
+        self.card_label.configure(image="")
         self._set_enabled(False)
         self._set_roster_tools_enabled(False)
 
@@ -1409,6 +1414,21 @@ class RosterTab(ttk.Frame):
         else:
             lines.append("Unmodified.")
         self.header_var.set("\n".join(lines))
+        self._show_card(entry)
+
+    def _show_card(self, entry):
+        manager = self.app.manager
+        if manager is None:
+            return
+
+        def done(img):
+            if self.current is not entry:
+                return
+            self._card_photo = ImageTk.PhotoImage(img) if img is not None else None
+            self.card_label.configure(image=self._card_photo or "")
+
+        self.app.worker.submit(lambda: manager.player_card(entry.asset), done,
+                               lambda *_: None)
 
     # ----------------------------------------------------------------- XP
 
