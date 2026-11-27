@@ -162,7 +162,9 @@ def main() -> int:
     check("a field that is not a round setting",
           rejects({"T001": {"rounds": {0: {"Unlocked": True}}}}))
     check("a field that is not a tournament setting",
-          rejects({"T001": {"Arena": "Arena_Miami_C"}}))
+          rejects({"T001": {"Unlocked": True}}))
+    check("an arena that is not one of the game's",
+          rejects({"T001": {"Arena": "NotAnArena_C"}}))
 
     # -------------------------------------------------- through the manager
     print("\napply and restore")
