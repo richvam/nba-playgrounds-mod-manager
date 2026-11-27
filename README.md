@@ -541,6 +541,11 @@ display. Every tab draws its highlight colours (edited, quiet, warning) from
 one palette, so they stay readable. Prefer plain Windows? Tick **Classic look**
 on the Home tab; it takes effect the next time the app starts.
 
+Game art from your own install shows where it helps: the selected player's
+card beside his details on the Roster tab (your repainted card, if you made
+one), and each tournament's arena card on the Campaign tab. Nothing from the
+game is bundled with the app; it is read from your paks when shown.
+
 ## Running it
 
 Double-click **`Run Mod Manager.bat`**. It installs the Python packages it needs

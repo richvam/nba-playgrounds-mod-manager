@@ -257,6 +257,13 @@ class CampaignTab(ttk.Frame):
         ttk.Button(packs_row, text="Edit...", command=self._edit_packs).pack(side="left")
         ttk.Label(packs_row, textvariable=self.packs_var, foreground=QUIET_COLOUR).pack(
             side="left", padx=6)
+        row += 1
+
+        # The arena's card, read from the game's own paks.
+        self.arena_card = ttk.Label(form)
+        self.arena_card.grid(row=row, column=1, sticky="w", pady=(6, 2))
+        self._arena_photo = None
+        self._arena_shown = ""
 
     # ------------------------------------------------------------- loading
 
@@ -535,6 +542,7 @@ class CampaignTab(ttk.Frame):
                 self.choice_vars[name].set(
                     campaign.short(self._value_of(tournament, None, name)))
             self.arena_var.set(_arena_short(self._value_of(tournament, None, campaign.ARENA)))
+            self._show_arena_card(self._value_of(tournament, None, campaign.ARENA))
             self.packs_var.set(_packs_text({**tournament.packs, **self._tournament_edit(
                 tournament.uid).get(campaign.PACKS, {})}))
         finally:
@@ -599,6 +607,22 @@ class CampaignTab(ttk.Frame):
                      if _arena_short(a) == short), "")
         if full:
             self._record(campaign.ARENA, full, tournament_level=True)
+            self._show_arena_card(full)
+
+    def _show_arena_card(self, arena: str) -> None:
+        manager = self.app.manager
+        if manager is None or arena == self._arena_shown:
+            return
+        self._arena_shown = arena
+
+        def done(img):
+            if self._arena_shown != arena:
+                return
+            from PIL import ImageTk
+            self._arena_photo = ImageTk.PhotoImage(img) if img is not None else None
+            self.arena_card.configure(image=self._arena_photo or "")
+
+        self.app.worker.submit(lambda: manager.arena_card(arena), done, lambda *_: None)
 
     def _edit_packs(self) -> None:
         tournament = self._tournament()

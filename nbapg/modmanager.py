@@ -276,6 +276,7 @@ class ModManager:
         self._anim_index: dict[str, list[str]] | None = None
         self._move_cache: dict | None = None
         self._courts: dict[str, frozenset[str]] | None = None
+        self._thumbs: dict | None = None
         self._save: savegame.SaveFile | None = None
         self._sliders: dict[str, float] = {}
         self._campaign: dict[str, dict] = {}
@@ -4569,6 +4570,48 @@ class ModManager:
                force: bool = False) -> list[meshindex.MeshEntry]:
         """Every StaticMesh and SkeletalMesh in the game, sorted by name."""
         return meshindex.get_index(self.pak_paths, self.archive, progress, force)
+
+    def _thumbnail(self, texture: str, size: tuple[int, int]) -> Image.Image | None:
+        """A texture shrunk to fit `size`, as the game will show it (mods included)."""
+        if not texture:
+            return None
+        key = (texture, self.is_modded(texture), size)
+        if self._thumbs is None:
+            self._thumbs = {}
+        if key not in self._thumbs:
+            try:
+                img = self.load_image(texture).convert("RGBA")
+                img.thumbnail(size, Image.LANCZOS)
+            except Exception:
+                img = None
+            self._thumbs[key] = img
+        return self._thumbs[key]
+
+    def player_card(self, asset: str, size: tuple[int, int] = (150, 210)) -> Image.Image | None:
+        """The player's card art from the game's own paks, or None."""
+        try:
+            player = roster.parse_player(self.read_effective(asset), asset)
+        except Exception:
+            return None
+        path = player.get(roster.LOBBY_ICON) if player is not None else None
+        if not path:
+            return None
+        texture = self.resolve_asset(animations.asset_of_package(str(path).split(".", 1)[0]))
+        return self._thumbnail(texture, size)
+
+    def arena_card(self, arena_class: str, size: tuple[int, int] = (240, 150)
+                   ) -> Image.Image | None:
+        """The card art of an arena (`Arena_Tokyo_C`), or None."""
+        stem = arena_class.removesuffix("_C").removeprefix("Arena_")
+        for court in courts.COURTS:
+            stems = court.cards + (court.folder,)
+            if any(stem.startswith(s) or s.startswith(stem) for s in stems):
+                for s in (stem,) + court.cards:
+                    for folder in courts.ARENA_ART:
+                        texture = self.resolve_asset(f"{folder}Arena_{s}.uasset")
+                        if texture:
+                            return self._thumbnail(texture, size)
+        return None
 
     def court_assets(self, progress: Callable[[int, int], None] | None = None
                      ) -> dict[str, frozenset[str]]:
