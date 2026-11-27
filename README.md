@@ -533,6 +533,26 @@ Exhibition match. Which dunk the game then chose was not watched for.
 - Optional, for the PG2 Import tab only: NBA Playgrounds 2 installed (your own
   copy; no PG2 files are included with this app)
 
+## Game plugins
+
+The Home tab's **Game plugins** box switches on small programs that run inside
+the game, for changes the data files can't make. Turning the first one on
+installs a loader beside the game's exe: `XAPOFX1_5.dll`, named after a DLL
+the game loads, which passes the game's own calls on to the real one in
+Windows. **Restore everything** takes the loader and every plugin out again.
+An `XAPOFX1_5.dll` that another tool put there is never touched.
+
+- **Plugins are code.** Turn on only ones you trust.
+- **Mod packs:** a pack can name plugins that ship with this app, but never
+  carries one and never turns one on.
+- **Offline only.** Don't use plugins in online matches.
+- **Checked in game (2026-11-27):** the loader started with the game, found
+  the engine's name table and object list within seconds, and loaded the
+  example plugin. That plugin read the match camera class and where its
+  settings live in memory.
+
+Writing a plugin: see [plugins/README.md](plugins/README.md).
+
 ## The look
 
 The Home tab opens like the game does, with a menu of big buttons - Roster,

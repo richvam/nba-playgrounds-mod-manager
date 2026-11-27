@@ -12,7 +12,7 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from nbapg import __version__, gamepath, updates
+from nbapg import __version__, gamepath, plugins, updates
 
 import ui_packs
 import ui_theme
@@ -79,6 +79,23 @@ class HomeTab(ttk.Frame):
             label.pack(anchor="w")
             self.sections[key] = label
 
+        # Game plugins: code that runs inside the game, through the loader.
+        pbox = ttk.LabelFrame(self, text="Game plugins", padding=8)
+        pbox.pack(fill="x", pady=(10, 0))
+        self.plugin_state = ttk.Label(pbox, text="...", wraplength=900, justify="left")
+        self.plugin_state.pack(anchor="w")
+        self.plugin_rows = ttk.Frame(pbox)
+        self.plugin_rows.pack(fill="x", pady=(4, 0))
+        self.plugin_vars: dict[str, tk.BooleanVar] = {}
+        prow = ttk.Frame(pbox)
+        prow.pack(fill="x", pady=(4, 0))
+        ttk.Button(prow, text="Show plugin log", command=self._plugin_log).pack(side="left")
+        ttk.Label(prow, foreground=QUIET_COLOUR, wraplength=760, justify="left",
+                  text="Plugins are programs that run inside the game. Turn on only "
+                       "ones you trust; mod packs can ask for a plugin but never "
+                       "switch one on. Changes take effect the next time the game "
+                       "starts.").pack(side="left", padx=(10, 0))
+
         buttons = ttk.Frame(self)
         buttons.pack(fill="x", pady=(14, 0))
         ttk.Button(buttons, text="Play", style="Accent.TButton",
@@ -132,6 +149,7 @@ class HomeTab(ttk.Frame):
             for label in self.sections.values():
                 label.configure(text="Pick the game folder first.", foreground=QUIET_COLOUR)
             return
+        self._show_plugins()
         self.app.worker.submit(manager.overview, self._show, self.app.report_error)
         self.app.worker.submit(manager.describe_points, self._show_points,
                                self.app.report_error)
@@ -201,6 +219,69 @@ class HomeTab(ttk.Frame):
             import webbrowser
             webbrowser.open(self.release_url)
 
+    # ------------------------------------------------------------ plugins
+
+    def _show_plugins(self) -> None:
+        manager = self.app.manager
+        for child in self.plugin_rows.winfo_children():
+            child.destroy()
+        self.plugin_vars.clear()
+        if manager is None:
+            return
+        root = manager.game_root
+        state = plugins.loader_state(root)
+        on = set(plugins.enabled(root))
+        if state == "foreign":
+            text = (f"Another tool's {plugins.LOADER_NAME} is beside the game, so this "
+                    "app's plugin loader cannot be installed. It has been left alone.")
+        elif not plugins.loader_built():
+            text = ("The plugin loader is not built in this copy of the app "
+                    "(python tools/build_plugins.py).")
+        elif state == "ours":
+            text = f"Loader installed; {len(on)} plugin(s) on."
+        else:
+            text = "No plugins on. Ticking one installs the loader beside the game."
+        self.plugin_state.configure(text=text)
+        if state == "foreign" or not plugins.loader_built():
+            return
+        for plugin in plugins.available():
+            var = tk.BooleanVar(value=plugin.name in on)
+            self.plugin_vars[plugin.name] = var
+            ttk.Checkbutton(self.plugin_rows, variable=var,
+                            text=plugin.description or plugin.name,
+                            command=lambda p=plugin.name: self._toggle_plugin(p)
+                            ).pack(anchor="w")
+
+    def _toggle_plugin(self, name: str) -> None:
+        manager = self.app.manager
+        if manager is None:
+            return
+        var = self.plugin_vars[name]
+        if gamepath.game_running():
+            var.set(not var.get())
+            messagebox.showwarning("Game plugins", "Close the game first.")
+            return
+        if var.get() and not messagebox.askyesno(
+                "Game plugins",
+                f"Turn on {name}?\n\nIt is a program that runs inside the game. "
+                "This app installs a small loader beside the game's exe to start it; "
+                "Restore everything takes both out again."):
+            var.set(False)
+            return
+        try:
+            plugins.set_enabled(manager.game_root, name, var.get())
+            if not plugins.enabled(manager.game_root):
+                plugins.remove_all(manager.game_root)
+        except plugins.PluginError as exc:
+            var.set(not var.get())
+            messagebox.showerror("Game plugins", str(exc))
+        self._show_plugins()
+
+    def _plugin_log(self) -> None:
+        manager = self.app.manager
+        text = plugins.last_log(manager.game_root) if manager else ""
+        messagebox.showinfo("Plugin log", text or "The game has not written a plugin log yet.")
+
     def _open_tab(self, title: str) -> None:
         notebook = self.app.notebook
         for tab in notebook.tabs():
@@ -233,7 +314,7 @@ class HomeTab(ttk.Frame):
         if not messagebox.askyesno(
                 "Restore everything",
                 "Put back the game's own textures, audio, models, player edits, "
-                "sliders, campaign, rules and camera?\n\n"
+                "sliders, campaign, rules and camera, and take out any game plugins?\n\n"
                 "Added players and their own art are kept - removing a player the "
                 "save has seen crashes the game; remove them on the Roster tab. "
                 "Your save file is not touched."):
@@ -243,7 +324,8 @@ class HomeTab(ttk.Frame):
             self.app.set_status(f"Restored {result['mods']} pak mod(s), kept "
                                 f"{result['kept']} for added players"
                                 + (", rules" if result["rules"] else "")
-                                + (", camera" if result["camera"] else "") + ".")
+                                + (", camera" if result["camera"] else "")
+                                + (", game plugins" if result.get("plugins") else "") + ".")
             if hasattr(self.app, "refresh_all"):
                 self.app.refresh_all()
             self.load()
