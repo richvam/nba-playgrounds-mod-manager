@@ -25,7 +25,7 @@ from typing import Callable
 from PIL import Image, ImageDraw
 
 from . import (animations, appearance, audio, campaign, catalog, courts, gameconfig, gamepath,
-               material, mesh, meshbuild,
+               material, mesh, meshbuild, plugins,
                meshexport, meshimport, meshindex, render3d, roster, rosteradd,
                restorepoints, savegame, sliders, uasset, upackage, upak)
 from . import jersey as jersey_art
@@ -4988,9 +4988,18 @@ class ModManager:
         self._level_xp = None
         self._save_state()
         self.rebuild_mod_pak()
+        # Plugins live beside the game's exe, outside any pak. A manager pointed
+        # at a test pak (the test suites) must not take out the user's.
+        plugins_removed = False
+        if self._pak_name is None:
+            try:
+                plugins_removed = plugins.remove_all(self.game_root)
+            except plugins.PluginError as exc:
+                raise ModManagerError(str(exc)) from exc
         return {"mods": removed, "kept": len(keep),
                 "rules": self.restore_rules(),
-                "camera": self.restore_user_camera()}
+                "camera": self.restore_user_camera(),
+                "plugins": plugins_removed}
 
     def verify_mod_pak(self) -> tuple[bool, str]:
         """Check the installed override pak matches the current mod set."""

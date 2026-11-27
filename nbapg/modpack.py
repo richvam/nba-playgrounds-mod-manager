@@ -45,14 +45,18 @@ TEXTURE, MODEL, AUDIO = "texture", "model", "audio"
 PLAYER, ADDED, PG2 = "player", "added", "pg2"
 SLIDERS, CAMPAIGN, RULES, CAMERA = "sliders", "campaign", "rules", "camera"
 TEAM, TIPS, PHYSICS = "team", "tips", "physics"
+# A pack can name game plugins it wants, never carry or switch one on: plugins
+# are programs, so the receiver turns them on themselves, and only plugins
+# this app ships can be named at all.
+PLUGIN = "plugin"
 ORDER = (ADDED, PG2, TEAM, PLAYER, TEXTURE, MODEL, AUDIO, SLIDERS, CAMPAIGN, TIPS, RULES,
-         PHYSICS, CAMERA)
+         PHYSICS, CAMERA, PLUGIN)
 KIND_TITLES = {
     "tips": "Loading tips",
     "physics": "Physics",
     TEXTURE: "Texture", MODEL: "Model", AUDIO: "Sound", PLAYER: "Player edit",
     ADDED: "Added player", PG2: "PG2 player", TEAM: "Team name", SLIDERS: "CPU sliders",
-    CAMPAIGN: "Campaign", RULES: "Match rules", CAMERA: "Camera",
+    CAMPAIGN: "Campaign", RULES: "Match rules", CAMERA: "Camera", PLUGIN: "Game plugin",
 }
 
 
@@ -182,6 +186,11 @@ def collect(mm) -> tuple[Pack, dict[str, Path]]:
     if camera:
         pack.entries.append(Entry("camera", CAMERA, f"{len(camera)} setting(s)",
                                   {"values": camera}))
+    from . import plugins
+    shipped = {p.name for p in plugins.available()}
+    for name in plugins.enabled(mm.game_root):
+        if name in shipped:
+            pack.entries.append(Entry(f"plugin:{name}", PLUGIN, name, {"plugin": name}))
     return pack, files
 
 
@@ -289,6 +298,17 @@ def preview(mm, pack: Pack) -> list[tuple[Entry, str, bool]]:
             rows.append((e, "replaces your physics" if mm.user_physics() else "new", True))
         elif e.kind == CAMERA:
             rows.append((e, "replaces your camera" if mm.user_camera() else "new", True))
+        elif e.kind == PLUGIN:
+            from . import plugins
+            name = str(e.data.get("plugin", ""))
+            if name in plugins.enabled(mm.game_root):
+                rows.append((e, "asks for a game plugin you already have on", False))
+            elif any(p.name == name for p in plugins.available()):
+                rows.append((e, "asks for a game plugin (a program that runs in the game) - "
+                                "not turned on; do that yourself on the Home tab", False))
+            else:
+                rows.append((e, "asks for a game plugin this app does not have - skipped",
+                             False))
     return rows
 
 

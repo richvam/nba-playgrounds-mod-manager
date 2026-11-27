@@ -1,0 +1,1 @@
+Hello (example): writes what it can see inside the game to loader.log. Changes nothing.

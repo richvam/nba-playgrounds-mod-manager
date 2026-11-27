@@ -63,11 +63,28 @@ run against a test-only pak name.
 Run at least `test_core.py` plus the suite covering the area you touched before
 opening a PR, and say in the PR which ones you ran.
 
+## The compiled part
+
+Game plugins (`plugins/`) are C, built with a self-contained compiler from pip:
+
+```bash
+python -m pip install ziglang
+python tools/build_plugins.py
+python tests/test_plugins.py
+```
+
+The rest of the app does not need it; the Home tab says so when the loader is
+not built. Release builds compile the plugins and ship them with the app.
+
 ## Ground rules
 
 - **Never modify the shipped paks.** Everything ships as an override pak. This
   is the single most important invariant in the project — a bug here costs
   someone an 11 GB redownload.
+- **Game plugins run in the game, so they stay opt-in.** Nothing enables a
+  plugin without the user ticking it, packs only name plugins the app ships,
+  and the manager only ever removes an `XAPOFX1_5.dll` that carries its own
+  marker.
 - Match the surrounding style: standard library first, no new dependencies
   without a good reason, and no formatter run across untouched files.
 - New format-parsing code should come with a round-trip test — parse, rebuild,
