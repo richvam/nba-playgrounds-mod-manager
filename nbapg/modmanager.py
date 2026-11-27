@@ -277,6 +277,7 @@ class ModManager:
         self._move_cache: dict | None = None
         self._courts: dict[str, frozenset[str]] | None = None
         self._thumbs: dict | None = None
+        self._card_ui: tuple | None = None
         self._save: savegame.SaveFile | None = None
         self._sliders: dict[str, float] = {}
         self._campaign: dict[str, dict] = {}
@@ -4598,6 +4599,62 @@ class ModManager:
             return None
         texture = self.resolve_asset(animations.asset_of_package(str(path).split(".", 1)[0]))
         return self._thumbnail(texture, size)
+
+    CARD_UI = "NBAPlaygrounds/Content/UI/Textures/"
+    CARD_SILHOUETTE = CARD_UI + "Character_Cards/Cards_empty.uasset"
+
+    def card_parts(self, asset: str):
+        """What `card.render` needs for this player: his card art, the rank
+        balls and the rarity badges - all the game's own images.
+
+        An added player without card art of his own (he still points at his
+        donor's) gets the game's blank silhouette card, `Cards_empty`, so the
+        editor never shows him as someone else.
+        """
+        from . import card as card_mod
+        if self._card_ui is None:
+            def first_frame(name: str):
+                # The select screen animates the badge from a 10x10 sheet;
+                # its first frame is the resting badge.
+                sheet = self.load_image(self.CARD_UI + name)
+                return sheet.crop((0, 0, sheet.width // 10, sheet.height // 10))
+            try:
+                balls = tuple(self.load_image(f"{self.CARD_UI}Char_{c}Ball.uasset")
+                              for c in ("Bronze", "Silver", "Gold"))
+                badges = {"Epic": first_frame("Epic_Icon_Amim.uasset"),
+                          "Legendary": first_frame("Legend_Icon_Amim.uasset")}
+            except (ModManagerError, KeyError, ValueError):
+                balls, badges = (None, None, None), {}
+            self._card_ui = (balls, badges)
+        balls, badges = self._card_ui
+        texture = ""
+        try:
+            player = roster.parse_player(self.read_effective(asset), asset)
+            path = player.get(roster.LOBBY_ICON) if player is not None else None
+            if path:
+                texture = self.resolve_asset(
+                    animations.asset_of_package(str(path).split(".", 1)[0]))
+        except Exception:
+            texture = ""
+        record = self._mods.get(asset)
+        if record is not None and record.is_added:
+            own = self._mods.get(texture)
+            if own is None or not own.is_added_art:
+                texture = ""
+        try:
+            art = self.load_image(texture or self.CARD_SILHOUETTE)
+        except Exception:
+            art = self.load_image(self.CARD_SILHOUETTE)
+        return card_mod.CardParts(art, balls, badges)
+
+    def player_rarity(self, asset: str) -> str:
+        """"Common", "Rare", "Epic" or "Legendary" (or "")."""
+        try:
+            player = roster.parse_player(self.read_effective(asset), asset)
+            value = player.get(roster.RARITY) if player is not None else ""
+        except Exception:
+            return ""
+        return str(value or "").split("::")[-1].removeprefix("PR_")
 
     def team_icon(self, team: str, size: tuple[int, int] = (32, 32)) -> Image.Image | None:
         """A team's small logo (the plain one, not its highlighted twin), or None."""

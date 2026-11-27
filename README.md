@@ -503,6 +503,28 @@ Jordan, Kareem, Doncic, Zion...) and adds one to the PG1 roster as a new player:
 Michael Jordan imported this way (head, face, Bulls #23 jersey) has been played
 in matches. Card art is not ported; the new player shows the donor's card.
 
+### The player card
+
+The Roster tab shows the selected player's card the way the game's character
+select screen does:
+
+- **What's drawn:** his card art, the Epic or Legend badge, the bronze,
+  silver or gold rank ball, and the tilted white panel with his name,
+  "Weight / Height" and the eight card stats in the game's two columns.
+- **Value colours:** as in the game, red for 1-3, orange for 4-6 and green
+  for 7-10.
+- **Editing:** click any value on the card (a stat, the name, weight or
+  height) to change it in place, or scroll the mouse wheel over a stat to step
+  it. The card and the attribute form underneath share their values, so Save,
+  Reset and undo work as before.
+- **Inherited values:** a value the player inherits rather than stores can't
+  be changed, here or on the form.
+- **Custom players:** a player you added who has no card art of his own shows
+  the game's blank silhouette card instead of his donor's.
+
+The art, badges and balls are the game's own images, read from your install.
+The panel is drawn by the app, as the game draws it.
+
 ### Signature animations
 
 About 40 PG1 stars have their own dunks, jump shots, dribbles, passes, finger
