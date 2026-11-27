@@ -16,6 +16,7 @@ from nbapg import __version__, gamepath, plugins, updates
 
 import ui_packs
 import ui_theme
+from ui_roster import ScrollableFrame
 
 OK_COLOUR = ui_theme.GOOD
 BAD_COLOUR = ui_theme.BAD
@@ -43,25 +44,31 @@ MENU = (
 
 class HomeTab(ttk.Frame):
     def __init__(self, parent, app):
-        super().__init__(parent, padding=14)
+        super().__init__(parent)
         self.app = app
+        # Everything scrolls: with the menu, the plugins and the restore points
+        # the tab is taller than the app's default window.
+        scroller = ScrollableFrame(self)
+        scroller.pack(fill="both", expand=True)
+        body = scroller.inner
+        body.configure(padding=14)
 
-        head = ttk.Frame(self)
+        head = ttk.Frame(body)
         head.pack(fill="x")
-        ttk.Label(head, text="NBA Playgrounds Mod Manager", style="Title.TLabel",
-                  font=("Segoe UI", 14, "bold")).pack(side="left")
+        ttk.Label(head, text="NBA Playgrounds Mod Manager",
+                  style="Title.TLabel").pack(side="left")
         ttk.Label(head, text=f"  v{__version__}", foreground=QUIET_COLOUR).pack(side="left")
         self.update_label = ttk.Label(head, text="", foreground=WARN_COLOUR, cursor="hand2")
         self.update_label.pack(side="right")
         self.update_label.bind("<Button-1>", lambda e: self._open_release())
         self.release_url = ""
 
-        self.running = ttk.Label(self, text="", foreground=WARN_COLOUR,
+        self.running = ttk.Label(body, text="", foreground=WARN_COLOUR,
                                  font=("Segoe UI", 10, "bold"))
         self.running.pack(anchor="w", pady=(8, 0))
 
         # A main menu, the way the game opens: one big button per editor.
-        menu = ttk.Frame(self)
+        menu = ttk.Frame(body)
         menu.pack(fill="x", pady=(6, 0))
         for i, (title, blurb) in enumerate(MENU):
             tile = ttk.Button(menu, text=f"{title}\n{blurb}", style="Menu.TButton",
@@ -73,14 +80,14 @@ class HomeTab(ttk.Frame):
         self.sections: dict[str, ttk.Label] = {}
         for key, title in (("pak", "Mod pak"), ("config", "Game.ini (rules and camera)"),
                            ("save", "Save file")):
-            box = ttk.LabelFrame(self, text=title, padding=8)
+            box = ttk.LabelFrame(body, text=title, padding=8)
             box.pack(fill="x", pady=(10, 0))
             label = ttk.Label(box, text="...", wraplength=700, justify="left")
             label.pack(anchor="w")
             self.sections[key] = label
 
         # Game plugins: code that runs inside the game, through the loader.
-        pbox = ttk.LabelFrame(self, text="Game plugins", padding=8)
+        pbox = ttk.LabelFrame(body, text="Game plugins", padding=8)
         pbox.pack(fill="x", pady=(10, 0))
         self.plugin_state = ttk.Label(pbox, text="...", wraplength=900, justify="left")
         self.plugin_state.pack(anchor="w")
@@ -96,7 +103,7 @@ class HomeTab(ttk.Frame):
                        "switch one on. Changes take effect the next time the game "
                        "starts.").pack(side="left", padx=(10, 0))
 
-        buttons = ttk.Frame(self)
+        buttons = ttk.Frame(body)
         buttons.pack(fill="x", pady=(14, 0))
         ttk.Button(buttons, text="Play", style="Accent.TButton",
                    command=self._play).pack(side="left")
@@ -117,7 +124,7 @@ class HomeTab(ttk.Frame):
                         ).pack(side="right", padx=(0, 12))
         self._checked_update = False
 
-        points = ttk.LabelFrame(self, text="Restore points - taken at every Save",
+        points = ttk.LabelFrame(body, text="Restore points - taken at every Save",
                                 padding=8)
         points.pack(fill="both", expand=True, pady=(14, 0))
         self.tree = ttk.Treeview(points, columns=("when", "what", "changed"),

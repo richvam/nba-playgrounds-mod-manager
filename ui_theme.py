@@ -130,6 +130,40 @@ def row_height(root: tk.Misc) -> int:
     return tkfont.nametofont("TkDefaultFont", root).metrics("linespace") + 8
 
 
+# The game's interface font is TT Squares Black Italic, a commercial face that
+# cannot be bundled. Chakra Petch Bold Italic (SIL Open Font License, from
+# Google Fonts; licence beside it) has the same squared, heavy-italic look and
+# ships in assets/fonts. It is registered for this process only - nothing is
+# installed in Windows - and used for tabs, headings and the Home menu; body
+# text stays the system font for legibility.
+DISPLAY_FONT_FILE = "ChakraPetch-BoldItalic.ttf"
+DISPLAY_FAMILY = "Chakra Petch"
+_display: str | None = None
+
+
+def _fonts_dir():
+    import sys
+    from pathlib import Path
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    return base / "assets" / "fonts"
+
+
+def display_family(root: tk.Misc) -> str | None:
+    """The display font's family once loaded, or None (the system font is used)."""
+    global _display
+    if _display is None:
+        _display = ""
+        path = _fonts_dir() / DISPLAY_FONT_FILE
+        try:
+            import ctypes
+            if path.exists() and ctypes.windll.gdi32.AddFontResourceExW(str(path), 0x10, 0):
+                if DISPLAY_FAMILY in tkfont.families(root):
+                    _display = DISPLAY_FAMILY
+        except (OSError, AttributeError):
+            pass
+    return _display or None
+
+
 def apply(root: tk.Tk) -> None:
     """Style the whole app. Call before building any widget."""
     style = ttk.Style(root)
@@ -140,7 +174,7 @@ def apply(root: tk.Tk) -> None:
             pass
         style.configure("Treeview", rowheight=row_height(root))
         style.configure("Accent.TButton")
-        style.configure("Title.TLabel")
+        style.configure("Title.TLabel", font=("Segoe UI", 14, "bold"))
         style.configure("Menu.TButton", padding=(10, 8), justify="center")
         return
 
@@ -150,6 +184,10 @@ def apply(root: tk.Tk) -> None:
     family = base.actual("family")
     size = base.actual("size")
     heading = (family, size, "bold")
+    display = display_family(root)
+    # The game's look for titles: squared heavy italic, a size up.
+    title = (display, size + 1, "bold italic") if display else heading
+    menu = (display, size + 1, "bold italic") if display else (family, size + 1, "bold italic")
     root.configure(background=p.bg)
 
     style.configure(".", background=p.panel, foreground=p.text, fieldbackground=p.field,
@@ -162,7 +200,7 @@ def apply(root: tk.Tk) -> None:
     style.configure("TLabel", background=p.panel, foreground=p.text)
     style.configure("TLabelframe", background=p.panel, bordercolor=p.border)
     style.configure("TLabelframe.Label", background=p.panel, foreground=p.accent,
-                    font=heading)
+                    font=title)
 
     style.configure("TButton", background=p.raised, foreground=p.text, bordercolor=p.border,
                     padding=(10, 4), relief="flat")
@@ -173,14 +211,16 @@ def apply(root: tk.Tk) -> None:
               bordercolor=[("focus", p.accent)])
 
     style.configure("Accent.TButton", background=p.accent, foreground=p.accent_text,
-                    font=heading, padding=(16, 5))
+                    font=title, padding=(16, 5))
     style.map("Accent.TButton", background=[("disabled", p.panel), ("pressed", "#ffb347"),
                                             ("active", "#ff9a3c")],
               foreground=[("disabled", p.quiet)])
-    style.configure("Title.TLabel", foreground=p.accent)
+    style.configure("Title.TLabel", foreground=p.accent,
+                    font=(display, size + 8, "bold italic") if display
+                    else ("Segoe UI", 14, "bold"))
     # Home menu tiles: the game's blue menu buttons, orange when pointed at.
     style.configure("Menu.TButton", background="#1d5fa8", foreground="#ffffff",
-                    font=(family, size + 2, "bold italic"), padding=(12, 10),
+                    font=menu, padding=(10, 4),
                     justify="center", bordercolor="#3f86d6")
     style.map("Menu.TButton", background=[("pressed", "#ffb347"), ("active", p.accent)],
               foreground=[("active", p.accent_text), ("pressed", p.accent_text)])
@@ -212,7 +252,7 @@ def apply(root: tk.Tk) -> None:
 
     style.configure("TNotebook", background=p.bg, bordercolor=p.border, tabmargins=(2, 4, 2, 0))
     style.configure("TNotebook.Tab", background=p.panel, foreground=p.quiet,
-                    padding=(14, 6), bordercolor=p.border, font=heading)
+                    padding=(14, 6), bordercolor=p.border, font=title)
     style.map("TNotebook.Tab", background=[("selected", p.accent), ("active", p.raised)],
               foreground=[("selected", p.accent_text), ("active", p.text)],
               expand=[("selected", (1, 2, 1, 0))])
@@ -278,8 +318,9 @@ class Splash(tk.Toplevel):
             pass
         base = tkfont.nametofont("TkDefaultFont", root)
         family, points = base.actual("family"), base.actual("size")
+        face = display_family(root) if NAME == COURT else None
         tk.Label(self, text=title, background=bg, foreground=accent,
-                 font=(family, points + 6, "bold italic")).pack(padx=40)
+                 font=(face or family, points + 6, "bold italic")).pack(padx=40)
         tk.Label(self, text=f"v{version}  -  getting the court ready...", background=bg,
                  foreground=fg, font=(family, points)).pack(padx=40, pady=(4, 28))
         self.update_idletasks()

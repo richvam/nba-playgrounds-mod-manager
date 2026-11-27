@@ -578,7 +578,11 @@ Play and the restore points.
 The app wears the game's colours: dark asphalt, orange for the selected tab
 and the Play button, court blue for selections, and tables sized to your
 display. Every tab draws its highlight colours (edited, quiet, warning) from
-one palette, so they stay readable. Prefer plain Windows? Tick **Classic look**
+one palette, so they stay readable. Tabs, headings and the Home menu use
+Chakra Petch Bold Italic, a free look-alike for the game's own squared, heavy
+italic lettering (TT Squares, a commercial font that can't be shipped). It's
+bundled under the SIL Open Font License (`assets/fonts/OFL.txt`) and loaded
+for the app only; nothing is installed in Windows. Prefer plain Windows? Tick **Classic look**
 on the Home tab; it takes effect the next time the app starts.
 
 A small splash card shows while the app starts. Tick **Menu sounds** on the

@@ -44,6 +44,7 @@ jobs:
         run: >
           pyinstaller --noconfirm --onedir --windowed
           --add-data "plugins/build;plugins"
+          --add-data "assets/fonts;assets/fonts"
           --name "NBA Playgrounds Mod Manager" app.py
 
       - name: Zip
