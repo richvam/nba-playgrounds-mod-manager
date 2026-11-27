@@ -18,7 +18,9 @@ import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import messagebox, ttk
 
-QUIET_COLOUR = "#888"
+import ui_theme
+
+QUIET_COLOUR = ui_theme.QUIET
 
 
 class MovesDialog(tk.Toplevel):

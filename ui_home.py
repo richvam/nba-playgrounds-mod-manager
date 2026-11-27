@@ -15,11 +15,12 @@ from tkinter import messagebox, ttk
 from nbapg import __version__, gamepath, updates
 
 import ui_packs
+import ui_theme
 
-OK_COLOUR = "#2e7d32"
-BAD_COLOUR = "#c62828"
-WARN_COLOUR = "#a06000"
-QUIET_COLOUR = "#888"
+OK_COLOUR = ui_theme.GOOD
+BAD_COLOUR = ui_theme.BAD
+WARN_COLOUR = ui_theme.CHANGED
+QUIET_COLOUR = ui_theme.QUIET
 
 KIND_LABELS = {
     "texture": "texture(s)", "audio": "sound(s)", "mesh": "model(s)",
@@ -35,7 +36,7 @@ class HomeTab(ttk.Frame):
 
         head = ttk.Frame(self)
         head.pack(fill="x")
-        ttk.Label(head, text="NBA Playgrounds Mod Manager",
+        ttk.Label(head, text="NBA Playgrounds Mod Manager", style="Title.TLabel",
                   font=("Segoe UI", 14, "bold")).pack(side="left")
         ttk.Label(head, text=f"  v{__version__}", foreground=QUIET_COLOUR).pack(side="left")
         self.update_label = ttk.Label(head, text="", foreground=WARN_COLOUR, cursor="hand2")
@@ -58,7 +59,8 @@ class HomeTab(ttk.Frame):
 
         buttons = ttk.Frame(self)
         buttons.pack(fill="x", pady=(14, 0))
-        ttk.Button(buttons, text="Play", command=self._play).pack(side="left")
+        ttk.Button(buttons, text="Play", style="Accent.TButton",
+                   command=self._play).pack(side="left")
         ttk.Button(buttons, text="Refresh", command=self.load).pack(side="left", padx=6)
         ttk.Button(buttons, text="Restore everything...",
                    command=self._restore_everything).pack(side="left")
@@ -67,6 +69,9 @@ class HomeTab(ttk.Frame):
                    ).pack(side="left", padx=(18, 0))
         ttk.Button(buttons, text="Export mod pack...",
                    command=lambda: ui_packs.export_dialog(self.app)).pack(side="left", padx=6)
+        self.classic_var = tk.BooleanVar(value=ui_theme.NAME == ui_theme.CLASSIC)
+        ttk.Checkbutton(buttons, text="Classic look", variable=self.classic_var,
+                        command=self._toggle_look).pack(side="right")
         self._checked_update = False
 
         points = ttk.LabelFrame(self, text="Restore points - taken at every Save",
@@ -169,6 +174,10 @@ class HomeTab(ttk.Frame):
         if self.release_url:
             import webbrowser
             webbrowser.open(self.release_url)
+
+    def _toggle_look(self) -> None:
+        ui_theme.choose(ui_theme.CLASSIC if self.classic_var.get() else ui_theme.COURT)
+        messagebox.showinfo("Look", "The new look takes effect the next time the app starts.")
 
     def _play(self) -> None:
         if gamepath.game_running():

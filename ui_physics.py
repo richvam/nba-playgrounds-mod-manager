@@ -14,8 +14,10 @@ from tkinter import messagebox, ttk
 
 from nbapg import gameconfig
 
-CHANGED = "#a06000"
-QUIET = "#888"
+import ui_theme
+
+CHANGED = ui_theme.CHANGED
+QUIET = ui_theme.QUIET
 
 
 def _same(a: str, b: str) -> bool:

@@ -533,6 +533,14 @@ Exhibition match. Which dunk the game then chose was not watched for.
 - Optional, for the PG2 Import tab only: NBA Playgrounds 2 installed (your own
   copy; no PG2 files are included with this app)
 
+## The look
+
+The app wears the game's colours: dark asphalt, orange for the selected tab
+and the Play button, court blue for selections, and tables sized to your
+display. Every tab draws its highlight colours (edited, quiet, warning) from
+one palette, so they stay readable. Prefer plain Windows? Tick **Classic look**
+on the Home tab; it takes effect the next time the app starts.
+
 ## Running it
 
 Double-click **`Run Mod Manager.bat`**. It installs the Python packages it needs
