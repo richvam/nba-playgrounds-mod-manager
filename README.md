@@ -545,6 +545,11 @@ display. Every tab draws its highlight colours (edited, quiet, warning) from
 one palette, so they stay readable. Prefer plain Windows? Tick **Classic look**
 on the Home tab; it takes effect the next time the app starts.
 
+A small splash card shows while the app starts. Tick **Menu sounds** on the
+Home tab to hear the game's own interface clicks when you switch tabs or pick
+a menu tile; they are read from your install (a replaced sound plays
+replaced) and are off unless you turn them on.
+
 Game art from your own install shows where it helps: the selected player's
 card beside his details on the Roster tab (your repainted card, if you made
 one), each team's logo in the Teams list, and on the Campaign tab the two

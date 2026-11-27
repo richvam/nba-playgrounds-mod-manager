@@ -94,6 +94,10 @@ class HomeTab(ttk.Frame):
         self.classic_var = tk.BooleanVar(value=ui_theme.NAME == ui_theme.CLASSIC)
         ttk.Checkbutton(buttons, text="Classic look", variable=self.classic_var,
                         command=self._toggle_look).pack(side="right")
+        self.sounds_var = tk.BooleanVar(value=self.app.sounds.on)
+        ttk.Checkbutton(buttons, text="Menu sounds", variable=self.sounds_var,
+                        command=lambda: self.app.sounds.set(self.sounds_var.get())
+                        ).pack(side="right", padx=(0, 12))
         self._checked_update = False
 
         points = ttk.LabelFrame(self, text="Restore points - taken at every Save",
@@ -202,6 +206,7 @@ class HomeTab(ttk.Frame):
         for tab in notebook.tabs():
             if notebook.tab(tab, "text").strip() == title:
                 notebook.select(tab)
+                self.app.sounds.play("choose")
                 return
 
     def _toggle_look(self) -> None:
