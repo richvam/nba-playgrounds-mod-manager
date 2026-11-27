@@ -35,6 +35,7 @@ except ImportError as _exc:  # pragma: no cover - startup guard
 from nbapg import APP_NAME, __version__, catalog, gamepath, modmanager
 from ui_courts import CourtFilter
 import ui_theme
+from ui_sounds import MenuSounds
 from ui_audio import AudioTab
 from ui_campaign import CampaignTab
 from ui_camera import CameraPage
@@ -148,11 +149,16 @@ class App(tk.Tk):
 
         ui_theme.apply(self)
         ui_theme.set_icon(self)
+        # A splash while the window is built; the main window shows once it is.
+        self.withdraw()
+        splash = ui_theme.Splash(self, APP_NAME, __version__)
 
         self.worker = Worker(self)
+        self.sounds = MenuSounds(self)
         self._build_ui()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(100, self._startup)
+        self.after(700, lambda: (splash.close(), self.deiconify()))
 
     # ------------------------------------------------------------------ UI
 
@@ -375,6 +381,7 @@ class App(tk.Tk):
 
     def _on_tab_changed(self, _event=None) -> None:
         tab = self.notebook.tab(self.notebook.select(), "text").strip()
+        self.sounds.play("move")
         if tab == "Home":
             self.home_tab.load()
         if self.manager is None:

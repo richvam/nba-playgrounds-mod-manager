@@ -256,3 +256,42 @@ def apply(root: tk.Tk) -> None:
     root.option_add("*Entry.insertBackground", p.text)
     root.option_add("*Spinbox.background", p.field)
     root.option_add("*Spinbox.foreground", p.text)
+
+
+class Splash(tk.Toplevel):
+    """A small borderless card shown while the main window is built."""
+
+    def __init__(self, root: tk.Tk, title: str, version: str):
+        super().__init__(root)
+        self.overrideredirect(True)
+        bg = P.panel or "#1f2329"
+        fg = P.text if NAME == COURT else "#eceff4"
+        accent = P.accent or "#f58220"
+        self.configure(background=bg, highlightthickness=2, highlightbackground=accent)
+        scale = row_height(root) / 28
+        size = int(96 * max(1.0, scale))
+        try:
+            from PIL import ImageTk
+            self._ball = ImageTk.PhotoImage(ball_image(size), master=self)
+            tk.Label(self, image=self._ball, background=bg).pack(padx=40, pady=(28, 10))
+        except Exception:
+            pass
+        base = tkfont.nametofont("TkDefaultFont", root)
+        family, points = base.actual("family"), base.actual("size")
+        tk.Label(self, text=title, background=bg, foreground=accent,
+                 font=(family, points + 6, "bold italic")).pack(padx=40)
+        tk.Label(self, text=f"v{version}  -  getting the court ready...", background=bg,
+                 foreground=fg, font=(family, points)).pack(padx=40, pady=(4, 28))
+        self.update_idletasks()
+        w, h = self.winfo_reqwidth(), self.winfo_reqheight()
+        x = (self.winfo_screenwidth() - w) // 2
+        y = (self.winfo_screenheight() - h) // 2
+        self.geometry(f"{w}x{h}+{x}+{y}")
+        self.lift()
+        self.update()
+
+    def close(self) -> None:
+        try:
+            self.destroy()
+        except tk.TclError:
+            pass
