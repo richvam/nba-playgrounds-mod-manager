@@ -95,7 +95,7 @@ original is instant and needs no backup.
 
 ### Gameplay sliders
 
-- **178 sliders across 14 categories**, covering every gameplay number the game
+- **259 sliders across 18 categories**, covering every gameplay number the game
   keeps in its data: CPU shot selection and shot success, on-fire behaviour,
   passing and dribbling, blocks and steals, pushes and elbows, rebounding,
   defensive positioning, tempo and strategy, plus the global movement, block and
@@ -425,6 +425,11 @@ Three groups on **Gameplay > Sliders** tune progression, layered into
   (2026-11-12): with the thresholds lowered, bronze players showed as gold.
 - **Card Packs**: silver and gold pack prices and pack-content counts. The PC
   menus have no coin store, so these are unconfirmed.
+- **Card Packs - Level-up Rewards**: the pack your profile gets on each level-up,
+  in the game's four tiers (levels 1-10, 11-24, 25-49 and 50): how many packs,
+  gold or silver, how many new cards of each rarity are guaranteed, the chance
+  of each rarity per card, and the at-least-one-epic/legendary chances and how
+  fast they grow. Tournament prize packs are on the Campaign tab.
 
 Choosing a CPU difficulty preset now changes only the CPU sliders; event,
 progression and pack values stay as you set them.
@@ -881,7 +886,7 @@ player whose height is locked, edit the base player they inherit from.
 Open the **Gameplay** tab.
 
 1. Pick a **difficulty preset** — Rookie, Pro, All-Star, Superstar or Hall of
-   Fame — and press **Load preset**. That fills all 178 sliders with a coherent
+   Fame — and press **Load preset**. That fills all 259 sliders with a coherent
    starting point. All-Star is the game's stock tuning.
 2. Choose a category on the left, or type in **Find** to search every category
    at once, and drag a slider or type an exact number next to it.

@@ -96,9 +96,13 @@ class SliderSpec:
     note: str = ""
     part: str = ""          # "X"/"Y" for one half of a Vector2D
     unit: str = ""
+    array: str = ""         # a field of one element of an array of structs...
+    element: int = -1       # ...this one
 
     @property
     def id(self) -> str:
+        if self.array:
+            return f"{self.array}[{self.element}].{self.key}"
         return f"{self.key}.{self.part}" if self.part else self.key
 
     @property
@@ -123,6 +127,38 @@ def _time(key: str, label: str, top: float = 30, note: str = "") -> SliderSpec:
 
 def _angle(key: str, label: str, note: str = "") -> SliderSpec:
     return SliderSpec(key, label, GROUP_AI, "float", 0, 360, note, unit="deg")
+
+
+# The packs a profile is given on levelling up: four tiers of level ranges in
+# NBDefaultContent's `CardsPacksConfigLevel` array. Every field is serialised in
+# every tier, so these are edited in place and never added. The gold/silver
+# switch is a bool, shown as a 0-1 int.
+LEVEL_PACKS_ARRAY = "CardsPacksConfigLevel"
+LEVEL_PACK_TIERS = ("Levels 1-10", "Levels 11-24", "Levels 25-49", "Level 50")
+
+
+def _level_pack_sliders() -> tuple[SliderSpec, ...]:
+    out: list[SliderSpec] = []
+    for i, tier in enumerate(LEVEL_PACK_TIERS):
+        def add(key, label, kind, top, note="", unit=""):
+            out.append(SliderSpec(key, f"{tier}: {label}", GROUP_CONTENT, kind, 0, top,
+                                  note, unit=unit, array=LEVEL_PACKS_ARRAY, element=i))
+        add("NumPacksGiven", "packs per level-up", "int", 10)
+        add("GivenPacksAreGold", "gold packs (1) or silver (0)", "int", 1)
+        add("NumCommonsNotRepeated", "new commons guaranteed", "int", 5)
+        add("NumEpicsNotRepeated", "new epics guaranteed", "int", 5)
+        add("NumLegendariesNotRepeated", "new legendaries guaranteed", "int", 5)
+        add("ProbabilityCommon", "chance of a common", "float", 100, unit="%")
+        add("ProbabilityEpic", "chance of an epic", "float", 100, unit="%")
+        add("ProbabilityLegendary", "chance of a legendary", "float", 100,
+            "The three chances are per card; the shipped tiers add up to 100.", unit="%")
+        add("AtLeast1Epic", "at least one epic", "float", 100, unit="%")
+        add("AtLeast1Legendary", "at least one legendary", "float", 100, unit="%")
+        add("AtLeast1IncrementEpic", "epic chance growth", "float", 100,
+            "Added to the at-least-one chance after each pack without one.", unit="%")
+        add("AtLeast1IncrementLegendary", "legendary chance growth", "float", 100,
+            unit="%")
+    return tuple(out)
 
 
 @dataclass(frozen=True)
@@ -595,6 +631,13 @@ CATEGORIES: tuple[Category, ...] = (
                        "Shipped 2. Meaning not confirmed in game yet."),
         ),
     ),
+
+    Category(
+        "Card Packs - Level-up Rewards",
+        "The pack your profile is given each time it levels up, in four tiers by "
+        "level. Most of your cards come from these.",
+        _level_pack_sliders(),
+    ),
 )
 
 ALL_SLIDERS: dict[str, SliderSpec] = {
@@ -632,6 +675,13 @@ def same_value(spec: SliderSpec, a: float | None, b: float | None) -> bool:
 # appending a missing one safe to do generically.
 _SCALAR_TYPES = {"FloatProperty": "<f", "IntProperty": "<i", "UInt32Property": "<I"}
 
+# A bool keeps its value in the tag: name, type, size, array index, then the byte.
+BOOL_AT = 24
+# Between an array of structs' element count and its first element, UE 4.14
+# writes one inner StructProperty tag: name, type, size, index, struct name,
+# guid and has-guid byte.
+INNER_TAG_SIZE = 8 + 8 + 4 + 4 + 8 + 16 + 1
+
 # The type to use when a property has to be added because the cooked asset left
 # it at the native class default. Taken from the assets that do serialise it.
 _ADD_AS = {
@@ -653,6 +703,8 @@ def _export_index(package: upackage.Package, export_name: str) -> int:
 
 
 def _read_prop(blob: bytes, prop: roster.Property, spec: SliderSpec) -> float | None:
+    if prop.type == "BoolProperty":
+        return float(blob[prop.tag_at + BOOL_AT]) if spec.kind == "int" else None
     if spec.part:
         if prop.type != "StructProperty" or prop.size < 8:
             return None
@@ -666,6 +718,9 @@ def _read_prop(blob: bytes, prop: roster.Property, spec: SliderSpec) -> float | 
 
 def _write_prop(blob: bytearray, prop: roster.Property, spec: SliderSpec,
                 value: float) -> None:
+    if prop.type == "BoolProperty":
+        blob[prop.tag_at + BOOL_AT] = 1 if value >= 0.5 else 0
+        return
     if spec.part:
         struct.pack_into("<f", blob, prop.value_at + (0 if spec.part == "X" else 4),
                          value)
@@ -693,6 +748,44 @@ def _new_tag(package: upackage.Package, spec: SliderSpec, value: float) -> bytes
             + payload)
 
 
+def _array_elements(blob: bytes, names: list[str], props: list[roster.Property],
+                    array: str) -> list[dict[str, roster.Property]]:
+    """The fields of each element of a top-level array of structs, by name."""
+    prop = next((p for p in props if p.name == array), None)
+    if prop is None or prop.type != "ArrayProperty" or prop.extra != "StructProperty":
+        return []
+    count = struct.unpack_from("<i", blob, prop.value_at)[0]
+    if not 0 <= count <= 4096:
+        raise SliderError(f"implausible {array} length {count}")
+    out, offset = [], prop.value_at + 4 + INNER_TAG_SIZE
+    for _ in range(count):
+        element = roster.walk_properties(blob, names, offset)
+        if not element:
+            raise SliderError(f"an {array} entry could not be read")
+        out.append({p.name: p for p in element})
+        offset = element[-1].value_at + element[-1].size + 8     # + the "None"
+    if offset != prop.value_at + prop.size:
+        raise SliderError(f"{array} did not decode to its stored length")
+    return out
+
+
+def _lookup(blob: bytes, names: list[str], props: list[roster.Property]):
+    """A function from a spec to the property it edits, or None."""
+    by_name = {p.name: p for p in props if p.array_index == 0}
+    arrays: dict[str, list] = {}
+
+    def find(spec: SliderSpec) -> roster.Property | None:
+        if not spec.array:
+            return by_name.get(spec.key)
+        if spec.array not in arrays:
+            arrays[spec.array] = _array_elements(blob, names, props, spec.array)
+        elements = arrays[spec.array]
+        if not 0 <= spec.element < len(elements):
+            return None
+        return elements[spec.element].get(spec.key)
+    return find
+
+
 def read_export(package: upackage.Package, index: int,
                 specs: Iterable[SliderSpec]) -> dict[str, float]:
     """Every slider value this export actually carries."""
@@ -701,10 +794,10 @@ def read_export(package: upackage.Package, index: int,
     props = roster.walk_properties(blob, names, 0)
     if props is None:
         raise SliderError("could not read the property list")
-    by_name = {p.name: p for p in props if p.array_index == 0}
+    find = _lookup(blob, names, props)
     out: dict[str, float] = {}
     for spec in specs:
-        prop = by_name.get(spec.key)
+        prop = find(spec)
         if prop is None:
             continue
         value = _read_prop(blob, prop, spec)
@@ -726,7 +819,7 @@ def patch_export(package: upackage.Package, index: int,
     props = roster.walk_properties(bytes(blob), names, 0)
     if props is None:
         raise SliderError("could not read the property list")
-    by_name = {p.name: p for p in props if p.array_index == 0}
+    find = _lookup(bytes(blob), names, props)
 
     changed = False
     additions: list[tuple[SliderSpec, float]] = []
@@ -734,11 +827,13 @@ def patch_export(package: upackage.Package, index: int,
         if spec.id not in values or spec.key in RESERVED_AI_KEYS:
             continue
         wanted = clamp(spec, values[spec.id])
-        prop = by_name.get(spec.key)
+        prop = find(spec)
         if prop is None:
             # A Vector2D ships in every config that has one, so a missing
             # struct means this asset simply does not use it - leave it be.
-            if not spec.part:
+            # Array fields are edited in place only: every shipped element
+            # carries all of them, and adding one would resize the array.
+            if not spec.part and not spec.array:
                 additions.append((spec, wanted))
                 changed = True
             continue
