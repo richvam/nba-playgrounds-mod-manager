@@ -568,6 +568,22 @@ Name your PNGs after the textures (`Cards_102_Kyrie_Irving.png`), put them in a
 folder, and use **Import folder…**. Anything that does not match a texture name
 is skipped and reported.
 
+### Reskin a whole court
+
+The **Court** filter on the Textures and Models tabs narrows either list to one
+of the 13 courts: the textures and meshes that court is built from, worked out
+from the court's own maps (so New York's list finds its Rucker Park floor in a
+folder that is not named after it), plus its arena card and reward art.
+Anything every court shares, such as the hoop and the ball, is left out. The
+first use after installing or updating the game takes about twenty seconds;
+after that it is instant.
+
+To reskin a court: pick it, click the list and press **Ctrl+A**, **Export
+selected...** to a folder, repaint what you like, then put just the files you
+changed in a folder of their own and **Import folder...** it - every PNG
+imported becomes a mod, so unchanged ones are best left out. Meshes work the same way with
+**Export listed...** on the Models tab. A finished court travels as a mod pack.
+
 ## How to replace a sound
 
 1. Open the **Audio** tab and find a clip — search by name, or filter by

@@ -680,7 +680,7 @@ up for free. Revised order: B1, C1/C2, A3/A4, **E**, A1, then the rest.
 
 | # | Feature | Plan | Unknowns |
 |---|---|---|---|
-| G1 | **Court reskins** | Group a court's textures and static meshes into one editable "court" view; possible today piece by piece on the Textures and Models tabs | None; shareable as a pack |
+| G1 | **Court reskins** — *built 2026-11-26: a Court filter on the Textures and Models tabs (`nbapg/courts.py`): membership read from each court's maps by following package imports, shared assets dropped, arena art added by name; cached. No new writer, so nothing to check in game* | Group a court's textures and static meshes into one editable "court" view; possible today piece by piece on the Textures and Models tabs | None; shareable as a pack |
 | G2 | **A 14th court** | Clone an arena blueprint and its map under a new name and append it to the `Arenas` registry (13 today), the same way players are added | Maps (`.umap`) have never been parsed or renamed by the tool; whether the court picker accepts a 14th entry - **in-game**, test with an unmodified clone first |
 | G3 | **PG2 courts (experiment)** | Not a map conversion - a 4.20 level will not load in 4.14. Instead: clone a PG1 court (G2), then replace its static meshes and textures with ones read from the user's PG2 install, as the player import does | Needs a 4.20 static mesh reader, moving and adding actors inside a cooked map, lighting (baked lightmaps will not match new geometry), and the hoop, floor markings and camera bounds lining up with gameplay code. The largest research item on this list |
 

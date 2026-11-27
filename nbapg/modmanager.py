@@ -24,8 +24,8 @@ from typing import Callable
 
 from PIL import Image, ImageDraw
 
-from . import (animations, appearance, audio, campaign, catalog, gameconfig, gamepath, material,
-               mesh, meshbuild,
+from . import (animations, appearance, audio, campaign, catalog, courts, gameconfig, gamepath,
+               material, mesh, meshbuild,
                meshexport, meshimport, meshindex, render3d, roster, rosteradd,
                restorepoints, savegame, sliders, uasset, upackage, upak)
 from . import jersey as jersey_art
@@ -275,6 +275,7 @@ class ModManager:
         self._mesh_cache: tuple[tuple[str, bool], mesh.MeshAsset] | None = None
         self._anim_index: dict[str, list[str]] | None = None
         self._move_cache: dict | None = None
+        self._courts: dict[str, frozenset[str]] | None = None
         self._save: savegame.SaveFile | None = None
         self._sliders: dict[str, float] = {}
         self._campaign: dict[str, dict] = {}
@@ -4568,6 +4569,18 @@ class ModManager:
                force: bool = False) -> list[meshindex.MeshEntry]:
         """Every StaticMesh and SkeletalMesh in the game, sorted by name."""
         return meshindex.get_index(self.pak_paths, self.archive, progress, force)
+
+    def court_assets(self, progress: Callable[[int, int], None] | None = None
+                     ) -> dict[str, frozenset[str]]:
+        """court name -> the shipped assets that make it look like itself.
+
+        Read from each court's maps (see `courts`), cached on disk; the first
+        call after a game update takes about twenty seconds.
+        """
+        if self._courts is None:
+            index = courts.get_index(self.pak_paths, self.archive, progress)
+            self._courts = {name: frozenset(assets) for name, assets in index.items()}
+        return self._courts
 
     def resolve_asset(self, asset: str) -> str:
         """Match a package path to a pak entry, ignoring case.
