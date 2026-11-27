@@ -542,6 +542,22 @@ the game loads, which passes the game's own calls on to the real one in
 Windows. **Restore everything** takes the loader and every plugin out again.
 An `XAPOFX1_5.dll` that another tool put there is never touched.
 
+Two camera plugins ship with the app. Only one can be on at a time:
+
+- **Behind-the-ball camera:** a 2K-style view from behind the ball handler,
+  aimed at the hoop. It swings round with him as he moves along the arc, but
+  never more than 50 degrees off straight down the court, so it stays out of
+  the stands.
+- **Smart side camera:** the broadcast side view. It pans up to 20 degrees
+  toward the play so the hoop stays in shot, and tightens as the ball handler
+  nears the rim.
+
+NBA Playgrounds is played half-court: both teams attack one hoop and check the
+ball after a change of possession. So the camera never needs to turn round,
+and both plugins aim at that one hoop. They steer the game's own camera by
+feeding it targets each frame, and it eases toward them itself. **Checked in
+game (2026-11-27):** both modes held up through Exhibition matches.
+
 - **Plugins are code.** Turn on only ones you trust.
 - **Mod packs:** a pack can name plugins that ship with this app, but never
   carries one and never turns one on.

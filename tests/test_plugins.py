@@ -73,6 +73,22 @@ def main() -> int:
               and not plugins.plugin_dir(root).exists())
         check("a second remove_all has nothing to do", not plugins.remove_all(root))
 
+        print("\nthe camera plugins")
+        cams = {p.name: p for p in plugins.available() if p.exclusive == "camera"}
+        check("both camera plugins ship, in one exclusive group",
+              set(cams) == {"camera_behind", "camera_side"}, str(sorted(cams)))
+        check("their description is the first line only",
+              all("\n" not in p.description and p.description for p in cams.values()))
+        plugins.set_enabled(root, "camera_behind", True)
+        plugins.set_enabled(root, "camera_side", True)
+        check("turning one on turns the other off", plugins.enabled(root) == ["camera_side"])
+        plugins.set_enabled(root, "hello", True)
+        check("plugins outside the group are not affected",
+              plugins.enabled(root) == ["camera_side", "hello"])
+        plugins.remove_all(root)
+        check("the loader probes memory instead of asking Windows for each read",
+              b"AddVectoredExceptionHandler" in data)
+
         print("\nmod packs name plugins, never switch them on")
         from nbapg import modpack
 

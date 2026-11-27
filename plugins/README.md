@@ -1,8 +1,9 @@
 # Game plugins
 
 Plugins are small 64-bit DLLs that run inside NBA Playgrounds. They can read
-and change what the data files cannot reach. An example is turning the camera
-when possession changes.
+and change what the data files cannot reach. An example is a camera that
+follows the ball handler: `bundled/camera_behind` and `bundled/camera_side`,
+both built from `shared/camera.c`.
 
 ## How it works
 
@@ -54,6 +55,7 @@ a thread of its own and looks for them, for example by walking
 | `class_of(obj)`, `outer_of(obj)`, `is_a(obj, cls)` | an object's type and owner |
 | `find_object(full_name)` | an object by its full name |
 | `property_offset(cls, name)` | where a reflected property sits inside an instance, or -1 |
+| `readable(ptr, len)` | whether memory can be read right now; check before following any pointer the game may free |
 
 Add a `plugin.txt` with one line describing the plugin; the Home tab shows it
 beside the plugin's switch. Put the plugin in its own folder under `bundled/`
@@ -74,6 +76,14 @@ Release builds run the same script and ship `plugins/build/` with the app.
 - **Packs never carry plugins.** A mod pack can name plugins that ship with
   this app, but it never carries a DLL and never turns one on. The person
   installing the pack decides.
+- **Check before you follow a pointer.** Live objects such as the ball, a
+  player or the match camera come and go. Use `readable()` on any pointer you
+  follow, and confirm an object is still in the object list (its index at
+  +0x0C should give back the same pointer from `object_at`) before you write
+  to it. A bad read kills the plugin's thread. The loader's own walks are
+  capped, and `readable()` probes memory instead of asking Windows each time.
+  The first version asked Windows, and a scan of the object list during a
+  match took minutes.
 - **Take as little as possible.** Read freely. Write only a property whose
   type you know, never free anything, and keep working if an object you look
   for isn't there yet.

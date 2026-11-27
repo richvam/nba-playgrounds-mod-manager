@@ -19,6 +19,7 @@
 #ifndef NBAPG_PLUGIN_H
 #define NBAPG_PLUGIN_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -54,6 +55,11 @@ typedef struct NbapgApi {
 
     /* Is `object` an instance of `cls` (or a subclass)? */
     int (*is_a)(void *object, void *cls);
+
+    /* Can `len` bytes at `p` be read right now? Check before following any
+       pointer the game may have freed - a ball holder, a camera between
+       matches. A bad read kills the plugin's thread. */
+    int (*readable)(const void *p, size_t len);
 } NbapgApi;
 
 typedef int (*nbapg_plugin_init_fn)(const NbapgApi *api);

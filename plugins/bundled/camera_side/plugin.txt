@@ -1,0 +1,2 @@
+Smart side camera: the broadcast view, panning towards the play and tightening near the rim.
+exclusive: camera

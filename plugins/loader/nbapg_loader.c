@@ -22,7 +22,7 @@
 
 #include "../include/nbapg_plugin.h"
 
-#define LOADER_VERSION "1.0"
+#define LOADER_VERSION "1.1"
 
 /* How the manager recognises this file as its own, and never touches an
    XAPOFX1_5.dll it did not install. Exported so the linker keeps it. */
@@ -75,16 +75,51 @@ static void log_line(const char *fmt, ...) {
 
 /* --------------------------------------------------------- safe memory reads */
 
-static int readable(const void *p, size_t n) {
-    if ((uintptr_t)p < 0x10000 || (uintptr_t)p > 0x7FFFFFFEFFFFULL) return 0;
-    MEMORY_BASIC_INFORMATION mbi;
-    const char *a = (const char *)p, *end = a + n;
-    while (a < end) {
-        if (!VirtualQuery(a, &mbi, sizeof mbi)) return 0;
-        if (mbi.State != MEM_COMMIT) return 0;
-        if (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) return 0;
-        a = (const char *)mbi.BaseAddress + mbi.RegionSize;
+/* Asking Windows about every pointer (VirtualQuery) is correct but, during a
+   match, so slow that a scan of the object list took minutes: the game holds
+   the address-space lock while it allocates. So memory is probed instead: a
+   one-byte read in the routine below, and if that exact instruction faults,
+   the exception handler moves execution to the "no" exit. No other fault in
+   the process is touched. A guard page the probe trips is put back. */
+int nbapg_probe1(const void *p);
+extern char nbapg_probe1_load[], nbapg_probe1_fault[];
+__asm__(".intel_syntax noprefix\n"
+        ".globl nbapg_probe1\n"
+        ".globl nbapg_probe1_load\n"
+        ".globl nbapg_probe1_fault\n"
+        "nbapg_probe1:\n"
+        "nbapg_probe1_load:\n"
+        "    movzx eax, byte ptr [rcx]\n"
+        "    mov eax, 1\n"
+        "    ret\n"
+        "nbapg_probe1_fault:\n"
+        "    xor eax, eax\n"
+        "    ret\n"
+        ".att_syntax\n");
+
+static LONG CALLBACK probe_fault(EXCEPTION_POINTERS *e) {
+    if ((char *)e->ContextRecord->Rip != nbapg_probe1_load) return EXCEPTION_CONTINUE_SEARCH;
+    DWORD code = e->ExceptionRecord->ExceptionCode;
+    if (code == STATUS_GUARD_PAGE_VIOLATION) {
+        /* The read consumed the guard; put it back and report "unreadable". */
+        void *page = (void *)e->ExceptionRecord->ExceptionInformation[1];
+        MEMORY_BASIC_INFORMATION mbi;
+        DWORD old;
+        if (VirtualQuery(page, &mbi, sizeof mbi))
+            VirtualProtect(page, 1, mbi.Protect | PAGE_GUARD, &old);
+    } else if (code != EXCEPTION_ACCESS_VIOLATION) {
+        return EXCEPTION_CONTINUE_SEARCH;
     }
+    e->ContextRecord->Rip = (DWORD64)nbapg_probe1_fault;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+static int readable(const void *p, size_t n) {
+    uintptr_t a = (uintptr_t)p;
+    if (a < 0x10000 || a > 0x7FFFFFFEFFFFULL || n == 0) return 0;
+    uintptr_t last = a + n - 1;
+    for (uintptr_t page = a & ~(uintptr_t)0xFFF; page <= last; page += 0x1000)
+        if (!nbapg_probe1((const void *)(page < a ? a : page))) return 0;
     return 1;
 }
 
@@ -171,8 +206,16 @@ static void *api_find_object(const char *full) {
     return NULL;
 }
 
+/* Every chain walk is capped: an object list slot can hold an object the
+   engine is freeing, whose class pointers lead in a circle (seen in game - a
+   plugin thread hung in an uncapped walk). */
+#define MAX_SUPERS 64
+#define MAX_FIELDS 4096
+
 static int api_is_a(void *o, void *cls) {
-    for (void *c = api_class_of(o); c; c = rd_ptr((uint8_t *)c + STRUCT_SUPER))
+    int depth = 0;
+    for (void *c = api_class_of(o); c && depth < MAX_SUPERS;
+         c = rd_ptr((uint8_t *)c + STRUCT_SUPER), depth++)
         if (c == cls) return 1;
     return 0;
 }
@@ -180,18 +223,22 @@ static int api_is_a(void *o, void *cls) {
 static int api_property_offset(void *cls, const char *prop) {
     char buf[256];
     if (prop_offset_at < 0) return -1;
-    for (void *c = cls; c; c = rd_ptr((uint8_t *)c + STRUCT_SUPER))
-        for (void *f = rd_ptr((uint8_t *)c + STRUCT_CHILDREN); f;
-             f = rd_ptr((uint8_t *)f + FIELD_NEXT))
+    int depth = 0;
+    for (void *c = cls; c && depth < MAX_SUPERS;
+         c = rd_ptr((uint8_t *)c + STRUCT_SUPER), depth++) {
+        int n = 0;
+        for (void *f = rd_ptr((uint8_t *)c + STRUCT_CHILDREN); f && n < MAX_FIELDS;
+             f = rd_ptr((uint8_t *)f + FIELD_NEXT), n++)
             if (strcmp(api_name_of(f, buf, sizeof buf), prop) == 0)
                 return rd_i32((uint8_t *)f + prop_offset_at);
+    }
     return -1;
 }
 
 static NbapgApi api = {
     NBAPG_API_VERSION, log_line, api_object_count, api_object_at, api_name_of,
     api_full_name, api_fname, api_class_of, api_outer_of, api_find_object,
-    api_property_offset, api_is_a,
+    api_property_offset, api_is_a, readable,
 };
 
 /* ------------------------------------------------------------------ scanning */
@@ -359,6 +406,7 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(self);
         InitializeCriticalSection(&log_lock);
+        AddVectoredExceptionHandler(1, probe_fault);
         char exe[MAX_PATH];
         GetModuleFileNameA(NULL, exe, MAX_PATH);
         char *slash = strrchr(exe, '\\');

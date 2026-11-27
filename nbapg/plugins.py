@@ -36,6 +36,7 @@ class Plugin:
     name: str             # file stem: "hello"
     description: str
     path: Path            # the built DLL this app installs from
+    exclusive: str = ""   # plugins sharing a group cannot be on together ("camera")
 
 
 def binaries_dir(game_root: str | Path) -> Path:
@@ -77,8 +78,15 @@ def available() -> list[Plugin]:
         if dll.name.lower() == LOADER_NAME.lower():
             continue
         about = dll.with_suffix(".txt")
-        text = about.read_text(encoding="utf-8").strip() if about.exists() else ""
-        out.append(Plugin(dll.stem, text, dll))
+        lines = about.read_text(encoding="utf-8").splitlines() if about.exists() else []
+        text, group = "", ""
+        for line in lines:
+            key, _, value = line.partition(":")
+            if key.strip().lower() == "exclusive" and value.strip():
+                group = value.strip().lower()
+            elif line.strip() and not text:
+                text = line.strip()
+        out.append(Plugin(dll.stem, text, dll, group))
     return out
 
 
@@ -119,11 +127,17 @@ def install_loader(game_root: str | Path) -> None:
 def set_enabled(game_root: str | Path, name: str, on: bool) -> None:
     target = plugin_dir(game_root) / f"{name}.dll"
     if on:
-        match = next((p for p in available() if p.name == name), None)
+        shipped = available()
+        match = next((p for p in shipped if p.name == name), None)
         if match is None:
             raise PluginError(f"no plugin called {name}")
         if loader_state(game_root) != "ours":
             install_loader(game_root)
+        if match.exclusive:
+            # Only one of a group runs - two camera plugins would fight.
+            for other in shipped:
+                if other.name != name and other.exclusive == match.exclusive:
+                    set_enabled(game_root, other.name, False)
         _copy(match.path, target)
     elif target.exists():
         try:
