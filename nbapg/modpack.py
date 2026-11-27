@@ -308,6 +308,16 @@ class Conflict:
     same: bool = False        # the pack's version equals yours: nothing to do
 
 
+def _show(value):
+    """A value as a conflict line shows it: a picked move set by its size, a
+    player blueprint by its file name."""
+    if isinstance(value, list):
+        return f"{len(value)} picked moves"
+    if isinstance(value, str) and value.endswith(".uasset"):
+        return value.rsplit("/", 1)[-1].removesuffix(".uasset")
+    return value
+
+
 def _dict_diff(mine: dict, theirs: dict, labels: dict | None = None) -> list[str]:
     labels = labels or {}
     out = []
@@ -315,11 +325,11 @@ def _dict_diff(mine: dict, theirs: dict, labels: dict | None = None) -> list[str
         a, b = mine.get(key), theirs.get(key)
         name = labels.get(key, key)
         if key not in theirs:
-            out.append(f"{name}: yours {a} (the pack does not set it)")
+            out.append(f"{name}: yours {_show(a)} (the pack does not set it)")
         elif key not in mine:
-            out.append(f"{name}: pack sets {b}")
+            out.append(f"{name}: pack sets {_show(b)}")
         elif a != b:
-            out.append(f"{name}: yours {a}, pack {b}")
+            out.append(f"{name}: yours {_show(a)}, pack {_show(b)}")
     return out
 
 

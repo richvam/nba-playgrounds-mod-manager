@@ -976,6 +976,9 @@ class RosterTab(ttk.Frame):
         self.btn_anim_apply = ttk.Button(anim_line, text="Apply", width=7,
                                          command=self._apply_animations)
         self.btn_anim_apply.pack(side="left", padx=(4, 0))
+        self.btn_anim_pick = ttk.Button(anim_line, text="Pick moves...",
+                                        command=self._pick_moves)
+        self.btn_anim_pick.pack(side="left", padx=(4, 0))
         self.anim_note = ttk.Label(anim_box, text="", foreground="#666", wraplength=396,
                                    justify="left")
         self.anim_note.pack(fill="x", pady=(4, 0))
@@ -1026,7 +1029,7 @@ class RosterTab(ttk.Frame):
     def _set_enabled(self, enabled: bool):
         state = "normal" if enabled else "disabled"
         for btn in (self.btn_save, self.btn_reset, self.btn_restore, self.btn_copy,
-                    self.btn_anim_apply):
+                    self.btn_anim_apply, self.btn_anim_pick):
             btn.configure(state=state)
         self.anim_action_box.configure(state="readonly" if enabled else "disabled")
         self.anim_source_box.configure(state="readonly" if enabled else "disabled")
@@ -1302,7 +1305,9 @@ class RosterTab(ttk.Frame):
             self.anim_source_box.configure(values=list(self._anim_sources))
             now = current.get(action, "")
             label = STOCK_ANIMATIONS
-            if now and now != "own":
+            if now == "picked":
+                note = "Now: a set picked move by move."
+            elif now and now != "own":
                 label = next((k for k, v in self._anim_sources.items() if v == now),
                              STOCK_ANIMATIONS)
                 note = f"Now: copied from {now.rsplit('/', 1)[-1].removesuffix('.uasset')}."
@@ -1313,6 +1318,40 @@ class RosterTab(ttk.Frame):
             self.anim_source_var.set(label)
             self.anim_note.configure(
                 text=f"{note} {len(sources)} player(s) have their own {action} set.")
+
+        self.app.worker.submit(work, done, self.app.report_error)
+
+    def _pick_moves(self):
+        """Open the move-by-move editor for the chosen action."""
+        entry = self.current
+        manager = self.app.manager
+        if entry is None or manager is None:
+            return
+        action = self.anim_action_var.get()
+
+        def work():
+            return manager.animation_moves(entry.asset, action), manager.move_pool(action)
+
+        def done(result):
+            from ui_moves import MovesDialog
+            moves, pool = result
+            dialog = MovesDialog(self.winfo_toplevel(), entry.name, action, moves, pool)
+            self.wait_window(dialog)
+            if dialog.result is None:
+                return
+            chosen = dialog.result or None          # [] means the shipped set
+            name = entry.name
+
+            def save():
+                return manager.set_animation_moves(entry.asset, action, chosen)
+
+            def saved(_record):
+                what = (f"a picked {action} set ({len(chosen)} moves)" if chosen
+                        else f"the shipped {action} set")
+                self._reload_players(f"{name} now uses {what}.")
+                self._show_animations(entry)
+
+            self.app.worker.submit(save, saved, self.app.report_error)
 
         self.app.worker.submit(work, done, self.app.report_error)
 
