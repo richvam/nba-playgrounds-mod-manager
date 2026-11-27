@@ -535,6 +535,10 @@ Exhibition match. Which dunk the game then chose was not watched for.
 
 ## The look
 
+The Home tab opens like the game does, with a menu of big buttons - Roster,
+Teams, Campaign, Gameplay, Textures, Models, Audio - above what is installed,
+Play and the restore points.
+
 The app wears the game's colours: dark asphalt, orange for the selected tab
 and the Play button, court blue for selections, and tables sized to your
 display. Every tab draws its highlight colours (edited, quiet, warning) from

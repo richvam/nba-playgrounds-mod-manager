@@ -141,6 +141,7 @@ def apply(root: tk.Tk) -> None:
         style.configure("Treeview", rowheight=row_height(root))
         style.configure("Accent.TButton")
         style.configure("Title.TLabel")
+        style.configure("Menu.TButton", padding=(10, 8), justify="center")
         return
 
     p = P
@@ -177,6 +178,12 @@ def apply(root: tk.Tk) -> None:
                                             ("active", "#ff9a3c")],
               foreground=[("disabled", p.quiet)])
     style.configure("Title.TLabel", foreground=p.accent)
+    # Home menu tiles: the game's blue menu buttons, orange when pointed at.
+    style.configure("Menu.TButton", background="#1d5fa8", foreground="#ffffff",
+                    font=(family, size + 2, "bold italic"), padding=(12, 10),
+                    justify="center", bordercolor="#3f86d6")
+    style.map("Menu.TButton", background=[("pressed", "#ffb347"), ("active", p.accent)],
+              foreground=[("active", p.accent_text), ("pressed", p.accent_text)])
 
     box = max(12, tkfont.nametofont("TkDefaultFont", root).metrics("ascent") - 2)
     style.configure("TCheckbutton", background=p.panel, foreground=p.text,

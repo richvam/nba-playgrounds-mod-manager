@@ -29,6 +29,18 @@ KIND_LABELS = {
 }
 
 
+# The editors, as the Home menu shows them: the tab's title and what it holds.
+MENU = (
+    ("Roster", "players, stats, moves"),
+    ("Teams", "names, logos, line-ups"),
+    ("Campaign", "tournaments and rewards"),
+    ("Gameplay", "sliders, camera, rules"),
+    ("Textures", "repaint any image"),
+    ("Models", "meshes and courts"),
+    ("Audio", "sounds and callouts"),
+)
+
+
 class HomeTab(ttk.Frame):
     def __init__(self, parent, app):
         super().__init__(parent, padding=14)
@@ -47,6 +59,16 @@ class HomeTab(ttk.Frame):
         self.running = ttk.Label(self, text="", foreground=WARN_COLOUR,
                                  font=("Segoe UI", 10, "bold"))
         self.running.pack(anchor="w", pady=(8, 0))
+
+        # A main menu, the way the game opens: one big button per editor.
+        menu = ttk.Frame(self)
+        menu.pack(fill="x", pady=(6, 0))
+        for i, (title, blurb) in enumerate(MENU):
+            tile = ttk.Button(menu, text=f"{title}\n{blurb}", style="Menu.TButton",
+                              command=lambda t=title: self._open_tab(t))
+            tile.grid(row=i // 4, column=i % 4, sticky="nsew", padx=3, pady=3)
+        for c in range(4):
+            menu.columnconfigure(c, weight=1, uniform="menu")
 
         self.sections: dict[str, ttk.Label] = {}
         for key, title in (("pak", "Mod pak"), ("config", "Game.ini (rules and camera)"),
@@ -174,6 +196,13 @@ class HomeTab(ttk.Frame):
         if self.release_url:
             import webbrowser
             webbrowser.open(self.release_url)
+
+    def _open_tab(self, title: str) -> None:
+        notebook = self.app.notebook
+        for tab in notebook.tabs():
+            if notebook.tab(tab, "text").strip() == title:
+                notebook.select(tab)
+                return
 
     def _toggle_look(self) -> None:
         ui_theme.choose(ui_theme.CLASSIC if self.classic_var.get() else ui_theme.COURT)
