@@ -560,12 +560,12 @@ lacks is mostly around those editors rather than inside them:
 
 | # | Feature | What the user gets | Builds on | Unknowns |
 |---|---|---|---|---|
-| A1 | **Mod packs** — one `.pgmod` file (a zip with a manifest) | Export everything active, or a chosen subset, as one file; someone else installs it with one click and sees what it will change first | The existing roster / slider / bracket / camera files; the stored import sources for textures, audio and models | **Decided 2026-11-12 (final): packs may carry replacement audio, repainted textures and replacement models** - the author's imported source files, never files extracted unchanged from the game. Added players travel as a *recipe* (donor, parts, edits) and are rebuilt on the receiving PC. PG2 imports can only be replayed where PG2 is installed |
-| A2 | **Profiles** | Named mod setups ("Stock+", "Community night", "2026 roster") switched from a dropdown; the pak, `Game.ini` section and optionally the save follow | The mod store is already one folder with one list; a profile is a folder per setup and a rebuild | Disk use for profiles with many own-art players (~15 MB each) |
-| A3 | **Home tab** | One screen: what is active in the pak, in `Game.ini` and in the save; a health check; **Restore everything**; **Play** (launches through Steam); a warning when the game is running, since applies are read only at startup | `summary()`, `verify_mod_pak()`, the launch-time repair | None |
-| A4 | **Release builds** | A downloadable `.exe` per version built by CI, and an in-app "new version available" notice | The PyInstaller recipe in the README | Antivirus false positives on one-file PyInstaller builds; a one-folder build may be the safer default |
+| A1 | **Mod packs** — one `.pgmod` file (a zip with a manifest) — *built 2026-11-12 (`nbapg/modpack.py`, Home tab); PG2 players replay from the receiver's PG2* | Export everything active, or a chosen subset, as one file; someone else installs it with one click and sees what it will change first | The existing roster / slider / bracket / camera files; the stored import sources for textures, audio and models | **Decided 2026-11-12 (final): packs may carry replacement audio, repainted textures and replacement models** - the author's imported source files, never files extracted unchanged from the game. Added players travel as a *recipe* (donor, parts, edits) and are rebuilt on the receiving PC. PG2 imports can only be replayed where PG2 is installed |
+| A2 | **Profiles** — *built 2026-11-12: dropdown in the Save bar, optional per-profile save, refuses to drop a played added player* | Named mod setups ("Stock+", "Community night", "2026 roster") switched from a dropdown; the pak, `Game.ini` section and optionally the save follow | The mod store is already one folder with one list; a profile is a folder per setup and a rebuild | Disk use for profiles with many own-art players (~15 MB each) |
+| A3 | **Home tab** — *built 2026-11-12; Restore everything keeps added players (save-UID crash)* | One screen: what is active in the pak, in `Game.ini` and in the save; a health check; **Restore everything**; **Play** (launches through Steam); a warning when the game is running, since applies are read only at startup | `summary()`, `verify_mod_pak()`, the launch-time repair | None |
+| A4 | **Release builds** — *built 2026-11-12: `.github/workflows/release.yml` on `v*` tags, one-folder zip; update notice on Home* | A downloadable `.exe` per version built by CI, and an in-app "new version available" notice | The PyInstaller recipe in the README | Antivirus false positives on one-file PyInstaller builds; a one-folder build may be the safer default |
 | A5 | **One edit model: stage, Save, undo** | Superseded by section E below | — | — |
-| A6 | **Pack conflict report** | Installing a pack over existing mods shows which players, textures or sliders both touch, and lets the user pick | A1 | None |
+| A6 | **Pack conflict report** — *built 2026-11-12: per-item diff with Keep mine / Use pack's / Merge* | Installing a pack over existing mods shows which players, textures or sliders both touch, and lets the user pick | A1 | None |
 
 A1 is the feature the audience answer points at most directly, and A2, A5 and
 A6 fall out of the same manifest. Recommended first.
@@ -574,34 +574,34 @@ A6 fall out of the same manifest. Recommended first.
 
 | # | Feature | What the user gets | Builds on | Unknowns |
 |---|---|---|---|---|
-| B1 | **Unlock added players** | An added or imported player is playable straight away, with an **Unlock all players** button beside it | `savegame.py` already parses `UnlockedCharacters`; today it only patches XP in place | Appending a struct resizes the save, and the save carries a checksum the tool does not recompute — **in-game**, first test of the session |
-| B2 | **Team editor, part 1** | Rename a team; move a filtered set of players to a team in one step; boost a whole team | Roadmap section 3; all existing code paths | None |
-| B3 | **Custom team** | A 33rd team with its own name and logos, assignable to players | `rosteradd.clone_player`-style clone of a team blueprint | Team picker grid and saved team indexes — **in-game** |
+| B1 | **Unlock added players** — *built 2026-11-12 (`SaveFile.unlock_character`, Roster tab button); the game itself already appends added players on a save with the roster DLC* | An added or imported player is playable straight away, with an **Unlock all players** button beside it | `savegame.py` already parses `UnlockedCharacters`; today it only patches XP in place | Appending a struct resizes the save, and the save carries a checksum the tool does not recompute — **in-game**, first test of the session |
+| B2 | **Team editor, part 1** — *built 2026-11-12 (Teams tab). In game the team Name text is never shown: menus, cards, loading, HUD and results use logo images only; a visible rename means repainting logos, now one click (Repaint logos), seen working in game* | Rename a team; move a filtered set of players to a team in one step; boost a whole team | Roadmap section 3; all existing code paths | None |
+| B3 | **Custom team** — *tried 2026-11-12, blocked in game: a cloned team blueprint with its own six logos, appended to `NBDefaultContent`'s `Teams` array (32 class refs), loads and players can be moved onto it, but the Exhibition picker shows the 33rd entry as a blank NBA tile that cannot be selected and the grid's last page breaks, so its players vanish from play. The picker widget has fixed slots; going further means editing that UI blueprint. Code not kept* | A 33rd team with its own name and logos, assignable to players | `rosteradd.clone_player`-style clone of a team blueprint | Team picker grid and saved team indexes — **in-game** |
 | B4 | **Card art generator** | An added or PG2 player gets his own card, round portrait and nameplate instead of the donor's | `render3d` figure preview, own-art texture clones, the jersey lettering code | Matching the shipped card style closely enough; needs a card template per team (**data check**: how uniform the shipped cards are) |
-| B5 | **Batch PG2 import** | Tick many PG2-only players and import them in one run, with a progress list | `import_pg2_player` | Pak size (each is ~15 MB plus a head); lobby grid beyond 351 entries — **in-game** |
-| B6 | **Rating tools** | Sync card stats from gameplay ratings (they are independent today and confuse people); a sortable overall-rating view; a seeded roster randomizer | Roster fields, apply-to-all | The formula for a card value from a 0-100 rating; PG2 import already has one direction of it |
-| B7 | **Roster update sheets** | A community-maintained CSV (trades, retirements, rating changes) applied on top of the shipped roster, as a pack | Existing CSV import | None |
+| B5 | **Batch PG2 import** — *PG2 import switched off 2026-11-14 (`nbapg/features.py`) pending curation: Lue's jersey kept the old 43, skin-tone match picked a white head, card art is the donor's.* *built 2026-11-13 (multi-select + Import all selected); seen in game: after Check Add-ons (Q, main menu) the game unlocks new players itself and PG2 Moses Malone played a match. The app's own save unlock (B1) produced a save the game rejected (licence screen), so it is switched off* | Tick many PG2-only players and import them in one run, with a progress list | `import_pg2_player` | Pak size (each is ~15 MB plus a head); lobby grid beyond 351 entries — **in-game** |
+| B6 | **Rating tools** — *built 2026-11-12 (Roster > Rating tools...): sync tables read from the shipped roster, OVR view, seeded randomiser; randomised card seen in game. Inherited (unstored) ratings cannot be synced* | Sync card stats from gameplay ratings (they are independent today and confuse people); a sortable overall-rating view; a seeded roster randomizer | Roster fields, apply-to-all | The formula for a card value from a 0-100 rating; PG2 import already has one direction of it |
+| B7 | **Roster update sheets** — *built 2026-11-12: Import roster takes name-based CSV sheets, merged on top of your edits, optional rating sync; example in `docs/`; seen in game. Retirements are not offered (removing a played player crashes the save)* | A community-maintained CSV (trades, retirements, rating changes) applied on top of the shipped roster, as a pack | Existing CSV import | None |
 | B8 | **Name callouts for added players** | The announcer says something sensible for a new player | Audio tab | **Data check**: where a player is tied to his narrator clips is not known yet |
 
 ### C. Match rules and feel
 
 | # | Feature | What the user gets | Builds on | Unknowns |
 |---|---|---|---|---|
-| C1 | **Rules page** | Game length, shot clock, winning score, what a two and a three are worth | `gameconfig.py` and the proven user-`Game.ini` delivery | Whether Customize Match's own time setting overrides `RoundTime` — **in-game** |
-| C2 | **Game modes** | One-click bundles of rules, sliders and camera: "First to 21", "Simulation", "Arcade chaos", "Threes count four". Saved and shared like slider sets | C1, slider sets, camera presets | None beyond C1 |
-| C3 | **Extended physics** | Rim bounce ranges, dunk distance, alley-oop flight time and the other INI keys the sliders do not reach | The 49 `NBBall` / 23 `NBBasket` / 94 `NBCharacter` keys already listed | Where an INI key and a `.uasset` slider overlap, which one wins — **in-game** |
-| C4 | **Loading tips editor** | Rewrite the 30 loading-screen tips | `NBDefaultContent` text edits | None |
+| C1 | **Rules page** — *built 2026-11-12 (Gameplay > Rules); presets cover the rules half of C2* | Game length, shot clock, winning score, what a two and a three are worth | `gameconfig.py` and the proven user-`Game.ini` delivery | Whether Customize Match's own time setting overrides `RoundTime` — **in-game** |
+| C2 | **Game modes** — *built 2026-11-12 (Gameplay > Modes, `.pgmode` files); time/score modes dropped since Match Options decides those* | One-click bundles of rules, sliders and camera: "First to 21", "Simulation", "Arcade chaos", "Threes count four". Saved and shared like slider sets | C1, slider sets, camera presets | None beyond C1 |
+| C3 | **Extended physics** — *built 2026-11-13 (Gameplay > Physics, 30 keys via Game.ini, in packs); seen in game: a raised tip-off height stalled the opening play until the shot clock ran out, so the INI keys do reach the game* | Rim bounce ranges, dunk distance, alley-oop flight time and the other INI keys the sliders do not reach | The 49 `NBBall` / 23 `NBBasket` / 94 `NBCharacter` keys already listed | Where an INI key and a `.uasset` slider overlap, which one wins — **in-game** |
+| C4 | **Loading tips editor** — *built 2026-11-12 (Gameplay > Loading tips, `nbapg/tips.py`); seen in game, travels in packs* | Rewrite the 30 loading-screen tips | `NBDefaultContent` text edits | None |
 | C5 | **Per-court camera tuning** | Drive preset values per arena | Camera presets | The config is global, so this means applying before a session, not per match |
 
 ### D. Campaign and progression
 
 | # | Feature | What the user gets | Builds on | Unknowns |
 |---|---|---|---|---|
-| D1 | **Campaign extras** | Arena per tournament, pack rewards per tournament, XP payouts | The deferred list in section 1 | Tournament reorder — **in-game** |
-| D2 | **Progression sliders** | XP per action, level thresholds, pack prices and odds | Plain ints and floats in `NBDefaultContent`, same layering as sliders | None |
-| D3 | **Bracket generator** | A themed or random campaign (all legends, one team per tournament, rising difficulty curve) produced as a bracket file | `apply_campaign` and bracket files | None |
-| D4 | **Save manager** | Named save slots, swap between them, reset or complete tournament progress, tied to a profile | Save backups and the save picker | **Data check**: tournament progress and currency fields in the save have not been decoded; checksum as in B1 |
-| D5 | **Fresh-start campaign** | Pair a modded bracket with a clean save so the new campaign is playable from round one | D4, A2 | Same as D4 |
+| D1 | **Campaign extras** — *built 2026-11-13: arena and pack reward per tournament on the Campaign tab (XP payouts are in the D2 sliders). Arena seen in game: map label and the round's court both follow it. Pack reward not checked (needs a tournament won on a real save). Reorder not done* | Arena per tournament, pack rewards per tournament, XP payouts | The deferred list in section 1 | Tournament reorder — **in-game** |
+| D2 | **Progression sliders** — *built 2026-11-12 (three Sliders categories); rank thresholds seen working in game; PC has no coin store so pack prices are unconfirmed; pack odds (`CardsPacksConfig*` struct arrays) not done* | XP per action, level thresholds, pack prices and odds | Plain ints and floats in `NBDefaultContent`, same layering as sliders | None |
+| D3 | **Bracket generator** — *built 2026-11-12 (Campaign > Generate..., `nbapg/bracket.py`): four themes, seeds, rising difficulty; seen in game* | A themed or random campaign (all legends, one team per tournament, rising difficulty curve) produced as a bracket file | `apply_campaign` and bracket files | None |
+| D4 | **Save manager** — *2026-11-13: tournament progress decoded (`Data.Tournaments`: Unlocked/Finished/reward flags, rounds Unlocked/Played/ChallengeDone, all in-tag bools, no resize); reset/complete on the Campaign tab, seen on the in-game map. Named save slots are the profiles' saves (A2). Coins (`GoldCoins`) not edited* | Named save slots, swap between them, reset or complete tournament progress, tied to a profile | Save backups and the save picker | **Data check**: tournament progress and currency fields in the save have not been decoded; checksum as in B1 |
+| D5 | **Fresh-start campaign** — *built 2026-11-13: Tournament progress > Fresh start (reset all, lock all but the first, keep cards/XP); seen in game* | Pair a modded bracket with a clean save so the new campaign is playable from round one | D4, A2 | Same as D4 |
 
 ### Recommended order
 
@@ -643,6 +643,8 @@ audio-only answer was withdrawn the same day.
 
 ### E. One edit model: stage, Save, back up, undo
 
+*Built 2026-11-12: staging in `ModManager(staging=True)`, one Save bar with Ctrl+S, a shared Ctrl+Z/Ctrl+Y history (`restorepoints.EditHistory`), Discard, an exit prompt, and restore points at every Save.*
+
 Today each tab commits differently: a texture import rebuilds the pak at once,
 the roster writes on **Save changes**, audio queues and then applies, sliders
 and the bracket have **Apply to Game**, and only the save file is backed up
@@ -651,7 +653,7 @@ before a write. The request is one rule everywhere:
 | Rule | Meaning |
 |---|---|
 | Nothing reaches the game until **Save** | Every tab stages its edits; one Save (Ctrl+S) writes the pak, `Game.ini` and the save file together. An unsaved-changes marker and a prompt on exit |
-| Every Save is backed up first | A snapshot of the mod store, the `Game.ini` section and the save file is taken before writing, kept as a dated restore point with a cap on how many are kept |
+| Every Save is backed up first — *built 2026-11-12 as restore points (after every write, deduplicated, on the Home tab)* | A snapshot of the mod store, the `Game.ini` section and the save file is taken before writing, kept as a dated restore point with a cap on how many are kept |
 | **Ctrl+Z** undoes, **Ctrl+Y** (or **Ctrl+Shift+Z**) redoes | One history across all tabs, for staged edits; each entry names what it did ("Curry: 3PT 9 to 10") |
 | Undo past a Save | Stepping back beyond the last Save restages the earlier state and marks it unsaved; Save writes it. Restore points cover everything older |
 

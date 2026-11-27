@@ -879,7 +879,10 @@ class RosterTab(ttk.Frame):
                                      command=self._import_roster)
         self.btn_import.grid(row=3, column=1, sticky="ew", padx=2, pady=2)
         self.btn_add = ttk.Button(actions, text="Add player...", command=self._add_player)
-        self.btn_add.grid(row=4, column=0, columnspan=2, sticky="ew", padx=2, pady=2)
+        self.btn_add.grid(row=4, column=0, sticky="ew", padx=2, pady=2)
+        self.btn_ratings = ttk.Button(actions, text="Rating tools...",
+                                      command=self._rating_tools)
+        self.btn_ratings.grid(row=4, column=1, sticky="ew", padx=2, pady=2)
         actions.columnconfigure(0, weight=1)
         actions.columnconfigure(1, weight=1)
 
@@ -943,7 +946,11 @@ class RosterTab(ttk.Frame):
         self.btn_xp_set_all.grid(row=1, column=1, sticky="ew", padx=2, pady=2)
         self.btn_xp_restore = ttk.Button(xp_buttons, text="Restore a save backup...",
                                          command=self._restore_save)
-        self.btn_xp_restore.grid(row=2, column=0, columnspan=2, sticky="ew",
+        self.btn_unlock = ttk.Button(xp_buttons, text="Unlock all players",
+                                     command=self._unlock_all)
+        self.btn_unlock.grid(row=2, column=0, columnspan=2, sticky="ew",
+                             padx=2, pady=2)
+        self.btn_xp_restore.grid(row=3, column=0, columnspan=2, sticky="ew",
                                  padx=2, pady=2)
         xp_buttons.columnconfigure(0, weight=1)
         xp_buttons.columnconfigure(1, weight=1)
@@ -1494,6 +1501,39 @@ class RosterTab(ttk.Frame):
         self._write_xp(lambda m: m.max_character_experience(),
                        "{changed} player(s) maxed out at " + f"{top:,} XP.")
 
+    def _unlock_all(self):
+        if self.app.manager is None:
+            return
+        # Seen in game 2026-11-13: a save with entries added this way opened on
+        # the licence screen, i.e. the game treated it as unreadable. Until the
+        # save checksum is understood, do not write such saves.
+        messagebox.showwarning(
+            "Unlock all players",
+            "Unlocking is switched off for now.\n\n"
+            "In a test, the game would not load a save that this button had "
+            "changed: it opened on the licence agreement as if starting fresh, "
+            "which risks replacing your progress.\n\n"
+            "Instead, start the game and press Q (Check Add-ons) on the main "
+            "menu: the game adds every new player to your save itself, and they "
+            "appear in their team's list straight away.")
+        return
+        try:
+            locked = self.app.manager.locked_players()
+        except Exception as exc:
+            messagebox.showerror("Unlock players", f"Could not read the save:\n{exc}")
+            return
+        if not locked:
+            messagebox.showinfo("Unlock players",
+                                "Every player is already unlocked in this save.")
+            return
+        names = ", ".join(p.name for p in locked[:8])
+        more = f" and {len(locked) - 8} more" if len(locked) > 8 else ""
+        if not self._confirm_save_write(
+                f"Unlock {len(locked)} player(s) in the save ({names}{more})?"):
+            return
+        self._write_xp(lambda m: len(m.unlock_players()),
+                       "{changed} player(s) unlocked.")
+
     def _set_all_xp(self):
         if not self.experience:
             return
@@ -1699,6 +1739,13 @@ class RosterTab(ttk.Frame):
             self._reload_players(message)
 
         self.app.worker.submit(work, done, self.app.report_error)
+
+    def _rating_tools(self):
+        if self.app.manager is None:
+            return
+        from ui_ratings import RatingsWindow
+        RatingsWindow(self.winfo_toplevel(), self.app,
+                      on_change=lambda: self._reload_players())
 
     def _reload_players(self, status: str | None = None):
         """Re-read the roster after an edit, keeping the selection."""
@@ -1942,7 +1989,18 @@ class RosterTab(ttk.Frame):
             filetypes=[("Roster files", "*.json *.csv"), ("All files", "*.*")])
         if not path:
             return
-        if not messagebox.askyesno(
+        sync = False
+        if manager.is_update_sheet(path):
+            answer = messagebox.askyesnocancel(
+                "Import update sheet",
+                "This is an update sheet: it names players and lists only what "
+                "changes. It is added on top of your own edits.\n\n"
+                "Also set gameplay ratings to match any card stats it changes?\n\n"
+                "Yes - apply and sync   No - apply only   Cancel - stop")
+            if answer is None:
+                return
+            sync = answer
+        elif not messagebox.askyesno(
                 "Import roster",
                 "Apply this roster file?\n\n"
                 "Players it does not mention are left alone, and values that a "
@@ -1954,7 +2012,7 @@ class RosterTab(ttk.Frame):
             self.app.worker.post(self.app._batch_progress, "Importing", done, total)
 
         def work():
-            return manager.import_roster(path, progress)
+            return manager.import_roster(path, progress, sync=sync)
 
         def done(result):
             self.app.progress.configure(value=0)

@@ -22,13 +22,14 @@ from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Callable
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from . import (animations, appearance, audio, campaign, catalog, gameconfig, gamepath, material,
                mesh, meshbuild,
                meshexport, meshimport, meshindex, render3d, roster, rosteradd,
-               savegame, sliders, uasset, upackage, upak)
+               restorepoints, savegame, sliders, uasset, upackage, upak)
 from . import jersey as jersey_art
+from . import tips as tips_mod
 
 
 TEXTURE = "texture"
@@ -47,6 +48,7 @@ CONFIG = "config"
 # Campaign edits. Like the roster list and some sliders, they land in
 # NBDefaultContent, which is why that one asset has a single rebuild path.
 CAMPAIGN = "campaign"
+TEAM_KIND = "team"
 
 # Holds the roster, the XP awarded per match and the two character level
 # thresholds.
@@ -133,6 +135,69 @@ class ModRecord:
                 + (1 if self.is_added else 0))
 
 
+# The idle second-player team grid: a flat picture of team tiles 01-10.
+GREYED_PICKER = "NBAPlaygrounds/Content/UI/Textures/Disable_teams.uasset"
+GREYED_COLUMNS = [(0, 142), (158, 300)]
+GREYED_ROWS = [(0, 142), (159, 301), (318, 460), (476, 618), (635, 777)]
+
+
+# Column headings a hand-written update sheet may use, mapped to field keys.
+SHEET_ALIASES = {
+    "name": "player", "player name": "player", "3pt": "PT3", "2pt": "PT2",
+    "dunk": "DNK", "steal": "STL", "block": "BLK", "speed": "SPD", "stamina": "STM",
+    "rebound": "RBD", "dnk": "DNK", "stl": "STL", "blk": "BLK", "spd": "SPD",
+    "stm": "STM", "rbd": "RBD", "pt3": "PT3", "pt2": "PT2", "new_team": "team",
+    "new team": "team", "current team": "current_team", "from_team": "current_team",
+}
+
+
+def _name_key(text: str) -> str:
+    """"Shaquille O'Neal" and "shaquille oneal" compare equal; accents ignored."""
+    import unicodedata
+    plain = unicodedata.normalize("NFKD", str(text)).encode("ascii", "ignore").decode()
+    return "".join(ch for ch in plain.lower() if ch.isalnum())
+
+
+def _is_tile(img: Image.Image) -> bool:
+    """A logo drawn on a solid square (opaque at the middle of each edge)."""
+    w, h = img.size
+    alpha = img.getchannel("A")
+    edges = [(3, h // 2), (w - 4, h // 2), (w // 2, 3), (w // 2, h - 4)]
+    return all(alpha.getpixel(p) > 200 for p in edges)
+
+
+def _logo_canvas(shipped: Image.Image, art: Image.Image) -> Image.Image:
+    """Place `art` centred on the shipped image's size.
+
+    A tile keeps its backing colour and its rounded-corner outline, so the new
+    logo sits in the same frame the menus expect; a free-standing logo gets a
+    clear background.
+    """
+    w, h = shipped.size
+    if not _is_tile(shipped):
+        canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        canvas.alpha_composite(art, ((w - art.width) // 2, (h - art.height) // 2))
+        return canvas
+    # Keep the shipped frame; cover what is inside it with the tile's own fill
+    # colour, read from the bottom corners where team art rarely reaches.
+    edge = shipped.getpixel((1, h // 2))
+    inset = 1
+    while inset < min(w, h) // 8 and sum(
+            abs(a - b) for a, b in zip(shipped.getpixel((inset, h // 2))[:3], edge[:3])) < 60:
+        inset += 1
+    inset += 1
+    patch = [shipped.getpixel((x, y))[:3]
+             for cx in (round(w * 0.12), round(w * 0.88)) for x in range(cx - 3, cx + 4)
+             for y in range(round(h * 0.88) - 3, round(h * 0.88) + 4)]
+    fill = tuple(sum(px[c] for px in patch) // len(patch) for c in range(3))
+    canvas = shipped.copy()
+    ImageDraw.Draw(canvas).rounded_rectangle(
+        (inset, inset, w - 1 - inset, h - 1 - inset), radius=max(6, w // 14), fill=fill + (255,))
+    canvas.alpha_composite(art, ((w - art.width) // 2, (h - art.height) // 2))
+    canvas.putalpha(shipped.getchannel("A"))
+    return canvas
+
+
 class ModManagerError(RuntimeError):
     pass
 
@@ -145,6 +210,23 @@ def _pg2_chest(details: dict) -> str:
     return str(value.get("HomeMaterialInstanceAP", "")) if isinstance(value, dict) else ""
 
 
+# Team codes in PG2 kit names -> PG1 team blueprints.
+KIT_TEAMS = {
+    "ATL": "AtlantaHawks", "BOS": "BostonCeltics", "BRK": "BrooklynNets",
+    "NJN": "BrooklynNets", "CHO": "CharlotteHornets", "CHA": "CharlotteHornets",
+    "CHI": "ChicagoBulls", "CLE": "ClevelandCavaliers", "DAL": "DallasMavericks",
+    "DEN": "DenverNuggets", "DET": "DetroitPistons", "GSW": "GoldenStateWarriors",
+    "HOU": "HoustonRockets", "IND": "IndianaPacers", "LAC": "LosAngelesClippers",
+    "LAL": "LosAngelesLakers", "MEM": "MemphisGrizzlies", "MIA": "MiamiHeat",
+    "MIL": "MilwaukeeBucks", "MIN": "MinnesotaTimberwolves", "NOP": "NewOrleansPelicans",
+    "NYK": "NewYorkKnicks", "OKC": "OklahomaCityThunder", "ORL": "OrlandoMagic",
+    "PHI": "Philadelphia76ers", "PHO": "PhoenixSuns", "PHX": "PhoenixSuns",
+    "POR": "PortlandTrailBlazers", "SAC": "SacramentoKings", "SAS": "SanAntonioSpurs",
+    "SEA": "SeattleSuperSonics", "TOR": "TorontoRaptors", "UTA": "UtahJazz",
+    "WAS": "WashingtonWizards",
+}
+
+
 def _pg2_kit(material_path: str) -> str:
     """'CHI_1992' out of '..._CHI_1992_Shirt_Assoc...', or ''."""
     m = re.search(r"_([A-Z]{3}_\d{4})_", material_path or "")
@@ -153,7 +235,7 @@ def _pg2_kit(material_path: str) -> str:
 
 class ModManager:
     def __init__(self, game_root: str | os.PathLike, pak_name: str | None = None,
-                 save_path: str | os.PathLike | None = None):
+                 save_path: str | os.PathLike | None = None, staging: bool = False):
         """`pak_name` overrides the override-pak file name.
 
         The mod store can be redirected with LOCALAPPDATA, but the pak itself
@@ -195,6 +277,7 @@ class ModManager:
         self._save: savegame.SaveFile | None = None
         self._sliders: dict[str, float] = {}
         self._campaign: dict[str, dict] = {}
+        self._tips: dict[int, str] = {}
         self._slider_preset = ""
         self._slider_tournaments = False
         self._slider_presets: dict[str, dict[str, float]] | None = None
@@ -208,11 +291,295 @@ class ModManager:
         self.state_error = ""
         self.recovered: list[str] = []
         self.startup_notes: list[str] = []
+        # Staging: edits change the mod store and staged copies of Game.ini and
+        # the save; nothing reaches the game until `commit()`. Off for scripts
+        # and tests, on in the app.
+        self.staging = staging
+        self.staged_dir = self.data_dir / "staged"
+        self.pending: set[str] = set()
+        self.saved_pos = 0
+        self.history = None
+        if staging:
+            self.staged_dir.mkdir(parents=True, exist_ok=True)
+            self._load_pending()
         self._load_state()
         self._load_audio_state()
         self._load_slider_state()
         self._load_campaign_state()
+        self._load_tips_state()
         self._reconcile()
+        self.restore_points = restorepoints.RestorePoints(
+            self.data_dir / "restore_points", self.data_dir / "mods",
+            gameconfig.user_config_path(), lambda: self.configured_save_path)
+        if staging:
+            self.history = restorepoints.EditHistory(
+                self.data_dir / "history", self.data_dir / "mods",
+                self.config_target(), lambda: self._staged_save_path)
+            if self.history.capture("Opened the app"):
+                if len(self.history.entries) > 1:
+                    # The store moved outside the app, or an unsaved session
+                    # was left behind: treat that as unsaved.
+                    self.pending |= {"pak", "config", "save"}
+                else:
+                    self.saved_pos = self.history.pos
+                self._save_pending()
+        else:
+            self.checkpoint("State when the app started")
+
+    # ------------------------------------------------------------ staging
+
+    @property
+    def _staged_save_path(self) -> Path:
+        return self.staged_dir / "save.sav"
+
+    @property
+    def _staged_config_path(self) -> Path:
+        return self.staged_dir / "Game.ini"
+
+    def config_target(self) -> Path:
+        """Where rules and camera are written: the staged copy while staging."""
+        real = gameconfig.user_config_path()
+        if not self.staging:
+            return real
+        staged = self._staged_config_path
+        if not staged.exists():
+            staged.parent.mkdir(parents=True, exist_ok=True)
+            staged.write_bytes(real.read_bytes() if real.is_file() else b"")
+        return staged
+
+    def _load_pending(self) -> None:
+        try:
+            blob = json.loads((self.staged_dir / "pending.json").read_text(encoding="utf-8"))
+            self.pending = set(blob.get("pending", []))
+            self.saved_pos = int(blob.get("saved_pos", 0))
+        except (OSError, ValueError):
+            self.pending, self.saved_pos = set(), 0
+
+    def _save_pending(self) -> None:
+        if not self.staging:
+            return
+        path = self.staged_dir / "pending.json"
+        path.write_text(json.dumps({"pending": sorted(self.pending),
+                                    "saved_pos": self.saved_pos}), encoding="utf-8")
+
+    @property
+    def unsaved(self) -> bool:
+        return bool(self.pending)
+
+    def _stage(self, part: str) -> None:
+        self.pending.add(part)
+        self._save_pending()
+
+    def commit(self) -> list[str]:
+        """Write everything staged to the game: the pak, Game.ini and the save."""
+        if not self.staging:
+            return []
+        done = []
+        if "pak" in self.pending:
+            self._write_mod_pak()
+            done.append("mod pak")
+        if "config" in self.pending:
+            staged, real = self._staged_config_path, gameconfig.user_config_path()
+            if staged.is_file():
+                data = staged.read_bytes()
+                if data.strip() or real.is_file():
+                    real.parent.mkdir(parents=True, exist_ok=True)
+                    tmp = real.with_suffix(".ini.tmp")
+                    tmp.write_bytes(data)
+                    os.replace(tmp, real)
+                    done.append("Game.ini")
+        if "save" in self.pending and self._staged_save_path.is_file():
+            target = self.configured_save_path
+            if target is not None:
+                if target.is_file():
+                    savegame.backup(target, self.save_backups_dir)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                tmp = target.with_suffix(target.suffix + ".tmp")
+                shutil.copyfile(self._staged_save_path, tmp)
+                os.replace(tmp, target)
+                done.append("save file")
+        self.pending.clear()
+        self.saved_pos = self.history.pos if self.history else 0
+        self._save_pending()
+        self.checkpoint("Saved: " + (", ".join(done) or "no changes"))
+        return done
+
+    def discard(self) -> None:
+        """Throw the staged edits away: back to the last Save. Reopen afterwards."""
+        if not self.staging or self.history is None:
+            return
+        if 0 <= self.saved_pos < len(self.history.entries):
+            # Puts the store and the staged copies back as they were at Save.
+            self.history._go(self.saved_pos)
+            # Discarded edits are gone for good, not waiting behind Redo.
+            del self.history.entries[self.saved_pos + 1:]
+            self.history._save()
+        self.pending.clear()
+        self._save_pending()
+
+    def _after_history_move(self) -> None:
+        self.pending = ({"pak", "config", "save"}
+                        if self.history.pos != self.saved_pos else set())
+        self._save_pending()
+
+    def undo(self) -> str:
+        """Undo the last staged edit. Reopen the manager afterwards."""
+        if not self.staging or not self.history.can_undo():
+            return ""
+        label = self.history.undo()
+        self._after_history_move()
+        return label
+
+    def redo(self) -> str:
+        if not self.staging or not self.history.can_redo():
+            return ""
+        label = self.history.redo()
+        self._after_history_move()
+        return label
+
+    def go_back_to(self, point_id: str, include_save: bool = True, force: bool = False):
+        """Put everything back as it was at a restore point, then rebuild the pak.
+
+        The current state is captured first, so going back can itself be
+        undone. This manager is stale afterwards: the caller must reopen it.
+        Refuses (unless `force`) when it would drop an added player the save
+        has already seen - that crashes the game at the title screen.
+        """
+        point = next((p for p in self.restore_points.list() if p.id == point_id), None)
+        if point is None:
+            raise ModManagerError(f"no restore point {point_id}")
+        self._guard_played_players(point.files, include_save, force)
+        self.checkpoint("Before going back to an earlier point")
+        self.restore_points.restore(point_id, include_save)
+        self.restore_points.capture(f"Went back to {point.when}")
+        self._after_snapshot_load(f"Went back to {point.when}")
+        return point
+
+    def _after_snapshot_load(self, label: str) -> None:
+        """The store, Game.ini and maybe the save were replaced: rebuild and re-sync."""
+        fresh = ModManager(self.game_root, self._pak_name, self._save_path)
+        try:
+            fresh.rebuild_mod_pak()
+        finally:
+            fresh.close()
+        if self.staging:
+            # What was just loaded is now what the game has: start the staged
+            # copies and the unsaved marker afresh from it.
+            for path in (self._staged_save_path, self._staged_config_path):
+                path.unlink(missing_ok=True)
+            self.history.points.config_path = self.config_target()
+            self.history.capture(label)
+            self.pending.clear()
+            self.saved_pos = self.history.pos
+            self._save_pending()
+
+    # ------------------------------------------------- played-player guard
+
+    @staticmethod
+    def _added_uids_in_state(blob: bytes) -> dict[str, str]:
+        """{uid: name} for the added players a mods.json lists."""
+        try:
+            records = json.loads(blob.decode("utf-8")).get("mods", [])
+        except (ValueError, UnicodeDecodeError):
+            return {}
+        out = {}
+        for r in records:
+            added = r.get("added") or {}
+            if r.get("kind") == ROSTER and added.get("uid"):
+                out[added["uid"]] = r.get("label") or added["uid"]
+        return out
+
+    def dropped_played_players(self, files: dict[str, str], store: "restorepoints.RestorePoints",
+                               include_save: bool) -> list[str]:
+        """Added players a snapshot would remove although the save has played them."""
+        current_state = self.data_dir / "mods" / "mods.json"
+        now = self._added_uids_in_state(current_state.read_bytes()) \
+            if current_state.is_file() else {}
+        key = f"{restorepoints.STORE}/mods.json"
+        target = self._added_uids_in_state(store.blob(files[key])) if key in files else {}
+        dropped = {uid: name for uid, name in now.items() if uid not in target}
+        if not dropped:
+            return []
+        try:
+            if include_save and restorepoints.SAVE in files:
+                save = savegame.SaveFile(store.blob(files[restorepoints.SAVE]))
+            else:
+                save = self.save_game()
+        except Exception:
+            return []
+        return [name for uid, name in dropped.items() if save.is_unlocked(uid)]
+
+    def _guard_played_players(self, files: dict[str, str], include_save: bool,
+                              force: bool, store=None) -> None:
+        if force:
+            return
+        names = self.dropped_played_players(files, store or self.restore_points, include_save)
+        if names:
+            raise ModManagerError(
+                "This would remove " + ", ".join(names) + ", whom your save has "
+                "already played. The game crashes at the title screen when a played "
+                "player is missing. Include the save file, or keep that player.")
+
+    # ------------------------------------------------------------- profiles
+
+    @property
+    def profiles(self) -> "restorepoints.Profiles":
+        if getattr(self, "_profiles", None) is None:
+            self._profiles = restorepoints.Profiles(
+                self.data_dir / "profiles", self.data_dir / "mods",
+                gameconfig.user_config_path(), lambda: self.configured_save_path)
+        return self._profiles
+
+    def save_profile(self, name: str, include_save: bool = False) -> None:
+        """Store what the game has now (the last Save) under a name."""
+        if self.staging and self.pending:
+            raise ModManagerError("Save or discard your changes first.")
+        self.profiles.save(name, include_save)
+
+    def switch_profile(self, name: str, force: bool = False) -> None:
+        """Make a profile the game's setup. The current one is updated first."""
+        if self.staging and self.pending:
+            raise ModManagerError("Save or discard your changes first.")
+        profile = self.profiles.get(name)
+        self._guard_played_players(profile["files"], profile["include_save"], force,
+                                   store=self.profiles.points)
+        active = self.profiles.active()
+        if active and active != name:
+            self.profiles.save(active, self.profiles.get(active)["include_save"])
+        self.checkpoint(f"Before switching to profile {name}")
+        self.profiles.load(name)
+        self.checkpoint(f"Switched to profile {name}")
+        self._after_snapshot_load(f"Switched to profile {name}")
+
+    def describe_points(self, limit: int = 40) -> list[tuple]:
+        """(point, summary of what changed since the point before it)."""
+        points = self.restore_points.list()[:limit + 1]
+        out = []
+        for i, point in enumerate(points[:limit]):
+            before = points[i + 1].files if i + 1 < len(points) else {}
+            changed = sorted(k for k in set(point.files) | set(before)
+                             if point.files.get(k) != before.get(k))
+            names = []
+            for key in changed:
+                if key == restorepoints.SAVE:
+                    names.append("save file")
+                elif key == restorepoints.CONFIG:
+                    names.append("Game.ini")
+                elif key.startswith("store/files/") or key.startswith("store/added/"):
+                    names.append(key.rsplit("/", 1)[-1].removesuffix(".uasset"))
+            summary = ", ".join(dict.fromkeys(names)) if before else "first point"
+            out.append((point, summary or "mod settings"))
+        return out
+
+    def checkpoint(self, label: str):
+        """Take a restore point; never lets a snapshot failure break a write."""
+        if (os.environ.get("NBAPG_NO_RESTORE_POINTS")
+                or getattr(self, "restore_points", None) is None):
+            return None             # still inside __init__ (startup repair)
+        try:
+            return self.restore_points.capture(label)
+        except OSError:
+            return None
 
     # ------------------------------------------------------- startup repair
 
@@ -800,6 +1167,17 @@ class ModManager:
             if progress is not None and (i % 25 == 0 or i == len(assets) - 1):
                 if progress(i + 1, len(assets)) is False:
                     raise KeyboardInterrupt("roster scan cancelled")
+        # A player who stores no Team inherits the default player's, which is
+        # the Hawks - nine shipped Hawks (Pettit, Wilkins, Webb...) do this.
+        try:
+            default_team = roster.parse_player(
+                self.read_original(DEFAULT_PLAYER_ASSET), DEFAULT_PLAYER_ASSET).team()
+        except Exception:
+            default_team = ""
+        if default_team:
+            for entry in found:
+                if not entry.team:
+                    entry.team = default_team
         found.sort(key=lambda e: e.sort_key)
         self._players = found
         return found
@@ -824,6 +1202,191 @@ class ModManager:
                 if n.startswith(roster.TEAMS_DIR) and n.endswith(".uasset")
                 and not n.rsplit("/", 1)[-1].startswith("_"))
         return self._teams
+
+    # --------------------------------------------------------------- teams
+
+    def team_asset(self, team: str) -> str:
+        return f"{roster.TEAMS_DIR}{team}.uasset"
+
+    def team_display_name(self, team: str, original: bool = False) -> str:
+        """The name the game shows for a team ("Chicago Bulls")."""
+        asset = self.team_asset(team)
+        data = self.read_original(asset) if original else self.read_effective(asset)
+        team_bp = roster.parse_player(data, asset)
+        prop = team_bp.by_name.get("Name") if team_bp else None
+        decoded = roster.decode_text(team_bp.blob, prop) if prop else None
+        return decoded[4] if decoded else team
+
+    def team_players(self, team: str) -> list[roster.PlayerEntry]:
+        return [p for p in self.players() if p.team == team]
+
+    def rename_team(self, team: str, new_name: str, apply: bool = True) -> ModRecord | None:
+        """Change the name the game shows for a team. Same as shipped = restore.
+
+        The text gets a key of its own: the shipped key could be looked up in
+        the game's localisation table, which would show the old name again.
+        """
+        if team not in self.teams():
+            raise ModManagerError(f"unknown team {team}")
+        new_name = new_name.strip()
+        asset = self.team_asset(team)
+        if not new_name or new_name == self.team_display_name(team, original=True):
+            if asset in self._mods:
+                self.restore(asset, apply=apply)
+            return None
+        original = self.read_original(asset)
+        editor = roster.PlayerEditor(original, asset)
+        prop = editor.by_name.get("Name")
+        decoded = roster.decode_text(editor.player.blob, prop) if prop else None
+        if decoded is None or decoded[1] != 0:
+            raise ModManagerError(f"{team} has no editable name")
+        flags, history, namespace, _, _ = decoded
+        key = "NBPG_TEAM_" + team.upper()
+        editor._edits[editor._index_of("Name")] = roster.encode_text(
+            flags, history, namespace, key, new_name)
+        self._mod_file(asset).write_bytes(editor.to_bytes())
+        record = ModRecord(asset=asset, applied_at=time.time(), kind=TEAM_KIND,
+                           label=new_name, identity={"team": team, "name": new_name})
+        self._mods[asset] = record
+        self._save_state()
+        if apply:
+            self.rebuild_mod_pak()
+        return record
+
+    def move_players_to_team(self, assets: list[str], team: str,
+                             apply: bool = True) -> tuple[int, list[tuple[str, str]]]:
+        """Put many players on one team. Returns (moved, errors)."""
+        if team not in self.teams():
+            raise ModManagerError(f"unknown team {team}")
+        moved, errors = 0, []
+        for asset in assets:
+            try:
+                identity = self._current_identity(asset)
+                identity["team"] = team
+                self.edit_player(asset, dict(self._current_edits(asset)), identity=identity,
+                                 apply=False, animations=None)
+                moved += 1
+            except Exception as exc:
+                errors.append((asset, str(exc)))
+        if moved and apply:
+            self.rebuild_mod_pak()
+        return moved, errors
+
+    def team_logos(self, team: str) -> list[str]:
+        """The logo and team-card textures a team's blueprint points at.
+
+        In game these images are the only place a team's name is seen, so
+        repainting them is how a rename becomes visible.
+        """
+        data = self.read_original(self.team_asset(team))
+        out = []
+        for ref in re.findall(rb"/Game/UI/Textures/[A-Za-z0-9_/\-]+", data):
+            asset = "NBAPlaygrounds/Content/" + ref.decode()[len("/Game/"):] + ".uasset"
+            if asset in self.archive and asset not in out:
+                out.append(asset)
+        # The cooked name table stores "TeamLogo_14" as "TeamLogo" plus a
+        # number, so the small logos are found through the team's card number.
+        numbers = {m.group(1) for a in out
+                   for m in [re.search(r"/TeamCard_(\d+[A-Z]?)(?:_ON)?\.uasset$", a)] if m}
+        folder = "NBAPlaygrounds/Content/UI/Textures/TeamLogo/"
+        for n in sorted(numbers):
+            for asset in (f"{folder}TeamLogo_{n}.uasset", f"{folder}TeamLogo_{n}_ON.uasset"):
+                if asset in self.archive and asset not in out:
+                    out.insert(0, asset)
+            # The card Stats page has its own copy, not linked from the team.
+            stats = f"NBAPlaygrounds/Content/UI/Textures/TeamLogo_Stats/TeamCard_Stat_{n}_"
+            out.extend(a for a in sorted(self.archive.names())
+                       if a.startswith(stats) and a.endswith(".uasset") and a not in out)
+        return out
+
+    def _team_number(self, team: str) -> int | None:
+        for asset in self.team_logos(team):
+            m = re.search(r"/TeamLogo_(\d+)\.uasset$", asset)
+            if m:
+                return int(m.group(1))
+        return None
+
+    def _refresh_greyed_picker(self) -> None:
+        """Keep the greyed second-player team grid in step with repainted tiles.
+
+        That grid is one flat picture of the first ten team tiles (two columns
+        of five, numbered down each column), not the tiles themselves.
+        """
+        sheet = GREYED_PICKER
+        if sheet not in self.archive:
+            return
+        cells = {}
+        for n in range(1, 11):
+            tile = f"NBAPlaygrounds/Content/UI/Textures/TeamLogo/TeamLogo_{n:02d}.uasset"
+            if tile in self._mods:
+                cells[n] = tile
+        if not cells:
+            if sheet in self._mods:
+                self.restore(sheet, apply=False)
+            return
+        img = self.load_image(sheet, modded=False)
+        for n, tile in cells.items():
+            col, row = (n - 1) // 5, (n - 1) % 5
+            x0, x1 = GREYED_COLUMNS[col]
+            y0, y1 = GREYED_ROWS[row]
+            art = self.load_image(tile).resize((x1 - x0 + 1, y1 - y0 + 1), Image.LANCZOS)
+            img.paste(art, (x0, y0))
+        tmp = self._source_file(sheet, ".fit.png")
+        img.save(tmp)
+        self.import_image(sheet, tmp, apply=False)
+        tmp.unlink(missing_ok=True)
+        self._mods[sheet].label = "Greyed team picker"
+
+    def repaint_team_logos(self, team: str, image_path: str | os.PathLike,
+                           assets: list[str] | None = None,
+                           apply: bool = True) -> tuple[int, list[tuple[str, str]]]:
+        """Paint one image onto every logo of a team, centred and not stretched."""
+        targets = assets if assets is not None else self.team_logos(team)
+        with Image.open(image_path) as opened:
+            art = opened.convert("RGBA")
+        done, errors = 0, []
+        for asset in targets:
+            try:
+                info = self.texture_info(asset)
+                w, h = info.top_width, info.top_height
+                shipped = self.load_image(asset, modded=False)
+                margin = 0.82 if _is_tile(shipped) else 1.0
+                scale = margin * min(w / art.width, h / art.height)
+                fitted = art.resize((max(1, round(art.width * scale)),
+                                     max(1, round(art.height * scale))), Image.LANCZOS)
+                canvas = _logo_canvas(shipped, fitted)
+                tmp = self._source_file(asset, ".fit.png")
+                canvas.save(tmp)
+                self.import_image(asset, tmp, apply=False)
+                record = self._mods.get(asset)
+                if record is not None:
+                    record.label = f"{team} logo"
+                tmp.unlink(missing_ok=True)
+                done += 1
+            except Exception as exc:
+                errors.append((asset, str(exc)))
+        if done:
+            self._refresh_greyed_picker()
+            self._save_state()
+            if apply:
+                self.rebuild_mod_pak()
+        return done, errors
+
+    def restore_team_logos(self, team: str, apply: bool = True) -> int:
+        """Put a team's shipped logos back."""
+        modded = [a for a in self.team_logos(team) if a in self._mods]
+        for asset in modded:
+            self.restore(asset, apply=False)
+        if modded:
+            self._refresh_greyed_picker()
+            self._save_state()
+            if apply:
+                self.rebuild_mod_pak()
+        return len(modded)
+
+    def boost_team(self, team: str, values: dict[str, float]):
+        """Set attributes for every player on a team (apply-to-all, one team)."""
+        return self.apply_field_to_all(values, [p.asset for p in self.team_players(team)])
 
     def player_identity(self, asset: str, original: bool = False) -> dict:
         """Name, team and trivia for a player, with what can be edited.
@@ -1489,6 +2052,45 @@ class ModManager:
         scored.sort()
         return [asset for _, asset in scored[:limit]]
 
+    def import_pg2_batch(self, archive, players: list,
+                         progress: Callable[[int, int, str], bool | None] | None = None
+                         ) -> tuple[list[ModRecord], list[tuple[str, str]]]:
+        """Import several PG2 players with the single-import defaults.
+
+        Each gets the PG1 head closest to his skin tone, his own head mesh and
+        face when PG2 ships one (name and stats only when it does not), his
+        PG2 stats, and a kit chosen as for a single import. The pak is built
+        once at the end. Returns (records, [(name, error)]).
+        """
+        from . import pg2port
+        done: list[ModRecord] = []
+        errors: list[tuple[str, str]] = []
+        neutral = (0.35, 0.22, 0.16)        # a mid tone, for players without a face
+        for i, player in enumerate(players):
+            if progress is not None and progress(i, len(players), player.name) is False:
+                break
+            try:
+                tone = neutral
+                if player.textures:
+                    tone = pg2port.load_face(archive, player, size=256).skin_linear()
+                heads = self.suggest_pg2_head(tone)
+                if not heads:
+                    raise ModManagerError("no PG1 head to start from")
+                own = bool(player.head_mesh)
+                from . import pg2_numbers
+                done.append(self.import_pg2_player(
+                    archive, player, head_asset=heads[0], port_textures=own,
+                    port_mesh=own, face_route="own" if own else "repaint", apply=False,
+                    jersey_number=pg2_numbers.number_for(player.name)))
+                self._players = None
+            except Exception as exc:          # one bad player must not stop the rest
+                errors.append((player.name, str(exc)))
+        if done:
+            self.rebuild_mod_pak()
+        if progress is not None:
+            progress(len(players), len(players), "")
+        return done, errors
+
     def head_users(self, head_asset: str) -> list[str]:
         """Names of roster players whose blueprint wears this head."""
         soft = appearance.soft_path(head_asset)
@@ -1645,7 +2247,7 @@ class ModManager:
 
     def pg2_team_outfit(self, team: str, size: str = "", frame: str = "",
                         kit_hint: str = "", source_asset: str = "",
-                        prefer: set | None = None) -> dict:
+                        prefer: set | None = None, number: str = "") -> dict:
         """The outfit an imported player should wear, borrowed from a PG1 player.
 
         PG1 dresses a player through his blueprint: the outfit mesh (which must
@@ -1661,6 +2263,11 @@ class ModManager:
             candidates = [p for p in self.players() if p.asset == source_asset]
         else:
             candidates = self.team_outfit_sources(team) if team else []
+            # Only players wearing the kit the game shipped them in: an edited
+            # or added player may wear anything (seen: a Timberwolves entry in
+            # a Knicks kit, which an import then copied).
+            shipped = [p for p in candidates if p.asset not in self._mods]
+            candidates = shipped or candidates
         parts = self.appearance_parts()
         scored = []
         for p in candidates:
@@ -1686,6 +2293,17 @@ class ModManager:
             return {}
         scored.sort(key=lambda s: (s[0], s[1]))
         _, _, p, look, outfit_part = scored[0]
+        if number and not source_asset:
+            # The new number is painted onto the borrowed kit, which only works
+            # where the kit's own numbers can be read: try it in memory and
+            # take the best-ranked kit that re-letters cleanly.
+            for entry in scored:
+                try:
+                    self.own_jersey_art(entry[2].asset, number=number)
+                except Exception:
+                    continue
+                _, _, p, look, outfit_part = entry
+                break
         editor = roster.PlayerEditor(self.read_effective(p.asset), p.asset)
         models = {}
         for struct_key in appearance.OUTFIT_STRUCTS:
@@ -1752,6 +2370,14 @@ class ModManager:
         short = str(details.get("ShortCharacterName") or "")
         team = str(details.get("Team") or "").removesuffix("_C")
         if team not in self.teams():
+            # Some PG2 players name no team but wear a team's kit
+            # ("..._ATL_2007_Shirt..."): take the team from the kit's code.
+            code = _pg2_kit(_pg2_chest(details)).split("_")[0]
+            team = KIT_TEAMS.get(code, "")
+        if team not in self.teams():
+            from . import pg2_numbers
+            team = pg2_numbers.team_for(pg2_player.name)
+        if team not in self.teams():
             team = ""
         port_mesh = port_mesh and bool(pg2_player.head_mesh)
         if face_route not in ("own", "repaint"):
@@ -1798,7 +2424,8 @@ class ModManager:
                     except Exception:
                         pass
         kit_source = self.pg2_team_outfit(team, size, frame, kit,
-                                          source_asset=outfit_source, prefer=prefer)
+                                          source_asset=outfit_source, prefer=prefer,
+                                          number=jersey_number)
         notes: list[str] = []
         if kit_source:
             outfit = kit_source["outfit"]
@@ -2329,8 +2956,9 @@ class ModManager:
         paths = [rosteradd.package_path_of(a) for a in sorted(self.added_assets())]
         slider_values = self._sliders if self._content_sliders_active() else {}
         edits = self._campaign
+        tip_edits = self._tips
 
-        if not paths and not slider_values and not edits:
+        if not paths and not slider_values and not edits and not tip_edits:
             record = self._mods.get(asset)
             if record is not None and record.kind in (ROSTER_LIST, SLIDERS, CAMPAIGN):
                 self._mods.pop(asset)
@@ -2352,7 +2980,9 @@ class ModManager:
                 data = built.get(asset, data)
             if edits:
                 data = campaign.apply_campaign(data, edits)
-        except (rosteradd.RosterAddError, sliders.SliderError,
+            if tip_edits:
+                data = tips_mod.build_tips(data, tip_edits)
+        except (tips_mod.TipsError, rosteradd.RosterAddError, sliders.SliderError,
                 campaign.CampaignError, upackage.PackageError, ValueError) as exc:
             raise ModManagerError(f"could not rebuild {asset.rsplit('/', 1)[-1]}: {exc}") from exc
 
@@ -2362,6 +2992,8 @@ class ModManager:
             kind, label = ROSTER_LIST, f"Roster list ({len(paths)} added)"
         elif edits:
             kind, label = CAMPAIGN, f"Campaign ({len(edits)} tournament(s))"
+        elif tip_edits and not slider_values:
+            kind, label = CAMPAIGN, f"Loading tips ({len(tip_edits)} changed)"
         else:
             kind, label = SLIDERS, "NBDefaultContent"
         self._mod_file(asset).write_bytes(data)
@@ -2450,7 +3082,15 @@ class ModManager:
     def save_game(self, reload: bool = False) -> savegame.SaveFile:
         """The parsed save file. Raises SaveError when there is none."""
         if self._save is None or reload:
-            self._save = savegame.load(self._save_path)
+            # The staged copy only matters while a save edit waits for Save.
+            # Otherwise the game may have written newer progress since, and
+            # editing on top of the old copy would throw that progress away.
+            if (self.staging and "save" in self.pending
+                    and self._staged_save_path.is_file()):
+                self._save = savegame.load(self._staged_save_path)
+                self._save.path = self.configured_save_path
+            else:
+                self._save = savegame.load(self._save_path)
         return self._save
 
     def has_save_game(self) -> bool:
@@ -2487,9 +3127,63 @@ class ModManager:
         return self.set_all_character_experience(
             self.level_thresholds()[-1], uids, write)
 
+    def locked_players(self, added_only: bool = False) -> list[roster.PlayerEntry]:
+        """Players with a UID that the save does not list as unlocked."""
+        save = self.save_game()
+        pool = self.added_players() if added_only else self.players()
+        return [p for p in pool if p.uid and not save.is_unlocked(p.uid)]
+
+    def unlock_players(self, added_only: bool = False, write: bool = True) -> list[str]:
+        """Add every locked player to the save's `UnlockedCharacters`.
+
+        Entries are written exactly as the game writes the ones it adds itself
+        (0 XP, `DLCUnlockRoster` bloodline). Returns the names unlocked.
+        """
+        save = self.save_game()
+        done = [p.name for p in self.locked_players(added_only)
+                if save.unlock_character(p.uid, p.name)]
+        if done and write:
+            self.write_save_game()
+        return done
+
+    def tournament_progress(self) -> list[dict]:
+        """Per tournament in the save: flags, rounds and challenges done."""
+        try:
+            return self.save_game().tournament_progress()
+        except savegame.SaveError as exc:
+            raise ModManagerError(str(exc)) from exc
+
+    def set_tournament_progress(self, tournaments: list[str], mode: str,
+                                write: bool = True) -> int:
+        """Reset or complete tournaments in the save. Returns how many changed."""
+        save = self.save_game()
+        try:
+            changed = sum(1 for t in tournaments if save.set_tournament_progress(t, mode))
+        except savegame.SaveError as exc:
+            raise ModManagerError(str(exc)) from exc
+        if changed and write:
+            self.write_save_game()
+        return changed
+
+    def fresh_start_campaign(self, write: bool = True) -> int:
+        """Every tournament back to unplayed, only the first one open - the
+        campaign as a new save has it, keeping everything else in the save."""
+        names = [t["tournament"] for t in self.tournament_progress()]
+        if not names:
+            return 0
+        changed = self.set_tournament_progress(names[:1], "reset", write=False)
+        changed += self.set_tournament_progress(names[1:], "lock", write=False)
+        if changed and write:
+            self.write_save_game()
+        return changed
+
     def write_save_game(self):
         """Write the save back, keeping a timestamped copy of what was there."""
         save = self.save_game()
+        if self.staging:
+            save.write(path=self._staged_save_path)
+            self._stage("save")
+            return self._staged_save_path
         return save.write(backup_dir=self.save_backups_dir)
 
     def save_game_backups(self) -> list[Path]:
@@ -2505,6 +3199,11 @@ class ModManager:
         target = self.configured_save_path
         if target is None:
             raise ModManagerError("there is no save file to restore over")
+        if self.staging:
+            shutil.copy2(source, self._staged_save_path)
+            self._save = None
+            self._stage("save")
+            return target
         if target.is_file():
             savegame.backup(target, self.save_backups_dir)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -2596,6 +3295,88 @@ class ModManager:
         self._invalidate_roster()
         return changed, skipped, errors
 
+    def apply_player_values(self, per_asset: dict[str, dict[str, float]]
+                            ) -> tuple[int, list[tuple[str, str]]]:
+        """Set different values on different players in one step.
+
+        Like apply-to-all, a field an alternate-team entry inherits rather
+        than stores is left to the entry it inherits from.
+        """
+        changed, errors = 0, []
+        for asset, values in per_asset.items():
+            try:
+                player = roster.parse_player(self.read_original(asset), asset)
+                usable = {k: v for k, v in values.items()
+                          if player is not None and k in player.by_name
+                          and player.by_name[k].editable}
+                if not usable:
+                    continue
+                merged = dict(self._current_edits(asset))
+                merged.update(usable)
+                if self.edit_player(asset, merged, identity=self._current_identity(asset),
+                                    apply=False) is not None:
+                    changed += 1
+            except Exception as exc:
+                errors.append((asset, str(exc)))
+        self.rebuild_mod_pak()
+        self._invalidate_roster()
+        return changed, errors
+
+    # ------------------------------------------------------- rating tools
+
+    def rating_tables(self):
+        """Card value -> gameplay value tables, read from the shipped roster."""
+        from . import ratings
+        if getattr(self, "_rating_tables", None) is None:
+            added = set(self.added_assets())
+            rows = [{k: f.value for k, f in self.player_original_fields(p.asset).items()}
+                    for p in self.players() if p.asset not in added]
+            self._rating_tables = ratings.build_tables(rows)
+        return self._rating_tables
+
+    def ratings_overview(self) -> list[dict]:
+        """Per player: card stats, overall and how many ratings are out of step."""
+        from . import ratings
+        tables = self.rating_tables()
+        out = []
+        for p in self.players():
+            resolved = self.player_fields(p.asset)
+            card = {k: resolved[k].value if k in resolved else None for k in ratings.CARD_KEYS}
+            # Only ratings this player stores can be changed, so only those
+            # count as out of step; inherited ones follow the default player.
+            stored = {k: f.value for k, f in resolved.items() if f.stored}
+            out.append({"asset": p.asset, "name": p.name, "team": p.team, "card": card,
+                        "overall": ratings.overall(card),
+                        "out_of_step": ratings.out_of_step({**stored, **card}, tables)})
+        return out
+
+    def sync_ratings(self, assets: list[str]) -> tuple[int, list[tuple[str, str]]]:
+        """Set each player's gameplay ratings from his card stats."""
+        from . import ratings
+        tables = self.rating_tables()
+        per = {}
+        for asset in assets:
+            fields = {k: f.value for k, f in self.player_fields(asset).items()}
+            per[asset] = ratings.synced_values(fields, tables)
+        return self.apply_player_values(per)
+
+    def randomize_ratings(self, assets: list[str], seed: int, spread: int = 2,
+                          sync: bool = True) -> tuple[int, list[tuple[str, str]]]:
+        """Nudge card stats at random (repeatable by seed), then sync gameplay."""
+        import random
+        from . import ratings
+        rng = random.Random(seed)
+        tables = self.rating_tables()
+        per = {}
+        for asset in sorted(assets):
+            fields = {k: f.value for k, f in self.player_fields(asset).items()}
+            card = ratings.randomised_card(fields, rng, spread)
+            values = dict(card)
+            if sync:
+                values.update(ratings.synced_values(card, tables))
+            per[asset] = values
+        return self.apply_player_values(per)
+
     def _current_edits(self, asset: str) -> dict:
         record = self._mods.get(asset)
         return dict(record.edits) if record and record.kind == ROSTER else {}
@@ -2666,7 +3447,8 @@ class ModManager:
                 rows = list(csv.DictReader(fh))
             out = []
             for raw in rows:
-                row = {k: (v if v is not None else "") for k, v in raw.items()}
+                row = {SHEET_ALIASES.get(str(k).strip().lower(), str(k).strip()):
+                       (v if v is not None else "") for k, v in raw.items() if k is not None}
                 stats = {}
                 for key in roster.ALL_FIELDS:
                     text = (row.pop(key, "") or "").strip()
@@ -2688,10 +3470,59 @@ class ModManager:
             return blob
         raise ModManagerError(f"{path.name} is not a roster file")
 
+    def is_update_sheet(self, path: str | os.PathLike) -> bool:
+        """True for a sheet that names players rather than their files."""
+        try:
+            rows = self._load_roster_file(Path(path))
+        except Exception:
+            return False
+        return bool(rows) and not any(r.get("file") or r.get("asset") for r in rows)
+
+    def _team_from_sheet(self, text: str) -> str | None:
+        """A team by blueprint name ("ChicagoBulls") or shown name ("Chicago Bulls")."""
+        key = _name_key(text)
+        for team in self.teams():
+            if _name_key(team) == key:
+                return team
+        for team in self.teams():
+            try:
+                if _name_key(self.team_display_name(team)) == key:
+                    return team
+            except Exception:
+                continue
+        return None
+
+    def _match_sheet_row(self, row: dict, players: list) -> tuple[str | None, str]:
+        """(asset, problem) for a row that names a player."""
+        name = str(row.get("player") or " ".join(
+            str(row.get(k) or "") for k in ("first_name", "last_name"))).strip()
+        if not name:
+            return None, "no player name"
+        hits = [p for p in players if _name_key(p.name) == _name_key(name)]
+        where = str(row.get("current_team") or "").strip()
+        if where:
+            team = self._team_from_sheet(where)
+            hits = [p for p in hits if p.team == team]
+        if len(hits) > 1:
+            base = [p for p in hits if not p.is_variant]
+            hits = base if len(base) == 1 else hits
+        if not hits:
+            return None, f"{name}: no such player"
+        if len(hits) > 1:
+            return None, (f"{name}: {len(hits)} players have this name; add a "
+                          "current_team column")
+        return hits[0].asset, ""
+
     def import_roster(self, path: str | os.PathLike,
-                      progress: Callable[[int, int, str], bool | None] | None = None
-                      ) -> dict:
-        """Apply a roster file. Returns a summary of what changed."""
+                      progress: Callable[[int, int, str], bool | None] | None = None,
+                      merge: bool | None = None, sync: bool = False) -> dict:
+        """Apply a roster file. Returns a summary of what changed.
+
+        A full export names each player's file and replaces his edits. An
+        update sheet names players ("Kevin Durant") and lists only what
+        changes, so by default it is added on top of the edits already there.
+        `sync` sets gameplay ratings from any card stats the file changes.
+        """
         path = Path(path)
         try:
             rows = self._load_roster_file(path)
@@ -2702,8 +3533,16 @@ class ModManager:
         if not rows:
             raise ModManagerError(f"{path.name} contains no players")
 
-        by_file = {p.file_name: p.asset for p in self.players()}
-        by_asset = {p.asset for p in self.players()}
+        players = self.players()
+        by_file = {p.file_name: p.asset for p in players}
+        by_asset = {p.asset for p in players}
+        sheet = not any(r.get("file") or r.get("asset") for r in rows)
+        if merge is None:
+            merge = sheet
+        tables = None
+        if sync:
+            from . import ratings as ratings_mod
+            tables = self.rating_tables()
 
         applied = unchanged = 0
         unmatched: list[str] = []
@@ -2714,6 +3553,11 @@ class ModManager:
             asset = row.get("asset")
             if asset not in by_asset:
                 asset = by_file.get(str(row.get("file", "")).strip())
+            if not asset and sheet:
+                asset, problem = self._match_sheet_row(row, players)
+                if not asset:
+                    unmatched.append(problem)
+                    continue
             if not asset:
                 unmatched.append(str(row.get("file") or row.get("asset") or "?"))
                 continue
@@ -2731,13 +3575,32 @@ class ModManager:
                         continue
                     edits[key] = float(value)
 
+                if tables is not None and any(k in edits for k in ratings_mod.CARD_KEYS):
+                    current = {k: f.value for k, f in self.player_fields(asset).items()}
+                    card = {k: edits.get(k, current.get(k)) for k in ratings_mod.CARD_KEYS}
+                    for key, value in ratings_mod.synced_values(card, tables).items():
+                        prop = player.by_name.get(key)
+                        if key not in stats and prop is not None and prop.editable:
+                            edits[key] = float(value)
+
                 identity = {}
                 for key in self.IDENTITY_KEYS:
                     if key in row and row[key] not in (None, ""):
                         identity[key] = str(row[key])
+                if sheet:
+                    # The name only finds the player; it is not a rename.
+                    identity.pop("first_name", None)
+                    identity.pop("last_name", None)
                 if identity.get("team") and identity["team"] not in self.teams():
-                    errors.append((asset, f"unknown team {identity['team']}"))
-                    identity.pop("team")
+                    team = self._team_from_sheet(identity["team"])
+                    if team:
+                        identity["team"] = team
+                    else:
+                        errors.append((asset, f"unknown team {identity['team']}"))
+                        identity.pop("team")
+                if merge:
+                    edits = {**self._current_edits(asset), **edits}
+                    identity = {**self._current_identity(asset), **identity}
 
                 record = self.edit_player(asset, edits, identity,
                                           label=str(row.get("last_name") or ""),
@@ -2760,6 +3623,7 @@ class ModManager:
             "errors": errors,
             "locked_fields": sorted(locked),
             "total": len(rows),
+            "sheet": sheet,
         }
 
     # -------------------------------------------------------------- sliders
@@ -2965,6 +3829,39 @@ class ModManager:
                        encoding="utf-8")
         os.replace(tmp, self._campaign_state_path)
 
+    def bracket_opponents(self) -> list:
+        """Every player as a campaign opponent, with team and card rarity."""
+        from . import bracket
+        out = []
+        added = set(self.added_assets())
+        for p in self.players():
+            # An added player could later be removed, leaving the campaign
+            # pointing at a class that no longer exists; shipped players only.
+            if p.asset in added:
+                continue
+            try:
+                rarity = roster.parse_player(self.read_effective(p.asset), p.asset).get(
+                    roster.RARITY)
+                if rarity is None and p.is_variant:
+                    rarity = roster.parse_player(self.read_effective(p.parent),
+                                                 p.parent).get(roster.RARITY)
+            except Exception:
+                rarity = None
+            short_rarity = str(rarity or "PR_Common").split("::")[-1].removeprefix("PR_")
+            if short_rarity == "VIP":
+                short_rarity = "Legendary"
+            out.append(bracket.Opponent(f"{p.file_name}_C", p.name, p.team, short_rarity))
+        return out
+
+    def generate_bracket(self, theme: str, seed: int, rising: bool = False) -> dict[str, dict]:
+        """Campaign edits for a generated bracket; apply them with apply_campaign."""
+        from . import bracket
+        try:
+            return bracket.generate(self.shipped_campaign(), self.bracket_opponents(),
+                                    theme, seed, rising)
+        except bracket.BracketError as exc:
+            raise ModManagerError(str(exc)) from exc
+
     def campaign(self) -> campaign.Campaign:
         """The bracket the game will actually play, added players included."""
         return campaign.read_campaign(self.read_effective(DEFAULT_CONTENT_ASSET))
@@ -3012,6 +3909,62 @@ class ModManager:
         self._save_campaign_state()
         self._save_state()
         self._invalidate_roster()
+        if apply:
+            self.rebuild_mod_pak()
+        return len(clean)
+
+    # ------------------------------------------------------- loading tips
+
+    @property
+    def _tips_state_path(self) -> Path:
+        return self.data_dir / "mods" / "tips.json"
+
+    def _load_tips_state(self) -> None:
+        try:
+            blob = json.loads(self._tips_state_path.read_text(encoding="utf-8"))
+            self._tips = {int(k): str(v) for k, v in blob.get("tips", {}).items()}
+        except (OSError, ValueError, AttributeError):
+            self._tips = {}
+
+    def _save_tips_state(self) -> None:
+        if not self._tips:
+            self._tips_state_path.unlink(missing_ok=True)
+            return
+        tmp = self._tips_state_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"tips": {str(k): v for k, v in self._tips.items()}},
+                                  indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, self._tips_state_path)
+
+    def shipped_tips(self) -> list[str]:
+        return tips_mod.read_tips(self.archive.read(DEFAULT_CONTENT_ASSET))
+
+    def loading_tips(self) -> list[str]:
+        """The 30 tips as the game will show them."""
+        out = self.shipped_tips()
+        for i, text in self._tips.items():
+            if 0 <= i < len(out):
+                out[i] = text
+        return out
+
+    def tip_edits(self) -> dict[int, str]:
+        return dict(self._tips)
+
+    def set_loading_tips(self, edits: dict[int, str], apply: bool = True) -> int:
+        """Replace the tip edits. A tip equal to the shipped one is dropped."""
+        shipped = self.shipped_tips()
+        try:
+            clean = tips_mod.clean_edits(edits or {}, len(shipped))
+        except tips_mod.TipsError as exc:
+            raise ModManagerError(str(exc)) from exc
+        clean = {i: t for i, t in clean.items() if t != " ".join(shipped[i].split())}
+        previous, self._tips = self._tips, clean
+        try:
+            self._rebuild_default_content()
+        except ModManagerError:
+            self._tips = previous
+            raise
+        self._save_tips_state()
+        self._save_state()
         if apply:
             self.rebuild_mod_pak()
         return len(clean)
@@ -3078,12 +4031,18 @@ class ModManager:
     # player's Saved folder, not the mod pak, so it is not a mod record and
     # "Restore All" does not touch it - it has its own restore.
 
+    def _staged_config(self, result):
+        """Note a Game.ini change; while staging it waits for Save."""
+        if self.staging:
+            self._stage("config")
+        return result
+
     def user_camera_path(self) -> Path:
         return gameconfig.user_config_path()
 
     def user_camera(self) -> dict[str, str]:
         """The camera keys the user config layer overrides, if any."""
-        return gameconfig.user_camera()
+        return gameconfig.user_camera(self.config_target())
 
     def user_camera_active(self) -> bool:
         return bool(self.user_camera())
@@ -3109,9 +4068,95 @@ class ModManager:
             self.restore_user_camera()
             return None
         try:
-            return gameconfig.write_user_camera(changed)
+            return self._staged_config(gameconfig.write_user_camera(changed, self.config_target()))
         except gameconfig.ConfigError as exc:
             raise ModManagerError(f"could not write the camera settings: {exc}") from exc
+
+    # ------------------------------------------------------------- rules
+
+    def shipped_rules(self) -> dict[str, str]:
+        return gameconfig.shipped_rules(self.config_original())
+
+    def user_rules(self) -> dict[str, str]:
+        return gameconfig.user_rules(self.config_target())
+
+    def effective_rules(self) -> dict[str, str]:
+        values = self.shipped_rules()
+        values.update(self.user_rules())
+        return values
+
+    def apply_rules(self, values: dict[str, str]) -> Path | None:
+        """Write the rules that differ from shipped into the user `Game.ini`."""
+        shipped = self.shipped_rules()
+        changed = {k: str(v).strip() for k, v in values.items()
+                   if str(v).strip() != shipped.get(k)}
+        try:
+            if not changed:
+                self._staged_config(gameconfig.clear_user_rules(self.config_target()))
+                return None
+            return self._staged_config(gameconfig.write_user_rules(changed, self.config_target()))
+        except gameconfig.ConfigError as exc:
+            raise ModManagerError(f"could not write the match rules: {exc}") from exc
+
+    def restore_rules(self) -> bool:
+        try:
+            return self._staged_config(gameconfig.clear_user_rules(self.config_target()))
+        except gameconfig.ConfigError as exc:
+            raise ModManagerError(str(exc)) from exc
+
+    # ------------------------------------------------------------ physics
+
+    def shipped_physics(self) -> dict[str, str]:
+        return gameconfig.shipped_physics(self.config_original())
+
+    def user_physics(self) -> dict[str, str]:
+        return gameconfig.user_physics(self.config_target())
+
+    def apply_physics(self, values: dict[str, str]) -> Path | None:
+        """Write the physics settings that differ from shipped into Game.ini."""
+        shipped = self.shipped_physics()
+
+        def same(k, v):
+            try:
+                return float(str(v)) == float(shipped.get(k, "nan"))
+            except ValueError:
+                return False
+        changed = {k: str(v).strip() for k, v in values.items() if not same(k, v)}
+        try:
+            if not changed:
+                self._staged_config(gameconfig.clear_user_physics(self.config_target()))
+                return None
+            return self._staged_config(
+                gameconfig.write_user_physics(changed, self.config_target()))
+        except gameconfig.ConfigError as exc:
+            raise ModManagerError(f"could not write the physics settings: {exc}") from exc
+
+    def restore_physics(self) -> bool:
+        try:
+            return self._staged_config(gameconfig.clear_user_physics(self.config_target()))
+        except gameconfig.ConfigError as exc:
+            raise ModManagerError(str(exc)) from exc
+
+    def apply_mode(self, mode) -> list[str]:
+        """Apply a `modes.Mode`: rules, then sliders, then camera.
+
+        Parts set to None are left alone. Returns a line per part changed.
+        """
+        from . import modes
+        mode.validate()
+        done = []
+        self.apply_rules(mode.rules)
+        done.append("rules " + ("set" if mode.rules else "shipped"))
+        if mode.sliders == modes.SHIPPED:
+            self.restore_sliders()
+            done.append("sliders shipped")
+        elif mode.sliders:
+            self.apply_sliders(self.slider_presets()[mode.sliders], preset=mode.sliders)
+            done.append(f"sliders {mode.sliders}")
+        if mode.camera:
+            self.apply_user_camera(self.camera_presets()[mode.camera])
+            done.append(f"camera {mode.camera}")
+        return done
 
     def camera_preset_name(self) -> str:
         """Which preset the installed camera matches, or Custom / Broadcast."""
@@ -3127,7 +4172,7 @@ class ModManager:
     def restore_user_camera(self) -> bool:
         """Take our section out of the user `Game.ini`. True if there was one."""
         try:
-            return gameconfig.clear_user_camera()
+            return self._staged_config(gameconfig.clear_user_camera(self.config_target()))
         except gameconfig.ConfigError as exc:
             raise ModManagerError(f"could not write the camera settings: {exc}") from exc
 
@@ -3325,8 +4370,16 @@ class ModManager:
                     backup.write_bytes(self.read_original(asset))
                 self._mod_file(asset).write_bytes(staged.read_bytes())
                 entry = self._queue[asset]
+                # Keep the WAV the user chose, so a mod pack can carry it.
+                source = Path(entry.get("source", ""))
+                source_copy = self._source_file(asset, source.suffix.lower() or ".wav")
+                try:
+                    shutil.copyfile(source, source_copy)
+                except OSError:
+                    source_copy = source
                 self._mods[asset] = ModRecord(
                     asset=asset,
+                    source_image=str(source_copy),
                     applied_at=time.time(),
                     kind=AUDIO,
                     label=entry.get("source_name", ""),
@@ -3624,6 +4677,8 @@ class ModManager:
         self._save_slider_state()
         self._campaign = {}
         self._save_campaign_state()
+        self._tips = {}
+        self._save_tips_state()
         # Everything that contributes to NBDefaultContent is now gone, but a
         # stale entry here would otherwise keep the pak alive with nothing in it.
         self._rebuild_default_content()
@@ -3634,6 +4689,13 @@ class ModManager:
     # ----------------------------------------------------------------- pak
 
     def rebuild_mod_pak(self) -> Path | None:
+        """Write the override pak - or, while staging, mark it to be written."""
+        if self.staging:
+            self._stage("pak")
+            return self.mod_pak_path
+        return self._write_mod_pak()
+
+    def _write_mod_pak(self) -> Path | None:
         """Write the override pak, or remove it when no mods are active."""
         target = self.mod_pak_path
         if not self._mods:
@@ -3666,6 +4728,65 @@ class ModManager:
             raise ModManagerError(f"could not write {target}: {exc}") from exc
         return target
 
+    # ------------------------------------------------------------- home
+
+    def mods_by_kind(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for record in self._mods.values():
+            counts[record.kind] = counts.get(record.kind, 0) + 1
+        return counts
+
+    def overview(self) -> dict:
+        """Everything that is active, in the three places mods live."""
+        ok, pak_note = self.verify_mod_pak()
+        if self.unsaved and "pak" in self.pending:
+            ok, pak_note = True, "Unsaved changes - press Save (Ctrl+S) to write them to the game."
+        save = {"path": None, "characters": 0, "locked": None, "error": ""}
+        try:
+            game = self.save_game()
+            save.update(path=str(game.path) if game.path else None,
+                        characters=len(game))
+            save["locked"] = len(self.locked_players())
+        except Exception as exc:
+            save["error"] = str(exc)
+        return {
+            "pak_ok": ok, "pak_note": pak_note, "pak_path": str(self.mod_pak_path),
+            "mods": self.mods_by_kind(),
+            "rules": self.user_rules(), "camera": self.user_camera(),
+            "config_path": str(gameconfig.user_config_path()),
+            "unsaved": sorted(self.pending),
+            "save": save,
+        }
+
+    def restore_everything(self) -> dict[str, int | bool]:
+        """Every edit back to shipped, rules and camera included.
+
+        Added players and everything that exists only for them (their own
+        textures, materials, head and the roster list) are KEPT: once a match
+        has been played with one, the save holds their UID, and removing them
+        crashes the game at the title screen. They are removed one at a time
+        on the Roster tab instead. The save file itself is left alone.
+        """
+        keep = {a for a, r in self._mods.items() if r.is_added}
+        removed = 0
+        for asset in [a for a in self._mods if a not in keep
+                      and a != DEFAULT_CONTENT_ASSET]:
+            self.restore(asset, apply=False)
+            removed += 1
+        self._sliders = {}
+        self._slider_preset = ""
+        self._slider_tournaments = False
+        self._save_slider_state()
+        self._campaign = {}
+        self._save_campaign_state()
+        self._rebuild_default_content()      # keeps only the roster list, if any
+        self._level_xp = None
+        self._save_state()
+        self.rebuild_mod_pak()
+        return {"mods": removed, "kept": len(keep),
+                "rules": self.restore_rules(),
+                "camera": self.restore_user_camera()}
+
     def verify_mod_pak(self) -> tuple[bool, str]:
         """Check the installed override pak matches the current mod set."""
         target = self.mod_pak_path
@@ -3693,3 +4814,32 @@ class ModManager:
 
     def __exit__(self, *exc):
         self.close()
+
+
+# --------------------------------------------------------------------------
+# restore points: one after every method that writes something the game reads
+# --------------------------------------------------------------------------
+
+def _checkpointed(method, label: str):
+    import functools
+
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        result = method(self, *args, **kwargs)
+        if not self.staging:
+            self.checkpoint(label)
+        elif self.history is not None:      # None while __init__ is still running
+            self.history.capture(label)
+        return result
+    return wrapper
+
+
+for _name, _label in (
+        ("rebuild_mod_pak", "Mods changed"),
+        ("write_save_game", "Save file changed"),
+        ("restore_save_game", "Save backup restored"),
+        ("apply_rules", "Match rules changed"),
+        ("restore_rules", "Match rules restored"),
+        ("apply_user_camera", "Camera changed"),
+        ("restore_user_camera", "Camera restored")):
+    setattr(ModManager, _name, _checkpointed(getattr(ModManager, _name), _label))

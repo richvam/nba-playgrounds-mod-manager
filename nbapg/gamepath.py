@@ -223,3 +223,26 @@ def remember_save_path(save_path: str | os.PathLike | None) -> None:
     else:
         cfg["save_path"] = str(Path(save_path).resolve())
     save_config(cfg)
+
+
+GAME_EXE = "NBAPlaygrounds-Win64-Shipping.exe"
+
+
+def game_running() -> bool:
+    """True while the game's process is alive (Windows only; False elsewhere)."""
+    if os.name != "nt":
+        return False
+    import subprocess
+    try:
+        out = subprocess.run(
+            ["tasklist", "/FI", f"IMAGENAME eq {GAME_EXE}", "/NH", "/FO", "CSV"],
+            capture_output=True, text=True, timeout=5,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return GAME_EXE.lower() in out.lower()
+
+
+def launch_game() -> None:
+    """Start the game through Steam, so Steam features and the overlay work."""
+    os.startfile(f"steam://rungameid/{STEAM_APP_ID}")  # type: ignore[attr-defined]

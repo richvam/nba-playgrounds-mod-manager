@@ -36,6 +36,12 @@ from nbapg import APP_NAME, __version__, catalog, gamepath, modmanager
 from ui_audio import AudioTab
 from ui_campaign import CampaignTab
 from ui_camera import CameraPage
+from ui_rules import RulesPage
+from ui_tips import TipsPage
+from ui_physics import PhysicsPage
+from ui_modes import ModesPage
+from ui_home import HomeTab
+from ui_teams import TeamsTab
 from ui_models import ModelsTab
 from ui_pg2 import PG2Tab
 from ui_roster import RosterTab
@@ -163,8 +169,44 @@ class App(tk.Tk):
         ttk.Button(bar, text="Auto-detect", command=self._autodetect).pack(side="right", padx=4)
         ttk.Button(bar, text="Choose folder...", command=self._choose_folder).pack(side="right")
 
+        # One Save for everything: edits on every tab are staged, and only
+        # this bar (or Ctrl+S) writes them to the game.
+        savebar = ttk.Frame(root)
+        savebar.pack(fill="x", pady=(6, 0))
+        self.save_btn = ttk.Button(savebar, text="Save (Ctrl+S)", command=self.save_all)
+        self.save_btn.pack(side="left")
+        self.undo_btn = ttk.Button(savebar, text="Undo", command=self.undo)
+        self.undo_btn.pack(side="left", padx=(6, 0))
+        self.redo_btn = ttk.Button(savebar, text="Redo", command=self.redo)
+        self.redo_btn.pack(side="left", padx=(4, 0))
+        self.discard_btn = ttk.Button(savebar, text="Discard changes...",
+                                      command=self.discard_all)
+        self.discard_btn.pack(side="left", padx=(6, 0))
+        self.unsaved_var = tk.StringVar(value="")
+        self.unsaved_label = ttk.Label(savebar, textvariable=self.unsaved_var,
+                                       foreground="#a06000")
+        self.unsaved_label.pack(side="left", padx=10)
+
+        # Profiles: named setups, switched from here.
+        ttk.Button(savebar, text="Profile...", command=self._profile_menu).pack(side="right")
+        self.profile_var = tk.StringVar(value="")
+        self.profile_box = ttk.Combobox(savebar, textvariable=self.profile_var,
+                                        state="readonly", width=24)
+        self.profile_box.pack(side="right", padx=4)
+        self.profile_box.bind("<<ComboboxSelected>>", lambda e: self._switch_profile())
+        ttk.Label(savebar, text="Profile:").pack(side="right")
+        self._busy_history = False
+        self.bind_all("<Control-s>", lambda e: self.save_all())
+        self.bind_all("<Control-z>", self._key_undo)
+        self.bind_all("<Control-y>", self._key_redo)
+        self.bind_all("<Control-Z>", self._key_redo)          # Ctrl+Shift+Z
+        self.after(500, self._refresh_savebar)
+
         self.notebook = ttk.Notebook(root)
         self.notebook.pack(fill="both", expand=True, pady=(8, 0))
+
+        self.home_tab = HomeTab(self.notebook, self)
+        self.notebook.add(self.home_tab, text="  Home  ")
 
         body = ttk.Frame(self.notebook, padding=8)
         self.notebook.add(body, text="  Textures  ")
@@ -177,6 +219,8 @@ class App(tk.Tk):
 
         self.roster_tab = RosterTab(self.notebook, self)
         self.notebook.add(self.roster_tab, text="  Roster  ")
+        self.teams_tab = TeamsTab(self.notebook, self)
+        self.notebook.add(self.teams_tab, text="  Teams  ")
 
         # Gameplay holds two pages: the sliders, and the match camera. The
         # camera is not a slider set - it is INI keys in the player's own
@@ -187,13 +231,24 @@ class App(tk.Tk):
         self.gameplay.add(self.sliders_tab, text="  Sliders  ")
         self.camera_page = CameraPage(self.gameplay, self)
         self.gameplay.add(self.camera_page, text="  Camera  ")
+        self.rules_page = RulesPage(self.gameplay, self)
+        self.gameplay.add(self.rules_page, text="  Rules  ")
+        self.modes_page = ModesPage(self.gameplay, self)
+        self.gameplay.add(self.modes_page, text="  Modes  ")
+        self.physics_page = PhysicsPage(self.gameplay, self)
+        self.gameplay.add(self.physics_page, text="  Physics  ")
+        self.tips_page = TipsPage(self.gameplay, self)
+        self.gameplay.add(self.tips_page, text="  Loading tips  ")
         self.notebook.add(self.gameplay, text="  Gameplay  ")
 
         self.campaign_tab = CampaignTab(self.notebook, self)
         self.notebook.add(self.campaign_tab, text="  Campaign  ")
 
-        self.pg2_tab = PG2Tab(self.notebook, self)
-        self.notebook.add(self.pg2_tab, text="  PG2 Import  ")
+        from nbapg import features
+        self.pg2_tab = None
+        if features.PG2_IMPORT:
+            self.pg2_tab = PG2Tab(self.notebook, self)
+            self.notebook.add(self.pg2_tab, text="  PG2 Import  ")
         self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
 
         # --- left: filters + table
@@ -314,19 +369,26 @@ class App(tk.Tk):
     report_error = _error
 
     def _on_tab_changed(self, _event=None) -> None:
+        tab = self.notebook.tab(self.notebook.select(), "text").strip()
+        if tab == "Home":
+            self.home_tab.load()
         if self.manager is None:
             return
-        tab = self.notebook.tab(self.notebook.select(), "text").strip()
         if tab == "Roster":
             self.roster_tab.load()
+        elif tab == "Teams":
+            self.teams_tab.load()
         elif tab == "Gameplay":
             self.audio_tab._stop()
             self.sliders_tab.load()
             self.camera_page.load()
+            self.rules_page.load()
+            self.tips_page.load()
+            self.physics_page.load()
         elif tab == "Campaign":
             self.audio_tab._stop()
             self.campaign_tab.load()
-        elif tab == "PG2 Import":
+        elif tab == "PG2 Import" and self.pg2_tab is not None:
             self.audio_tab._stop()
             self.pg2_tab.load()
         elif tab == "Audio":
@@ -350,6 +412,9 @@ class App(tk.Tk):
         if self.notebook.tab(self.notebook.select(), "text").strip() != "Campaign":
             self.campaign_tab.invalidate()
             self.camera_page.invalidate()
+            self.rules_page.invalidate()
+            self.tips_page.invalidate()
+            self.physics_page.invalidate()
         keep = self.status_var.get()
         if self.modded_only.get():
             self._apply_filter()
@@ -380,7 +445,7 @@ class App(tk.Tk):
         self._status("Opening game archives...")
 
         def work():
-            manager = modmanager.ModManager(root)
+            manager = modmanager.ModManager(root, staging=True)
             gamepath.remember_game_root(root)
             return manager
 
@@ -389,12 +454,16 @@ class App(tk.Tk):
                 self.manager.close()
             self.manager = manager
             self.roster_tab.invalidate()
+            self.teams_tab.invalidate()
             self.audio_tab.invalidate()
             self.models_tab.invalidate()
             self.sliders_tab.invalidate()
             self.campaign_tab.invalidate()
             self._report_startup_repairs(manager)
             self._load_index()
+            if self.notebook.tab(self.notebook.select(), "text").strip() == "Home":
+                self.home_tab.load()
+            self._refresh_profiles()
 
         self.worker.submit(work, done, self._error)
 
@@ -864,7 +933,251 @@ class App(tk.Tk):
 
     # --------------------------------------------------------------- close
 
+    # ------------------------------------------------------- save and undo
+
+    _TEXT_CLASSES = {"Entry", "TEntry", "Text", "Spinbox", "TSpinbox", "TCombobox"}
+
+    def _in_text_field(self) -> bool:
+        widget = self.focus_get()
+        return widget is not None and widget.winfo_class() in self._TEXT_CLASSES
+
+    def _key_undo(self, event=None):
+        if self._in_text_field():
+            return None                 # let the box undo its own typing
+        self.undo()
+        return "break"
+
+    def _key_redo(self, event=None):
+        if self._in_text_field():
+            return None
+        self.redo()
+        return "break"
+
+    def _refresh_savebar(self) -> None:
+        m = self.manager
+        if m is not None and getattr(m, "staging", False) and m.history is not None:
+            parts = {"pak": "mods", "config": "rules/camera", "save": "save file"}
+            if m.pending:
+                self.unsaved_var.set("Unsaved changes: " + ", ".join(
+                    parts[p] for p in sorted(m.pending)) + " - not in the game until Save")
+                if not self.title().startswith("* "):
+                    self.title("* " + self.title())
+            else:
+                self.unsaved_var.set("")
+                if self.title().startswith("* "):
+                    self.title(self.title()[2:])
+            h = m.history
+            busy = self._busy_history
+            self.save_btn.state(["!disabled"] if m.pending and not busy else ["disabled"])
+            self.discard_btn.state(["!disabled"] if m.pending and not busy else ["disabled"])
+            self.undo_btn.configure(text=f"Undo {h.undo_label()}".strip())
+            self.redo_btn.configure(text=f"Redo {h.redo_label()}".strip())
+            self.undo_btn.state(["!disabled"] if h.can_undo() and not busy else ["disabled"])
+            self.redo_btn.state(["!disabled"] if h.can_redo() and not busy else ["disabled"])
+        else:
+            for button in (self.save_btn, self.undo_btn, self.redo_btn, self.discard_btn):
+                button.state(["disabled"])
+        self.after(500, self._refresh_savebar)
+
+    def _refresh_profiles(self) -> None:
+        m = self.manager
+        if m is None:
+            return
+        try:
+            names, active = m.profiles.names(), m.profiles.active()
+        except Exception:
+            return
+        self.profile_box.configure(values=names)
+        self.profile_var.set(active if active in names else "")
+
+    def _switch_profile(self) -> None:
+        m = self.manager
+        name = self.profile_var.get()
+        if m is None or not name or name == m.profiles.active():
+            return
+        if m.pending:
+            messagebox.showinfo(APP_NAME, "Save or discard your changes before switching profile.")
+            self._refresh_profiles()
+            return
+        if gamepath.game_running():
+            messagebox.showwarning(APP_NAME, "Close the game first.")
+            self._refresh_profiles()
+            return
+        active = m.profiles.active()
+        note = (f"Your current setup is kept as \"{active}\" first.\n\n" if active else
+                "Your current setup is not in a profile - save it as one first if you "
+                "want to come back to it.\n\n")
+        if not messagebox.askyesno(APP_NAME, f"Switch to profile \"{name}\"?\n\n{note}"
+                                   "The game gets this profile's mods, rules and camera"
+                                   + (" and save file." if m.profiles.get(name)["include_save"]
+                                      else "; your save file stays as it is.")):
+            self._refresh_profiles()
+            return
+        root = m.game_root
+        self._busy_history = True
+        self._status(f"Switching to {name}...")
+
+        def done(_):
+            self._busy_history = False
+            self._open_game(root)
+            self._status(f"Profile {name} is active.")
+
+        def failed(exc, detail=""):
+            self._busy_history = False
+            self._refresh_profiles()
+            self._error(exc, detail)
+
+        self.worker.submit(lambda: m.switch_profile(name), done, failed)
+
+    def _profile_menu(self) -> None:
+        m = self.manager
+        if m is None:
+            return
+        menu = tk.Menu(self, tearoff=False)
+        menu.add_command(label="Save current setup as a profile...",
+                         command=self._save_profile)
+        active = m.profiles.active()
+        if active:
+            menu.add_command(label=f"Update \"{active}\" with the current setup",
+                             command=lambda: self._save_profile(active))
+            menu.add_command(label=f"Rename \"{active}\"...",
+                             command=lambda: self._rename_profile(active))
+            menu.add_command(label=f"Delete \"{active}\"...",
+                             command=lambda: self._delete_profile(active))
+        menu.tk_popup(self.winfo_pointerx(), self.winfo_pointery())
+
+    def _save_profile(self, name: str | None = None) -> None:
+        from tkinter import simpledialog
+        m = self.manager
+        if m is None:
+            return
+        if m.pending:
+            messagebox.showinfo(APP_NAME, "Save your changes first: a profile stores what "
+                                          "the game has.")
+            return
+        include = False
+        if name is None:
+            name = simpledialog.askstring(APP_NAME, "Profile name:", parent=self)
+            if not name or not name.strip():
+                return
+            include = messagebox.askyesno(
+                APP_NAME, "Should this profile carry its own save file too?\n\n"
+                          "Yes keeps separate progress per profile (needed when the "
+                          "profiles have different added players). No shares one save.")
+        else:
+            include = m.profiles.get(name)["include_save"]
+        try:
+            m.save_profile(name.strip(), include)
+        except Exception as exc:
+            self._error(exc)
+            return
+        self._refresh_profiles()
+        self._status(f"Profile {name.strip()} saved.")
+
+    def _rename_profile(self, name: str) -> None:
+        from tkinter import simpledialog
+        new = simpledialog.askstring(APP_NAME, "New name:", initialvalue=name, parent=self)
+        if not new or new.strip() == name:
+            return
+        try:
+            self.manager.profiles.rename(name, new)
+        except Exception as exc:
+            self._error(exc)
+            return
+        self._refresh_profiles()
+
+    def _delete_profile(self, name: str) -> None:
+        if not messagebox.askyesno(APP_NAME, f"Delete profile \"{name}\"?\n\nThe game's "
+                                             "current mods are not changed."):
+            return
+        self.manager.profiles.delete(name)
+        self._refresh_profiles()
+
+    def save_all(self) -> None:
+        m = self.manager
+        if m is None or not m.pending or self._busy_history:
+            return
+        if gamepath.game_running():
+            messagebox.showwarning(APP_NAME, "Close the game first - it reads mods at startup "
+                                   "and holds the pak open.")
+            return
+        self._busy_history = True
+        self._status("Saving...")
+
+        def done(parts):
+            self._busy_history = False
+            self._status("Saved: " + (", ".join(parts) or "nothing to write") + ".")
+            self.home_tab.load()
+
+        def failed(exc, detail=""):
+            self._busy_history = False
+            self._error(exc, detail)
+
+        self.worker.submit(m.commit, done, failed)
+
+    def _history_step(self, step: str) -> None:
+        m = self.manager
+        if m is None or self._busy_history or m.history is None:
+            return
+        if (step == "undo" and not m.history.can_undo()) or \
+                (step == "redo" and not m.history.can_redo()):
+            return
+        self._busy_history = True
+        root = m.game_root
+
+        def done(label):
+            self._busy_history = False
+            verb = "Undid" if step == "undo" else "Redid"
+            self._open_game(root)
+            self._status(f"{verb}: {label}. Reloading...")
+
+        def failed(exc, detail=""):
+            self._busy_history = False
+            self._error(exc, detail)
+
+        self.worker.submit(getattr(m, step), done, failed)
+
+    def undo(self) -> None:
+        self._history_step("undo")
+
+    def redo(self) -> None:
+        self._history_step("redo")
+
+    def discard_all(self) -> None:
+        m = self.manager
+        if m is None or not m.pending or self._busy_history:
+            return
+        if not messagebox.askyesno(APP_NAME, "Throw away every change since the last Save?"):
+            return
+        self._busy_history = True
+        root = m.game_root
+
+        def done(_):
+            self._busy_history = False
+            self._open_game(root)
+            self._status("Changes discarded.")
+
+        self.worker.submit(m.discard, done, self._error)
+
     def _on_close(self) -> None:
+        m = self.manager
+        if m is not None and getattr(m, "pending", None):
+            answer = messagebox.askyesnocancel(
+                APP_NAME, "Save your changes to the game before closing?\n\n"
+                          "Yes saves, No throws them away, Cancel keeps the app open.")
+            if answer is None:
+                return
+            try:
+                if answer:
+                    if gamepath.game_running():
+                        messagebox.showwarning(APP_NAME, "Close the game first, then save.")
+                        return
+                    m.commit()
+                else:
+                    m.discard()
+            except Exception as exc:
+                messagebox.showerror(APP_NAME, f"Could not finish:\n{exc}")
+                return
         try:
             self.audio_tab.shutdown()
         except Exception:

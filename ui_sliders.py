@@ -385,6 +385,11 @@ class SlidersTab(ttk.Frame):
         values = self.presets.get(preset)
         if values is None:
             return
+        # A difficulty preset is about the CPU: keep whatever the other
+        # categories (events, progression, packs) are currently set to.
+        values = {**values, **{k: v for k, v in self.values.items()
+                               if k in sliders.ALL_SLIDERS
+                               and sliders.ALL_SLIDERS[k].group != sliders.GROUP_AI}}
         self.baseline = dict(values)
         self.values = dict(values)
         self._refresh_rows()

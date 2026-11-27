@@ -129,6 +129,46 @@ original is instant and needs no backup.
 - Only what you changed is stored, so anything you leave alone keeps coming
   from the shipped game - and dropping an edit is what restores it.
 
+
+#### Arena and pack reward per tournament
+
+The Tournament section of the Campaign tab now sets each tournament's
+**Arena** (any of the 13 courts) and its **Pack reward**: how many packs,
+gold or silver, the per-card odds of common, epic and legendary, the chance of
+at least one of each, and how many new (not yet owned) cards are guaranteed.
+Checked in game (2026-11-13): with Miami set to the Tokyo arena, the
+tournament map and its preview title read "Tokyo" (the preview picture stayed
+Miami's), and the tournament's round was played on the Tokyo court. Not
+checked: the pack reward, which only shows after winning a tournament.
+
+#### Tournament progress in your save
+
+**Tournament progress...** on the Campaign tab lists each tournament's state
+from your save - challenges done (the map's "2/4"), finished, rounds played -
+and can **Reset** tournaments (playable from the first round again, rewards
+winnable again) or **Complete** them (every round won with its challenge).
+Changes wait for Save, and the save is backed up first. Checked in game
+(2026-11-13): a reset tournament showed 0/4 and a completed one 4/4 on the
+map. Completing one whose challenge ball was never awarded makes the game
+award it on the spot ("Congrats! You have completed all challenges").
+
+**Fresh start...** resets every tournament and locks all but the first, as on
+a new save, while keeping players, cards, XP and coins - the way to play a new
+or generated bracket from round one. Checked in game (2026-11-13): only New
+York was open (0/4) and the other twelve showed locked.
+
+#### Generate a campaign
+
+**Generate...** on the Campaign tab fills all 13 tournaments with new
+opponents. Pick a theme - *Shuffle*, *Legends only*, *One team per
+tournament* or *Rising stars* (commons early, Legendaries last) - and a seed;
+the same theme and seed always give the same bracket, so a seed can be shared.
+**Rising difficulty** spreads the game's 39 CPU levels evenly from the first
+round to the last. The result loads into the editor to look over; **Apply to
+Game** installs it and replaces your own campaign edits. Your added players
+are left out, so removing one later cannot break the campaign. Checked in
+game (2026-11-12): a generated Legends bracket showed on the tournament screen.
+
 ### Match camera
 
 - **Camera presets** on the Gameplay tab: **Broadcast** (the shipped sideline
@@ -154,7 +194,273 @@ manual selection as a fallback.
 
 ![Roster tab](docs/roster.png)
 
+### Home
+
+The first tab shows what is active in all three places mods live - the mod
+pak, your `Game.ini` (rules and camera) and the save - with a health check of
+the pak, a warning while the game is running (changes are read at startup),
+**Play** (starts the game through Steam) and **Restore everything**. Restore
+everything keeps added players and their own art: removing a player the save
+has already seen crashes the game, so they are removed one by one on the
+Roster tab. The save itself is never touched by it.
+
+### Save, undo and restore points
+
+**Nothing reaches the game until you Save.** Every tab's edits - textures,
+audio, models, roster, sliders, rules, camera, campaign, XP and unlocks - are
+staged: the mod store changes, but the game's pak, your `Game.ini` and the
+save file are only written when you press **Save** in the bar above the tabs
+(or Ctrl+S). The bar and a `*` in the title show what is unsaved; closing the
+app with unsaved changes asks whether to save them.
+
+- **Undo / Redo** (Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z) step through one history
+  shared by every tab; the buttons name the step. Inside a text box Ctrl+Z
+  still undoes typing. Undo can step back past a Save; the result is then
+  unsaved until you Save again.
+- **Discard changes...** goes back to the last Save.
+- **Restore points:** every Save first backs up the save file and then keeps
+  a dated restore point of the mod store, `Game.ini` and the save, listed on
+  the Home tab with what changed. **Go back to this point...** puts mods,
+  rules and camera back and rebuilds the pak at once; the save is only put
+  back if you tick the box. Going back is itself kept as a point, so it can
+  be undone. Files are stored once by content, so a point costs only what
+  changed; the newest 40 are kept in
+  `%LOCALAPPDATA%\NBAPlaygroundsModManager\restore_points`.
+
+Scripts and the test suites use `ModManager` without staging, so their writes
+still go straight to the game.
+
+### Mod packs
+
+**Home > Export mod pack...** writes the mods you choose into one `.pgmod`
+file to share; **Install mod pack...** shows what each item will do - new,
+replaces one of your mods, or skipped and why - and installs the ones you
+tick. An install is staged like any other edit: it is one Undo step, and it
+reaches the game when you Save.
+
+Anything the pack changes that your own mods already change is listed
+separately, with what differs - each player field, rule or camera value
+(yours and the pack's), how many sliders differ, which tournaments both edit,
+whether a texture is the same file. Pick **Keep mine**, **Use pack's** or,
+for players, rules, camera and campaign, **Merge** (your values stay wherever
+the pack does not set one). Items identical to yours default to Keep mine.
+
+A pack never contains the game's own files. Textures, models and sounds
+travel as the PNG, model or WAV you imported; everything else travels as a
+recipe the other PC rebuilds from its own copy of the game - player edits,
+signature animations, added players (donor, name, team, slot and stats),
+CPU sliders, campaign edits, rules and camera. An added player is skipped if
+his slot is taken on the other PC. A PG2-imported player is rebuilt from the
+other PC's own NBA Playgrounds 2 install, and skipped where there is none.
+Sounds applied before this version did not keep their WAV, so they cannot be
+exported; re-import them once to include them.
+
+### Profiles
+
+A profile is a named setup - "Stock", "Community night", "2026 roster" - of
+mods, rules and camera, and optionally its own save file. **Profile... > Save
+current setup as a profile** stores what the game has now (save your changes
+first); the **Profile** dropdown in the bar above the tabs switches. The
+profile you leave is updated first, so nothing is lost, and switching writes
+the new profile's pak and `Game.ini` at once.
+
+A profile that should have its own progress - for example one with added
+players the others lack - should carry its own save. Switching (or going back
+to a restore point) is refused when it would remove an added player your save
+has already played, because the game crashes at the title screen when a
+played player is missing. Profiles live in
+`%LOCALAPPDATA%\NBAPlaygroundsModManager\profiles`, with each file stored once.
+
+### Batch PG2 import
+
+> **Switched off for now (2026-11-14).** PG2 import is hidden while the
+> imports are curated: kits, numbers, skin tone and card art still come out
+> wrong for some players. The code is kept; set `PG2_IMPORT = True` in
+> `nbapg/features.py` to bring the tab back. Players you already imported stay
+> installed, and mod packs skip PG2 players until it returns.
+
+
+On the **PG2 Import** tab, Ctrl- or Shift-click several players and press
+**Import all selected...** to bring them in one run: each gets the PG1 head
+closest to his skin tone, his own PG2 head and face when PG2 ships one (name
+and stats only when it does not), his PG2 stats, and the usual kit - the same
+defaults as a single import - and the pak is built once at the end. Each adds
+roughly 15 MB to the mod pak.
+
+**Jersey numbers.** PG2 stores no number in a player's data, only in his
+shirt artwork, so `nbapg/pg2_numbers.py` lists the number each PG2-only player
+wore for the team PG2 dresses him in (125 of 128; the three influencer players
+are left out). Both imports use it: the batch fills it in automatically, and
+the single import pre-fills its number box. The number is painted onto the
+borrowed team-mate kit; kits whose numbers cannot be read reliably (some older
+templates, such as the early-80s 76ers) are skipped in favour of one that
+re-letters cleanly, so a player can end up in a newer-style kit of his team.
+Kits are only borrowed from players you have not edited. Checked in game
+(2026-11-13): Kevin Garnett in Minnesota #21, Moses Malone in Phila #2.
+
+New players start locked. To unlock them, start the game and press **Q (Check
+Add-ons)** on the main menu: the game adds every new player to your save
+itself ("Additional content has been refreshed"). Checked in game
+(2026-11-13): after that, PG2 Moses Malone was in the 76ers list, could be
+picked, and played an Exhibition match with his own PG2 head and ratings
+(his card picture is still the donor's - see B4).
+
+**Unlock all players is switched off.** In the same test, a save with players
+unlocked by this app opened on the game's licence screen, as if it could not be
+read - accepting that screen would likely start a new save. Until the save's
+checksum is understood, the button only explains this.
+
+### Rating tools
+
+**Rating tools...** on the Roster tab opens a sortable table of every player
+with his card stats and an overall rating (the card average x10).
+
+The game keeps a player's 0-10 card stats and his gameplay ratings in step by
+fixed tables (card DNK 7 means DunkStat and AlleyOopStat 85; SPD sets the four
+run speeds; STM sets stamina recovery), but editing a card does not move the
+gameplay side. The tables here are read from the shipped roster - 96-100% of
+players follow them. **Out of step** counts the ratings that no longer match
+the card; **Sync** puts them back. 2PT and the stamina costs follow no rule in
+the shipped data and are left alone. Ratings a player inherits from the
+default player rather than stores cannot be changed, so they are not counted.
+
+**Randomise selected...** moves each card stat up or down by up to N points
+(kept within 1-10) with a seed, so a shuffle can be repeated, and syncs the
+gameplay ratings to match. Checked in game (2026-11-12): a randomised card
+showed its new numbers in the team picker.
+
+### Roster update sheets
+
+**Import roster...** also takes a hand-written *update sheet*: a CSV that names
+players and lists only what changes, so a community can keep one sheet of
+trades and rating changes and everyone applies it on top of their own setup.
+See `docs/roster-update-sheet-example.csv`:
+
+```
+player,current_team,team,DNK,3PT,2PT,STL,BLK,SPD,STM,RBD
+Jimmy Butler,,Miami Heat,,,,,,,,
+Kevin Durant,,,,9,,,,,,
+Shaquille O'Neal,Los Angeles Lakers,,10,,,,,,,
+```
+
+- `player` finds the player by name (case, accents and apostrophes ignored).
+- `current_team` picks one when several share a name (Shaq has six entries).
+- `team` is the new team, by its shown name or its blueprint name.
+- Card stats can be headed `DNK`, `3PT`, `2PT`... or `Dunk`, `Speed`...; any
+  field from a full export works too. Blank cells change nothing.
+
+A sheet is added on top of each player's existing edits rather than replacing
+them, and the import can set gameplay ratings to match the card stats it
+changes (see Rating tools). Names it cannot match are listed afterwards.
+Checked in game (2026-11-12): a sheet trade moved Jimmy Butler off the Bulls.
+
+### Teams
+
+The **Teams** tab lists every team with its player count. For the selected
+team you can:
+
+- **Rename** it - the name the game shows, kept in the team's own blueprint.
+  The new name gets its own text key, so the game cannot swap the shipped name
+  back in from its translation table. **Shipped name** undoes it.
+- **Move players onto it** in one step: filter the list, select several and
+  move them. Each player keeps his other edits.
+- **Boost this team**: set chosen card stats for every player on it. Alternate
+  versions of a player that inherit their stats from the main entry are
+  boosted through that entry.
+
+Team renames travel in mod packs.
+
+**Checked in game (2026-11-12): the team name text is not shown anywhere we
+looked.** With the Bulls and Celtics renamed, the main menu, Exhibition team
+picker, Cards Collection grid, a team's card page, the card's Stats and Bio
+pages, the match loading screen, the match HUD and the results screen all
+showed the shipped logos and player names only - every team name you see in
+the game is painted into a logo image. A rename is still stored (and loads
+fine), in case Tournaments, online lobbies or a later feature read it.
+
+**Repaint logos from image...** is how a new team name becomes visible. Pick
+one picture (a square PNG with a clear background works best) and it is
+fitted onto all six of the team's logo images: the menu tile and its
+highlighted version, the big faded background logo, the two team-card badges
+and the card Stats page logo. Tiles keep their shipped frame and backing
+colour. For teams 1-10 the greyed second-player team grid, which is a single
+flat picture, is updated too. **Shipped logos** puts them all back. Checked in
+game (2026-11-12): the main menu, both team-picker grids and the background
+logo all showed the new art.
+
+### Physics
+
+**Gameplay > Physics** offers 30 ball, rim and player settings from the game's
+`DefaultGame.ini` that the Sliders tab does not reach: tip-off height, rim and
+net bounce, how soft a shot can be and still drop, hoop and scoring radius,
+dunk and alley-oop distances, block reach, goaltending angle, turn speed and
+more. Like the match rules they go into your own `Game.ini` (only the ones
+that differ from shipped), are read when the game starts, are staged until
+Save, and travel in mod packs. Checked in game (2026-11-13): with the tip-off
+raised from 350 to 2500 cm, the players waited at center court for a ball
+that never came down until the 12-second shot clock ran out - so these keys
+do reach the game. Big changes can break play like that; move in small steps.
+Each key's interaction with the matching slider (where one exists) has not
+been tested one by one.
+
+### Loading tips
+
+**Gameplay > Loading tips** lists the 30 tips the game shows on the match
+loading screen. Pick one, rewrite it (up to 300 characters) and **Apply**;
+**Shipped tip** and **Restore all shipped tips** undo it. Tips live in
+`NBDefaultContent` beside the roster list and campaign edits, so they go into
+the mod pak, are staged until Save, and travel in mod packs (a pack can be
+merged with your own tips). Checked in game (2026-11-12): the loading screen
+showed a rewritten tip.
+
+### Progression
+
+Three groups on **Gameplay > Sliders** tune progression, layered into
+`NBDefaultContent` like the Crazy Event sliders:
+
+- **Progression - Your Level**: profile XP for wins, losses, rounds and
+  tournaments, offline and online.
+- **Progression - Player Cards**: XP each player earns per match, XP from
+  duplicate cards, and the XP needed for silver and gold rank. Checked in game
+  (2026-11-12): with the thresholds lowered, bronze players showed as gold.
+- **Card Packs**: silver and gold pack prices and pack-content counts. The PC
+  menus have no coin store, so these are unconfirmed.
+
+Choosing a CPU difficulty preset now changes only the CPU sliders; event,
+progression and pack values stay as you set them.
+
+### Match rules
+
+**Gameplay > Rules** sets the game length (`RoundTime`, shipped 300 seconds),
+the shot clock (12), the winning score (99) and what a basket inside and beyond
+the arc is worth (2 and 3). Presets: First to 21, Quick game, Threes count
+four, Streetball. Like the camera, only the changed keys are written, to your
+own `Game.ini`, and the page has its own **Restore shipped rules**. The
+three-point contest keeps its own rules.
+
+Seen in game (2026-11-12, exhibition): the point values apply (inside the arc
+set to 1, each basket then counted 1). The game length does not: an exhibition
+uses the Time chosen in Match Options (3 to 15 minutes), and the same menu's
+Score picker presumably beats the winning-score key too. Those two keys may
+still apply where the menu is not shown; that has not been checked.
+
+### Game modes
+
+**Gameplay > Modes** sets the match rules, the CPU sliders and the camera in
+one click: Shipped, Arcade chaos, Threes count four, Streetball and
+Simulation. **Save mode file...** writes the selected mode to a `.pgmode` file
+(plain JSON) to share, and **Load mode file...** adds one. A mode can leave
+the sliders or camera as they are. Game time and target score are picked in
+the game's own Match Options.
+
 ### PG2 Import
+
+> **Switched off for now (2026-11-14).** PG2 import is hidden while the
+> imports are curated: kits, numbers, skin tone and card art still come out
+> wrong for some players. The code is kept; set `PG2_IMPORT = True` in
+> `nbapg/features.py` to bring the tab back. Players you already imported stay
+> installed, and mod packs skip PG2 players until it returns.
+
 
 > **Requires your own copy of NBA Playgrounds 2** (Steam), installed on the same
 > PC. The mod manager ships no PG2 content: everything is read from your PG2
@@ -535,11 +841,13 @@ name, short name, team and slot fill themselves in.
 
 Not yet verified in-game, and worth knowing before you go looking:
 
-- **Unlocking.** Characters are unlocked through card packs, and which packs
-  can drop which character is configured in `NBDefaultContent`. An added player
-  may well start locked with no way to draw them. If so, the fix is to write
-  them into the save's `UnlockedCharacters` list, which the manager does not do
-  yet — say so and it can be added.
+- **Unlocking.** Characters are unlocked through card packs. On a save that
+  owns the roster DLC the game unlocks added players by itself (Kobe and Jordan
+  were appended with the `DLCUnlockRoster` source). For any other save, the
+  Roster tab's **Unlock all players** button writes every missing player into
+  the save's `UnlockedCharacters`, byte for byte the way the game writes its
+  own entries, after backing the save up. Whether the game accepts that on a
+  save without the DLC has not been seen in game yet.
 - **The lobby grid.** Nothing says the character-select screen copes with more
   than 351 entries.
 - **Online play.** A modified roster will almost certainly desync or fail
@@ -970,11 +1278,21 @@ test-only name, then asserts the real override pak was never touched. Set
 
 ## Distributing it
 
-To produce a single `.exe` that does not need Python installed:
+**Releases are built by GitHub Actions.** Pushing a tag such as `v1.1.0`
+(matching `__version__` in `nbapg/__init__.py`, which the workflow checks)
+builds the app on Windows and attaches
+`NBA-Playgrounds-Mod-Manager-v1.1.0-win64.zip` to a GitHub release. Unzip it
+and run `NBA Playgrounds Mod Manager.exe` - no Python needed. It is a
+one-folder build rather than one file: one-file builds unpack themselves on
+every start and trip antivirus far more often. The Home tab checks the
+releases page once per start and says when a newer version is out (set
+`NBAPG_NO_UPDATE_CHECK=1` to turn that off).
+
+To build the same thing by hand:
 
 ```bash
 python -m pip install pyinstaller
-pyinstaller --noconfirm --onefile --windowed --name "NBA Playgrounds Mod Manager" app.py
+pyinstaller --noconfirm --onedir --windowed --name "NBA Playgrounds Mod Manager" app.py
 ```
 
 The result lands in `dist\`. Nothing is hard-coded to one machine — the game

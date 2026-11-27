@@ -96,6 +96,12 @@ class CampaignTab(ttk.Frame):
         self.btn_export = ttk.Button(row1, text="Save Bracket...",
                                      command=self._export_bracket)
         self.btn_export.pack(side="right")
+        self.btn_generate = ttk.Button(row1, text="Generate...",
+                                       command=self._generate_bracket)
+        self.btn_generate.pack(side="right", padx=6)
+        self.btn_progress = ttk.Button(row1, text="Tournament progress...",
+                                       command=self._progress_window)
+        self.btn_progress.pack(side="right")
 
         row2 = ttk.Frame(top)
         row2.pack(fill="x", pady=(6, 0))
@@ -230,10 +236,24 @@ class CampaignTab(ttk.Frame):
             row += 1
 
         self.arena_var = tk.StringVar()
-        ttk.Label(form, text="Arena", width=21, anchor="w").grid(
-            row=row, column=0, sticky="w", pady=2)
-        ttk.Label(form, textvariable=self.arena_var, foreground=QUIET_COLOUR).grid(
-            row=row, column=1, sticky="w", pady=2)
+        label = ttk.Label(form, text="Arena", width=21, anchor="w")
+        label.grid(row=row, column=0, sticky="w", pady=2)
+        self.field_labels[campaign.ARENA] = label
+        self.arena_box = ttk.Combobox(form, textvariable=self.arena_var, state="readonly",
+                                      width=46)
+        self.arena_box.grid(row=row, column=1, sticky="ew", pady=2)
+        self.arena_box.bind("<<ComboboxSelected>>", lambda e: self._on_arena())
+        row += 1
+
+        label = ttk.Label(form, text="Pack reward", width=21, anchor="w")
+        label.grid(row=row, column=0, sticky="w", pady=2)
+        self.field_labels[campaign.PACKS] = label
+        packs_row = ttk.Frame(form)
+        packs_row.grid(row=row, column=1, sticky="ew", pady=2)
+        self.packs_var = tk.StringVar()
+        ttk.Button(packs_row, text="Edit...", command=self._edit_packs).pack(side="left")
+        ttk.Label(packs_row, textvariable=self.packs_var, foreground=QUIET_COLOUR).pack(
+            side="left", padx=6)
 
     # ------------------------------------------------------------- loading
 
@@ -380,11 +400,14 @@ class CampaignTab(ttk.Frame):
         edit = self._tournament_edit(tournament.uid)
         if name in edit:
             return edit[name]
+        if name == campaign.ARENA:
+            return tournament.arena
         return tournament.enums.get(name, "")
 
     def _is_edited(self, tournament: campaign.Tournament,
                    round_: campaign.Round | None, name: str) -> bool:
-        if round_ is not None and name != "CrazyEventToUnlock":
+        if round_ is not None and name not in ("CrazyEventToUnlock", campaign.ARENA,
+                                               campaign.PACKS):
             return name in self._round_edit(tournament.uid, round_.index)
         return name in self._tournament_edit(tournament.uid)
 
@@ -409,7 +432,8 @@ class CampaignTab(ttk.Frame):
             return
 
         if tournament_level:
-            shipped = tournament.enums.get(name, "")
+            shipped = (tournament.arena if name == campaign.ARENA
+                       else tournament.enums.get(name, ""))
             target = self._tournament_edit(tournament.uid, create=True)
         else:
             shipped = (round_.enums.get(name, "") if name in campaign.ROUND_ENUMS
@@ -478,8 +502,8 @@ class CampaignTab(ttk.Frame):
             self.round_list.insert("end", self._round_label(tournament, round_))
         self.round_list.selection_clear(0, "end")
         self.round_list.selection_set(0)
-        self.arena_var.set(tournament.arena.removesuffix("_C").removeprefix("Arena_")
-                           or "unchanged")
+        self.arena_box.configure(values=[_arena_short(a)
+                                         for a in campaign.arena_classes(self.bracket)])
         self._show_round()
 
     def _show_round(self) -> None:
@@ -507,6 +531,9 @@ class CampaignTab(ttk.Frame):
             for name, _, _ in TOURNAMENT_FIELDS:
                 self.choice_vars[name].set(
                     campaign.short(self._value_of(tournament, None, name)))
+            self.arena_var.set(_arena_short(self._value_of(tournament, None, campaign.ARENA)))
+            self.packs_var.set(_packs_text({**tournament.packs, **self._tournament_edit(
+                tournament.uid).get(campaign.PACKS, {})}))
         finally:
             self.syncing = False
 
@@ -560,6 +587,34 @@ class CampaignTab(ttk.Frame):
                         if campaign.short(v) == short), "")
         if literal:
             self._record(name, literal, tournament_level)
+
+    def _on_arena(self) -> None:
+        if self.syncing:
+            return
+        short = self.arena_var.get()
+        full = next((a for a in campaign.arena_classes(self.bracket)
+                     if _arena_short(a) == short), "")
+        if full:
+            self._record(campaign.ARENA, full, tournament_level=True)
+
+    def _edit_packs(self) -> None:
+        tournament = self._tournament()
+        if tournament is None or not tournament.packs:
+            return
+        edit = self._tournament_edit(tournament.uid).get(campaign.PACKS, {})
+        dialog = PacksDialog(self.winfo_toplevel(), tournament, {**tournament.packs, **edit})
+        self.wait_window(dialog)
+        if dialog.result is None:
+            return
+        changed = {k: v for k, v in dialog.result.items() if tournament.packs.get(k) != v}
+        target = self._tournament_edit(tournament.uid, create=True)
+        if changed:
+            target[campaign.PACKS] = changed
+        else:
+            target.pop(campaign.PACKS, None)
+        self._prune(tournament.uid)
+        self._show_round()
+        self._refresh_tournament_labels()
 
     def _on_challenge_value(self) -> None:
         if self.syncing:
@@ -667,6 +722,33 @@ class CampaignTab(ttk.Frame):
             return
         self.app.set_status(f"Saved the bracket to {Path(path).name}.")
 
+    def _progress_window(self) -> None:
+        if self.app.manager is None:
+            return
+        ProgressWindow(self.winfo_toplevel(), self.app)
+
+    def _generate_bracket(self) -> None:
+        manager = self.app.manager
+        if not self.loaded or manager is None:
+            return
+        dialog = GenerateDialog(self.winfo_toplevel())
+        self.wait_window(dialog)
+        if not dialog.result:
+            return
+        theme, seed, rising = dialog.result
+
+        def done(edits):
+            self.edits = edits
+            self._show_round()
+            self._refresh_tournament_labels()
+            self._refresh_round_labels()
+            self.app.set_status(
+                f"Generated a {theme} bracket (seed {seed}). Look it over, then "
+                "Apply to Game - this replaces your own campaign edits.")
+
+        self.app.worker.submit(lambda: manager.generate_bracket(theme, seed, rising),
+                               done, self.app.report_error)
+
     def _import_bracket(self) -> None:
         if not self.loaded:
             return
@@ -712,3 +794,215 @@ class CampaignTab(ttk.Frame):
         self.app.set_status(
             f"Loaded {len(clean)} tournament(s) from {Path(path).name}. "
             "Apply to Game to install them.")
+
+
+class GenerateDialog(tk.Toplevel):
+    """Theme, seed and difficulty curve for a generated campaign."""
+
+    def __init__(self, parent):
+        import random as _random
+        from nbapg import bracket
+        super().__init__(parent)
+        self.title("Generate a campaign")
+        self.transient(parent)
+        self.result = None
+        body = ttk.Frame(self, padding=12)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text="Opponents for all 13 tournaments. Your added players "
+                             "are left out.", foreground=QUIET_COLOUR).pack(anchor="w")
+        self.theme = tk.StringVar(value="Shuffle")
+        for name, blurb in bracket.THEMES.items():
+            ttk.Radiobutton(body, text=f"{name} - {blurb}", value=name,
+                            variable=self.theme).pack(anchor="w", pady=1)
+        row = ttk.Frame(body)
+        row.pack(fill="x", pady=(8, 0))
+        ttk.Label(row, text="Seed:").pack(side="left")
+        self.seed = tk.StringVar(value=str(_random.randint(1, 99999)))
+        ttk.Entry(row, textvariable=self.seed, width=8).pack(side="left", padx=4)
+        ttk.Label(row, text="the same seed and theme give the same bracket",
+                  foreground=QUIET_COLOUR).pack(side="left")
+        self.rising = tk.BooleanVar(value=False)
+        ttk.Checkbutton(body, variable=self.rising,
+                        text="Rising difficulty: spread the CPU levels evenly from the first "
+                             "round to the last").pack(anchor="w", pady=(6, 0))
+        buttons = ttk.Frame(body)
+        buttons.pack(fill="x", pady=(10, 0))
+        ttk.Button(buttons, text="Generate", command=self._ok).pack(side="right")
+        ttk.Button(buttons, text="Cancel", command=self.destroy).pack(side="right", padx=6)
+
+    def _ok(self) -> None:
+        try:
+            seed = int(self.seed.get())
+        except ValueError:
+            seed = 0
+        self.result = (self.theme.get(), seed, self.rising.get())
+        self.destroy()
+
+
+def _arena_short(class_name: str) -> str:
+    return class_name.removesuffix("_C").removeprefix("Arena_") if class_name else ""
+
+
+def _packs_text(p: dict) -> str:
+    if not p:
+        return ""
+    kind = "gold" if p.get("PacksAreGold") else "silver"
+    return (f"{p.get('NumPacks', 0)} {kind} pack(s); odds common/epic/legendary "
+            f"{p.get('ProbabilityCommon', 0):g}/{p.get('ProbabilityEpic', 0):g}/"
+            f"{p.get('ProbabilityLegendary', 0):g}%")
+
+
+PACK_LABELS = (
+    ("NumPacks", "Packs awarded"),
+    ("PacksAreGold", "Gold packs (unticked: silver)"),
+    ("ProbabilityCommon", "Chance per card - common %"),
+    ("ProbabilityEpic", "Chance per card - epic %"),
+    ("ProbabilityLegendary", "Chance per card - legendary %"),
+    ("AtLeast1Common", "At least one common - chance %"),
+    ("AtLeast1Epic", "At least one epic - chance %"),
+    ("AtLeast1Legendary", "At least one legendary - chance %"),
+    ("NumCommonsNotRepeated", "New commons guaranteed"),
+    ("NumEpicsNotRepeated", "New epics guaranteed"),
+    ("NumLegendariesNotRepeated", "New legendaries guaranteed"),
+)
+
+
+class PacksDialog(tk.Toplevel):
+    """The card packs a tournament awards when you win it."""
+
+    def __init__(self, parent, tournament, values: dict):
+        super().__init__(parent)
+        self.title(f"Pack reward - {tournament.city}")
+        self.transient(parent)
+        self.result = None
+        self.vars = {}
+        body = ttk.Frame(self, padding=12)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, foreground=QUIET_COLOUR, wraplength=380, justify="left",
+                  text="What winning this tournament awards. Field meanings are read "
+                       "from their names in the game data.").grid(
+            row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
+        for i, (key, label) in enumerate(PACK_LABELS, start=1):
+            if key not in values:
+                continue
+            ttk.Label(body, text=label).grid(row=i, column=0, sticky="w", pady=1)
+            if key in campaign.PACK_BOOLS:
+                var = tk.BooleanVar(value=bool(values[key]))
+                ttk.Checkbutton(body, variable=var).grid(row=i, column=1, sticky="w")
+            else:
+                var = tk.StringVar(value=f"{values[key]:g}" if isinstance(values[key], float)
+                                   else str(values[key]))
+                ttk.Entry(body, textvariable=var, width=8, justify="right").grid(
+                    row=i, column=1, sticky="w")
+            self.vars[key] = var
+        buttons = ttk.Frame(body)
+        buttons.grid(row=99, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+        ttk.Button(buttons, text="OK", command=self._ok).pack(side="right")
+        ttk.Button(buttons, text="Cancel", command=self.destroy).pack(side="right", padx=6)
+
+    def _ok(self) -> None:
+        out = {}
+        try:
+            for key, var in self.vars.items():
+                if key in campaign.PACK_BOOLS:
+                    out[key] = bool(var.get())
+                elif key in campaign.PACK_INTS:
+                    lo, hi = campaign.PACK_INTS[key]
+                    value = int(var.get())
+                    if not lo <= value <= hi:
+                        raise ValueError(f"{key} must be {lo}-{hi}")
+                    out[key] = value
+                else:
+                    lo, hi = campaign.PACK_FLOATS[key]
+                    value = float(var.get())
+                    if not lo <= value <= hi:
+                        raise ValueError(f"{key} must be {lo}-{hi}")
+                    out[key] = value
+        except ValueError as exc:
+            messagebox.showerror("Pack reward", str(exc), parent=self)
+            return
+        self.result = out
+        self.destroy()
+
+
+class ProgressWindow(tk.Toplevel):
+    """Your save's tournament progress: reset or complete tournaments."""
+
+    def __init__(self, parent, app):
+        super().__init__(parent)
+        self.app = app
+        self.title("Tournament progress")
+        self.geometry("620x440")
+        body = ttk.Frame(self, padding=10)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, foreground=QUIET_COLOUR, wraplength=590, justify="left",
+                  text="Progress stored in your save. Reset makes a tournament playable "
+                       "from its first round again (its rewards can be won again). "
+                       "Complete marks every round won with its challenge. The save is "
+                       "backed up first; changes wait for Save like other edits.").pack(
+            anchor="w", pady=(0, 6))
+        cols = ("tournament", "challenges", "finished", "rounds")
+        self.tree = ttk.Treeview(body, columns=cols, show="headings", height=13,
+                                 selectmode="extended")
+        for c, title, w in (("tournament", "Tournament", 150), ("challenges", "Challenges", 90),
+                            ("finished", "Finished", 80), ("rounds", "Rounds played", 220)):
+            self.tree.heading(c, text=title)
+            self.tree.column(c, width=w, anchor="w" if c == "tournament" else "center")
+        self.tree.pack(fill="both", expand=True)
+        buttons = ttk.Frame(body)
+        buttons.pack(fill="x", pady=(8, 0))
+        ttk.Button(buttons, text="Reset selected",
+                   command=lambda: self._change("reset")).pack(side="left")
+        ttk.Button(buttons, text="Complete selected",
+                   command=lambda: self._change("complete")).pack(side="left", padx=6)
+        ttk.Button(buttons, text="Fresh start...", command=self._fresh).pack(side="left")
+        ttk.Button(buttons, text="Close", command=self.destroy).pack(side="right")
+        self.load()
+
+    def _fresh(self) -> None:
+        if not messagebox.askyesno(
+                "Fresh start",
+                "Reset every tournament and lock all but the first, as on a new save?\n\n"
+                "Players, cards, XP and coins are kept. Good for playing a new or "
+                "generated bracket from the start. The save is backed up first.",
+                parent=self):
+            return
+        manager = self.app.manager
+
+        def done(count):
+            self.app.set_status(f"Fresh start: {count} tournament(s) reset. Save to keep it.")
+            self.load()
+
+        self.app.worker.submit(manager.fresh_start_campaign, done, self.app.report_error)
+
+    def load(self) -> None:
+        def done(rows):
+            self.tree.delete(*self.tree.get_children())
+            for r in rows:
+                played = " ".join("x" if x.get("Played") else "-" for x in r["rounds"])
+                self.tree.insert("", "end", iid=r["tournament"], values=(
+                    r["tournament"], f"{r['challenges']}/{len(r['rounds'])}",
+                    "yes" if r.get("Finished") else "no", played))
+
+        self.app.worker.submit(self.app.manager.tournament_progress, done,
+                               self.app.report_error)
+
+    def _change(self, mode: str) -> None:
+        picked = list(self.tree.selection())
+        if not picked:
+            messagebox.showinfo("Tournament progress", "Select tournaments first.",
+                                parent=self)
+            return
+        verb = "Reset" if mode == "reset" else "Complete"
+        if not messagebox.askyesno("Tournament progress",
+                                   f"{verb} {len(picked)} tournament(s) in your save?",
+                                   parent=self):
+            return
+        manager = self.app.manager
+
+        def done(count):
+            self.app.set_status(f"{verb}: {count} tournament(s) changed. Save to keep it.")
+            self.load()
+
+        self.app.worker.submit(lambda: manager.set_tournament_progress(picked, mode),
+                               done, self.app.report_error)
