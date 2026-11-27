@@ -141,6 +141,20 @@ tournament map and its preview title read "Tokyo" (the preview picture stayed
 Miami's), and the tournament's round was played on the Tokyo court. Not
 checked: the pack reward, which only shows after winning a tournament.
 
+#### Reorder tournaments
+
+**Swap with...** on the Campaign tab trades the selected tournament's arena
+and all four rounds (opponents, CPU level, rarity, match length, challenge)
+with another tournament's - in effect, moving it to the other's place in the
+campaign. What each position unlocks (its Crazy Event, ball and prize pack)
+stays where it is, so the reward curve is unchanged, and so does your
+progress in the save. The game's tournament list itself is never reordered:
+the map and the save both index it by a fixed C++ enum. Swapping the same two
+again puts them back. Checked in game (2026-11-26): with New York and Las
+Vegas swapped, the first tournament's marker on the map read "Las Vegas",
+opened on Las Vegas's opponents in every round and kept its own 4/4 progress;
+its preview picture stayed New York's.
+
 #### Tournament progress in your save
 
 **Tournament progress...** on the Campaign tab lists each tournament's state

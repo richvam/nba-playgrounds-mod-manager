@@ -556,6 +556,78 @@ def enum_values(campaign: Campaign, enum: str) -> list[str]:
     return sorted(values)
 
 
+# --------------------------------------------------------------------------
+# reordering
+# --------------------------------------------------------------------------
+#
+# The array is never reordered: `ETournamentsEnum` is a 13-value C++ enum that
+# the map screen and the save both index, and each entry carries its own value.
+# Instead two tournaments trade what is played in them - the arena (which the
+# map label and the court follow, seen in game) and every round setting but the
+# round's own name. What a slot *gives* stays with the slot: the Crazy Event,
+# ball and prize pack it unlocks, so the reward curve of the campaign is kept.
+
+SWAPPED_ROUND_FIELDS = tuple(n for n in ROUND_ENUMS if n != "Round") + (
+    CHALLENGE_VALUE, CHALLENGE_DESCRIPTION, OPPONENTS_ARRAY)
+
+
+def _round_values(round_: Round, edit: dict) -> dict:
+    shipped = {**round_.enums, CHALLENGE_VALUE: round_.challenge_value,
+               CHALLENGE_DESCRIPTION: round_.description,
+               OPPONENTS_ARRAY: list(round_.opponents)}
+    return {n: edit.get(n, shipped.get(n)) for n in SWAPPED_ROUND_FIELDS
+            if n in edit or n in shipped}
+
+
+def swap_tournaments(camp: Campaign, edits: dict[str, dict], a: str, b: str) -> dict[str, dict]:
+    """`edits` with tournaments `a` and `b` playing each other's arena and rounds.
+
+    Returns a new edits dict holding only what differs from the shipped
+    bracket, so swapping twice gives back exactly what you started with.
+    """
+    ta, tb = camp.by_uid(a), camp.by_uid(b)
+    if a == b:
+        return {k: _copy(v) for k, v in edits.items()}
+    if len(ta.rounds) != len(tb.rounds):
+        raise CampaignError(f"{a} and {b} have different numbers of rounds")
+    out = {k: _copy(v) for k, v in edits.items()}
+
+    def effective(t: Tournament) -> tuple[str, list[dict]]:
+        edit = edits.get(t.uid) or {}
+        rounds = edit.get("rounds") or {}
+        return (edit.get(ARENA, t.arena),
+                [_round_values(r, rounds.get(r.index) or rounds.get(str(r.index)) or {})
+                 for r in t.rounds])
+
+    va, vb = effective(ta), effective(tb)
+    for target, (arena, rounds) in ((ta, vb), (tb, va)):
+        edit = out.setdefault(target.uid, {})
+        edit.pop("rounds", None)
+        if arena and arena != target.arena:
+            edit[ARENA] = arena
+        else:
+            edit.pop(ARENA, None)
+        new_rounds = {}
+        for r, values in zip(target.rounds, rounds):
+            shipped = _round_values(r, {})
+            diff = {n: v for n, v in values.items() if shipped.get(n) != v}
+            if diff:
+                new_rounds[r.index] = diff
+        if new_rounds:
+            edit["rounds"] = new_rounds
+        if not edit:
+            out.pop(target.uid)
+    return out
+
+
+def _copy(value):
+    if isinstance(value, dict):
+        return {k: _copy(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_copy(v) for v in value]
+    return value
+
+
 ROUND_LABELS = ("Round of 16", "Quarter-final", "Semi-final", "Final")
 
 
