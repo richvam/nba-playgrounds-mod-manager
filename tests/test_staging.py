@@ -126,6 +126,21 @@ def main() -> int:
         mm.close()
         mm = open_mm()
         check("stepping back past Save marks it unsaved", mm.unsaved)
+
+        print("\nclosing without saving, and losing the pak")
+        mm.discard()
+        gordon = next(p.asset for p in mm.players() if p.name == "Aaron Gordon")
+        mm.edit_player(gordon, {"DNK": 3}); mm.commit()
+        saved = test_pak.read_bytes()
+        mm.edit_player(gordon, {"DNK": 4}); mm.close(); mm = open_mm()
+        check("an unsaved edit stays out of the pak on reopening",
+              test_pak.read_bytes() == saved and mm.unsaved)
+        mm.restore_all(); mm.close(); mm = open_mm()
+        check("an unsaved Restore all leaves the pak in place", test_pak.read_bytes() == saved)
+        mm.discard(); mm.close(); test_pak.unlink(); mm = open_mm()
+        check("a lost pak is really rebuilt on opening",
+              test_pak.is_file() and mm.verify_mod_pak()[0] and not mm.unsaved,
+              f"{test_pak.is_file()} {mm.pending} {mm.startup_notes}")
     finally:
         try:
             mm.staging = False

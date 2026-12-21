@@ -611,11 +611,26 @@ class ModManager:
                 f"Recovered {len(recovered)} mod(s) whose entry in the mod list had "
                 "been lost.")
 
-        if self._mods:
+        if self.staging and "pak" in self.pending:
+            # The app closed without saving or discarding. The pak still holds
+            # the last Save and the store is ahead of it on purpose, so neither
+            # rebuild it nor treat it as an orphan.
+            self.startup_notes.append(
+                "You have changes that were never saved to the game. Save writes "
+                "them, Discard throws them away.")
+        elif self._mods:
             ok, why = self.verify_mod_pak()
             if not ok:
-                self.rebuild_mod_pak()
-                self.startup_notes.append(f"Rebuilt the override pak ({why}).")
+                # Everything in the store was saved, so this is a repair and
+                # not an edit: write it even while staging.
+                try:
+                    self._write_mod_pak()
+                    self.startup_notes.append(f"Rebuilt the override pak ({why}).")
+                except (OSError, ModManagerError) as exc:   # the game holds it open
+                    self.rebuild_mod_pak()
+                    self.startup_notes.append(
+                        f"The override pak needs rebuilding ({why}) but could not be "
+                        f"written: {exc}. Close the game and press Save.")
         elif self.mod_pak_path.exists() and self.state_ok:
             # Nothing is installed and the list was read cleanly, so a pak here
             # is left over from an interrupted write - or this store is a new
