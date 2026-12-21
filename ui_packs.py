@@ -107,10 +107,12 @@ def export_dialog(app) -> None:
                                             filetypes=FILE_TYPES)
         if not path:
             return
+        # Read the fields here: the worker thread must not touch Tk.
+        author = fields["author"].get().strip()
+        description = fields["description"].get().strip()
         win.destroy()
         app.worker.submit(
-            lambda: modpack.export(manager, path, name, fields["author"].get().strip(),
-                                   fields["description"].get().strip(), chosen),
+            lambda: modpack.export(manager, path, name, author, description, chosen),
             lambda p: app.set_status(f"Exported {len(p.entries)} item(s) to {path}."),
             app.report_error)
 

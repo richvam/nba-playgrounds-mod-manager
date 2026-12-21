@@ -614,10 +614,8 @@ class ModManager:
         if self.staging and "pak" in self.pending:
             # The app closed without saving or discarding. The pak still holds
             # the last Save and the store is ahead of it on purpose, so neither
-            # rebuild it nor treat it as an orphan.
-            self.startup_notes.append(
-                "You have changes that were never saved to the game. Save writes "
-                "them, Discard throws them away.")
+            # rebuild it nor treat it as an orphan. The Save bar already says so.
+            pass
         elif self._mods:
             ok, why = self.verify_mod_pak()
             if not ok:
