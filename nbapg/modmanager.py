@@ -583,6 +583,20 @@ class ModManager:
 
     # ------------------------------------------------------- startup repair
 
+    def _set_pak_aside(self) -> Path:
+        """Move the override pak out of the game folder, into the app's data."""
+        folder = self.data_dir / "orphaned_paks"
+        folder.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        kept = folder / f"{stamp}_{self.mod_pak_path.name}"
+        n = 1
+        while kept.exists():
+            n += 1
+            kept = folder / f"{stamp}-{n}_{self.mod_pak_path.name}"
+        shutil.copy2(self.mod_pak_path, kept)
+        self.mod_pak_path.unlink()
+        return kept
+
     def _reconcile(self) -> None:
         """Make the mod list, the stored files and the override pak agree.
 
@@ -604,12 +618,16 @@ class ModManager:
                 self.startup_notes.append(f"Rebuilt the override pak ({why}).")
         elif self.mod_pak_path.exists() and self.state_ok:
             # Nothing is installed and the list was read cleanly, so a pak here
-            # is left over from an interrupted write.
+            # is left over from an interrupted write - or this store is a new
+            # or emptied one and the pak holds somebody's mods. The two look
+            # the same from here, so it is moved aside, never deleted.
             try:
-                self.mod_pak_path.unlink()
-                self.startup_notes.append("Removed an override pak with no mods behind it.")
-            except OSError:
-                pass
+                kept = self._set_pak_aside()
+                self.startup_notes.append(
+                    f"Removed an override pak with no mods behind it; kept a copy at {kept}.")
+            except OSError as exc:
+                self.startup_notes.append(
+                    f"Found an override pak with no mods behind it, and left it alone ({exc}).")
         elif self.mod_pak_path.exists():
             self.startup_notes.append(
                 "The mod list could not be read, so the existing override pak has "

@@ -24,6 +24,7 @@ from nbapg import gameconfig, gamepath, modmanager
 
 from test_ui_campaign import FakeApp
 
+TEST_PAK = "NBAPlaygrounds-WindowsNoEditor_ZZZCameraTest_P.pak"
 FAILURES: list[str] = []
 
 
@@ -47,7 +48,8 @@ def main() -> int:
     print(f"game root:  {root_path}")
     print(f"scratch ini: {game_ini}")
 
-    mm = modmanager.ModManager(root_path)
+    # A scratch store must never meet the real pak: it looks like an orphan.
+    mm = modmanager.ModManager(root_path, pak_name=TEST_PAK)
 
     try:
         window = tk.Tk()

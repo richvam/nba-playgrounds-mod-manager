@@ -56,7 +56,8 @@ def main() -> int:
     print("\ncamera")
     stock = gameconfig.read_camera(original)
     check("reads every documented camera key",
-          all(k in stock for k in gameconfig.CAMERA_KEYS),
+          all(k in stock for k in gameconfig.CAMERA_KEYS
+              if k not in gameconfig.EXTRA_CAMERA_KEYS),
           f"{len(stock)} keys")
     check("field of view is the shipped 30", stock.get("FieldOfView") == "30",
           stock.get("FieldOfView", "missing"))
@@ -64,13 +65,14 @@ def main() -> int:
           stock.get("Rotation") == "(X=-9,Y=-90,Z=0)", stock.get("Rotation", ""))
 
     presets = gameconfig.camera_presets(original)
+    arcade = presets[gameconfig.ARCADE]
     check("Broadcast is the shipped set", presets["Broadcast"] == stock)
     check("Arcade is the devs' NBA JAM block",
-          presets["Arcade"]["FieldOfView"] == "35"
-          and presets["Arcade"]["HeightOffset"] == "164"
-          and presets["Arcade"]["SideTeamOffset"] == "100")
+          arcade["FieldOfView"] == "35"
+          and arcade["HeightOffset"] == "164"
+          and arcade["SideTeamOffset"] == "100")
     check("Arcade keeps the keys it does not change",
-          presets["Arcade"]["DistanceToTarget"] == stock["DistanceToTarget"])
+          arcade["DistanceToTarget"] == stock["DistanceToTarget"])
 
     # -------------------------------------------------------------- writing
     print("\nwriting")

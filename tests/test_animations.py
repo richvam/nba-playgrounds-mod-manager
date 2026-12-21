@@ -31,6 +31,12 @@ def check(name: str, ok: bool, detail: str = "") -> None:
         FAILURES.append(name)
 
 
+def _paks(root) -> list[str]:
+    """The game's paks and the real override; other suites' test paks may come and go."""
+    from nbapg import gamepath
+    return sorted(p.name for p in gamepath.paks_dir(root).iterdir() if "Test_P" not in p.name)
+
+
 def own_bytes(data: bytes) -> dict:
     """(name, array index) -> tag+value bytes of every property except the arrays."""
     from nbapg import animations, roster
@@ -58,7 +64,7 @@ def main() -> int:
         def mod_pak_path(self) -> Path:          # never the game folder
             return pak_path
 
-    paks_before = sorted(p.name for p in gamepath.paks_dir(root).iterdir())
+    paks_before = _paks(root)
     mm = SandboxManager(root)
     try:
         hardaway = mm.read_original(HARDAWAY)
@@ -207,7 +213,7 @@ def main() -> int:
         pak_path.unlink(missing_ok=True)
         mm.close()
         check("game Paks folder untouched",
-              sorted(p.name for p in gamepath.paks_dir(root).iterdir()) == paks_before)
+              _paks(root) == paks_before)
         shutil.rmtree(sandbox, ignore_errors=True)
 
     print(f"\n{len(FAILURES)} failure(s)" if FAILURES else "\nall checks passed")

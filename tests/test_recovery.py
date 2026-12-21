@@ -162,6 +162,9 @@ def main() -> int:
               not mm.mod_pak_path.exists())
         check("and that is reported", any("Removed" in n for n in mm.startup_notes),
               str(mm.startup_notes))
+        kept = list((mm.data_dir / "orphaned_paks").glob(f"*_{TEST_PAK}"))
+        check("but its contents are kept, not deleted",
+              len(kept) == 1 and kept[0].read_bytes() == b"leftover", str(kept))
 
     finally:
         try:
