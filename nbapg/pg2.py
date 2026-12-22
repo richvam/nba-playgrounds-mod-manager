@@ -34,7 +34,7 @@ from PIL import Image
 
 from . import gamepath, upak, upackage
 
-PG2_STEAM_APP_ID = "1123220"
+PG2_STEAM_APP_ID = "726590"
 PG2_INSTALL_DIR_NAME = "NBA Playgrounds 2"
 PG2_CONTENT_DIR = "NBAPlaygrounds2"
 PG2_MOUNT_PREFIX = "../../../NBAPlaygrounds2/Content/"

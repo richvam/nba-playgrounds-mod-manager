@@ -1,0 +1,720 @@
+"""The NBA 2K Playgrounds 2 side of the mod manager: store, staging and Save.
+
+Everything PG2 lives under `<app data>/pg2/`, apart from PG1's store:
+
+    mods/state.json         every value edit (roster, sliders, rules, ...)
+    mods/files.json, files/ replaced textures, sounds and models
+    committed/              the store as it was at the last Save
+    history/ restore_points/ profiles/ save_backups/ replaced_paks/ cache/
+
+Edits only change the store. `commit()` builds the override pak from the
+shipped files and the store, writes `Game.ini` and the save, and takes a
+restore point. Since a build always starts from the shipped files, edits never
+stack, and whatever the store says is what the game gets.
+
+PG2's pak assets are also used by its online modes: mods are for offline play.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import time
+import zipfile
+from collections import Counter
+from pathlib import Path
+
+from . import (gamepath, pg2, pg2audio, pg2campaign, pg2config, pg2mesh, pg2pkg,
+               pg2roster, pg2save, pg2tex, pg2tips)
+from . import pg2gameplay as gp
+from .restorepoints import EditHistory, Profiles, RestorePoints
+
+GAME_EXE = "NBAPlaygrounds2-Win64-Shipping.exe"
+PACK_FORMAT = "nbapg2-pack"
+PACK_SUFFIX = ".pg2mod"
+KINDS = ("texture", "audio", "mesh")
+EXTENSIONS = (".uasset", ".uexp", ".ubulk")
+DICT_SECTIONS = ("sliders", "rules", "physics", "season", "season_teams", "tips", "ini")
+
+
+class PG2ManagerError(RuntimeError):
+    pass
+
+
+def game_running() -> bool:
+    if os.name != "nt":
+        return False
+    try:
+        out = subprocess.run(
+            ["tasklist", "/FI", f"IMAGENAME eq {GAME_EXE}", "/NH", "/FO", "CSV"],
+            capture_output=True, text=True, timeout=5,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    # tasklist cuts long names short in its table, not in CSV.
+    return GAME_EXE.lower() in out.lower()
+
+
+def launch_game() -> None:
+    os.startfile(f"steam://rungameid/{pg2.PG2_STEAM_APP_ID}")  # type: ignore[attr-defined]
+
+
+def _write_json(path: Path, blob) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(blob, indent=1, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _read_json(path: Path, default):
+    if not path.is_file():
+        return default
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise PG2ManagerError(f"{path} is damaged: {exc}") from exc
+
+
+def _sha1(path: Path) -> str:
+    digest = hashlib.sha1()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+class PG2Manager:
+    staging = True
+
+    def __init__(self, root, data_dir=None, pak_path=None, save_path=None, ini_path=None):
+        """`data_dir` moves the store (tests). The pak, save and ini must then be
+        given too, so a trial store can never write over the real game's files."""
+        if data_dir is not None and None in (pak_path, save_path, ini_path):
+            raise ValueError("a separate data_dir needs its own pak, save and ini paths")
+        self.archive = pg2.PG2Archive(root)
+        self.game_root = self.archive.root
+        self.data = Path(data_dir) if data_dir else gamepath.app_data_dir() / "pg2"
+        self.pak_path = Path(pak_path) if pak_path else (
+            pg2.pg2_paks_dir(self.game_root) / pg2pkg.MOD_PAK_NAME)
+        self._save_path = Path(save_path) if save_path else None
+        self.ini_path = Path(ini_path) if ini_path else pg2config.user_config_path()
+        self.store = self.data / "mods"
+        self.store.mkdir(parents=True, exist_ok=True)
+        self.reader = gp.archive_reader(self.archive)
+
+        # Game.ini is rebuilt from the store, so snapshots leave it out.
+        unused = self.data / "no-config"
+        self.history = EditHistory(self.data / "history", self.store, unused, lambda: None)
+        self.points = RestorePoints(self.data / "restore_points", self.store, unused,
+                                    self.save_path)
+        self.profiles = Profiles(self.data / "profiles", self.store, unused, self.save_path)
+        self._committed = RestorePoints(self.data / "committed", self.store, unused,
+                                        lambda: None)
+        self._base: dict = _read_json(self.data / "committed" / "base.json", {})
+        self._textures: list | None = None
+        self._merging = False
+        self._load()
+        self.history.capture("Opened")
+
+    def close(self) -> None:
+        self.archive.close()
+
+    def save_path(self) -> Path | None:
+        return self._save_path or pg2save.find_save()
+
+    # ------------------------------------------------------------- the store
+
+    def _load(self) -> None:
+        state = _read_json(self.store / "state.json", {})
+        self.values: dict[str, dict] = {k: dict(state.get(k, {})) for k in DICT_SECTIONS}
+        self.camera: dict[str, dict] = {c: dict(state.get("camera", {}).get(c, {}))
+                                        for c in pg2config.CAMERAS}
+        self.slider_options: dict = dict(state.get("slider_options", {}))
+        self.xp: dict[str, int] = dict(state.get("xp", {}))
+        self.roster = pg2roster.PG2Roster(self.archive, state.get("roster"))
+        self.files: dict[str, dict] = _read_json(self.store / "files.json", {})
+
+    def _state(self) -> dict:
+        """The value edits, empty sections left out: no edits is no file."""
+        state = {k: v for k, v in self.values.items() if v}
+        cameras = {c: v for c, v in self.camera.items() if v}
+        roster = {k: v for k, v in self.roster.state().items() if v}
+        for key, value in (("camera", cameras), ("roster", roster), ("xp", self.xp),
+                           ("slider_options", self.slider_options if self.values["sliders"]
+                            else {})):
+            if value:
+                state[key] = value
+        return state
+
+    def _write_store(self) -> None:
+        for name, blob in (("state.json", self._state()), ("files.json", self.files)):
+            path = self.store / name
+            if blob:
+                if _read_json(path, None) != blob:
+                    _write_json(path, blob)
+            else:
+                path.unlink(missing_ok=True)
+
+    def _edited(self, label: str) -> bool:
+        if self._merging:
+            return False                # install_pack records one step at the end
+        self._write_store()
+        return self.history.capture(label)
+
+    def _current(self) -> dict:
+        return self.history.entries[self.history.pos]["files"]
+
+    @property
+    def pending(self) -> set[str]:
+        """What Save would write: "pak", and "save" when XP edits wait."""
+        out = {"pak"} if self._current() != self._base else set()
+        return out | ({"save"} if self.xp else set())
+
+    # ------------------------------------------------------------- undo etc.
+
+    def undo(self) -> str:
+        label = self.history.undo()
+        self._load()
+        return label
+
+    def redo(self) -> str:
+        label = self.history.redo()
+        self._load()
+        return label
+
+    def discard(self) -> None:
+        self._committed.put_back(self._base)
+        self._load()
+        self.history.reset("Last save")
+
+    def _restoring(self, change, label: str) -> None:
+        """Run `change` (which rewrites the store, perhaps the save) and Save.
+        If that fails, everything is put back as it was."""
+        self._need_closed_game()
+        before = self.points.snapshot()
+        try:
+            change()
+            self._load()
+            self.commit(label)
+        except BaseException:
+            self.points.put_back(before)
+            self._load()
+            self.history.capture("Put back")
+            raise
+
+    # ------------------------------------------------------------- building
+
+    def build(self) -> dict[str, bytes]:
+        """{content path with extension: bytes} for the override pak."""
+        v = self.values
+
+        def roster_step(_read):
+            built = self.roster.build()
+            return {f[:-len(".uasset")]: (built[f], built[f[:-len(".uasset")] + ".uexp"])
+                    for f in built if f.endswith(".uasset")}
+
+        steps = [roster_step]
+        if v["sliders"]:
+            options = self.slider_options
+            steps.append(lambda r: gp.build_assets(
+                r, v["sliders"], options.get("levels", gp.AI_LEVELS),
+                bool(options.get("season"))))
+        if v["rules"]:
+            steps.append(lambda r: pg2config.build_rules(r, v["rules"]))
+        if v["physics"]:
+            steps.append(lambda r: pg2config.build_physics(r, v["physics"]))
+        for cam, values in self.camera.items():
+            if values:
+                steps.append(lambda r, c=cam, x=values: pg2config.build_camera(r, x, c))
+        if v["season"]:
+            steps.append(lambda r: pg2campaign.build_season(r, v["season"]))
+        if v["season_teams"]:
+            steps.append(lambda r: pg2campaign.build_teams(r, v["season_teams"]))
+        if v["tips"]:
+            steps.append(lambda r: {pg2tips.TIPS_ASSET: pg2tips.build_tips(
+                r(pg2tips.TIPS_ASSET), v["tips"])})
+        # An added player has no shipped file to compare with, so his pairs are
+        # layered here instead of through gp.stack.
+        built: dict[str, gp.Pair] = {}
+        for step in steps:
+            built.update(step(gp.overlay(self.reader, built)))
+        out = gp.pak_files({p: pair for p, pair in built.items()
+                            if not self.archive.has(p) or pair != self.reader(p)})
+        for path, row in self.files.items():
+            for ext in row["exts"]:
+                out[path + ext] = self._file(path, ext).read_bytes()
+        return out
+
+    def _need_closed_game(self) -> None:
+        if game_running():
+            raise PG2ManagerError("Close NBA 2K Playgrounds 2 first: it holds the pak open.")
+
+    def _check_added_players(self, save: pg2save.PG2Save | None) -> None:
+        """PG1 crashes on a save naming a player that is gone; assume PG2 does."""
+        if save is None:
+            return
+        owned = _read_json(self.data / "added_players.json", {})
+        gone = [name for uid, name in owned.items()
+                if uid in save.by_id and uid not in self._added_uids()]
+        if gone:
+            raise PG2ManagerError(
+                f"The save already has {', '.join(sorted(gone))}, so removing them could "
+                "stop the game from starting. Keep them, or go back to a restore point "
+                "from before they were added together with its save file.")
+
+    def _added_uids(self) -> dict[str, str]:
+        return {p.uid: p.name for p in self.roster.players() if p.asset in self.roster.added}
+
+    def commit(self, label: str = "") -> list[str]:
+        """Write the pak, Game.ini and save. Returns what was written."""
+        self._need_closed_game()
+        path = self.save_path()
+        save = pg2save.load(path) if path and Path(path).is_file() else None
+        self._check_added_players(save)
+        if self.xp and save is None:
+            raise PG2ManagerError("There is no PG2 save to put XP in: play the game once.")
+        files = self.build()
+        ini = pg2config.validate_ini(self.values["ini"])
+        done = []
+
+        if files or self.pak_path.exists():
+            self._write_pak(files)
+            done.append("mods" if files else "mod pak removed")
+        if ini or self.ini_path.is_file():
+            pg2config.write_user_ini(ini, self.ini_path)
+            if ini:
+                done.append("Game.ini")
+        if self.xp:
+            for uid, value in self.xp.items():
+                save.set_experience(uid, value)
+            if save.dirty:
+                save.write(path, self.data / "save_backups")
+                done.append("save file")
+            self.xp = {}
+        _write_json(self.data / "added_players.json", self._added_uids())
+        label = label or ", ".join(dict.fromkeys(
+            e["label"] for e in self.history.entries[1:self.history.pos + 1])) or "Saved"
+        self._write_store()
+        self.history.reset("Saved")
+        self._base = self._committed.snapshot()
+        _write_json(self.data / "committed" / "base.json", self._base)
+        for blob in self._committed.blobs.glob("*/*"):
+            if blob.name not in self._base.values():
+                blob.unlink(missing_ok=True)
+        self.points.capture(label[:120])
+        return done
+
+    def _write_pak(self, files: dict[str, bytes]) -> None:
+        note = self.data / "written_pak.json"
+        if self.pak_path.exists() and \
+                _sha1(self.pak_path) != _read_json(note, {}).get("sha1"):
+            # Not one this store wrote. Keep a copy rather than lose it.
+            kept = self.data / "replaced_paks" / f"{time.strftime('%Y%m%d-%H%M%S')}.pak"
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(self.pak_path, kept)
+        if not files:
+            self.pak_path.unlink(missing_ok=True)
+            note.unlink(missing_ok=True)
+            return
+        pg2pkg.write_pak(self.pak_path, files)
+        pg2pkg.verify_pak(self.pak_path)
+        _write_json(note, {"sha1": _sha1(self.pak_path), "files": len(files)})
+
+    # ------------------------------------------------------------- overview
+
+    def counts(self) -> dict[str, int]:
+        """How many edits of each kind the store holds."""
+        out = Counter(row["kind"] for row in self.files.values())
+        state = self.roster.state()
+        out.update({"player": len(state["players"]), "added player": len(state["added"]),
+                    "team name": len(state["teams"]), "XP edit": len(self.xp),
+                    "camera setting": sum(len(v) for v in self.camera.values())})
+        names = {"sliders": "slider", "rules": "rule", "physics": "physics setting",
+                 "season": "season setting", "season_teams": "season team",
+                 "tips": "loading tip", "ini": "Game.ini setting"}
+        out.update({names[k]: len(v) for k, v in self.values.items()})
+        return {k: n for k, n in out.items() if n}
+
+    def overview(self) -> dict:
+        note = _read_json(self.data / "written_pak.json", {})
+        exists = self.pak_path.is_file()
+        if not note:
+            ok, text = not exists, ("no mod pak installed" if not exists else
+                                    "a mod pak this app did not write is installed")
+        elif not exists:
+            ok, text = False, "the mod pak is missing from the game folder - restore a point"
+        elif _sha1(self.pak_path) != note["sha1"]:
+            ok, text = False, "the mod pak was changed outside the app"
+        else:
+            ok, text = True, f"the mod pak is in place ({note['files']} files)"
+        save = {"path": self.save_path(), "characters": 0, "error": ""}
+        if save["path"]:
+            try:
+                save["characters"] = len(pg2save.load(save["path"]).characters)
+            except Exception as exc:
+                save["error"] = str(exc)
+        return {"counts": self.counts(), "pak_ok": ok, "pak_note": text, "save": save}
+
+    def restore_everything(self) -> int:
+        """Drop every edit except added players. Staged, like any edit."""
+        before = sum(self.counts().values())
+        added = self.roster.added
+        for path in list(self.files):
+            self._drop_file(path)
+        self.values = {k: {} for k in DICT_SECTIONS}
+        self.camera = {c: {} for c in pg2config.CAMERAS}
+        self.slider_options, self.xp = {}, {}
+        edits = {a: r for a, r in self.roster.edits.items() if a in added}
+        self.roster = pg2roster.PG2Roster(self.archive, {"added": added, "players": edits})
+        self._edited("Restore everything")
+        return before - sum(self.counts().values())
+
+    def go_back_to(self, point_id: str, include_save: bool = False):
+        point = next((p for p in self.points.list() if p.id == point_id), None)
+        if point is None:
+            raise KeyError(f"no restore point {point_id}")
+        self.points.capture("Before going back")
+        self._restoring(lambda: self.points.put_back(point.files, include_save),
+                        f"Back to {point.when}")
+        return point
+
+    # ------------------------------------------------------------- profiles
+
+    def save_profile(self, name: str, include_save: bool = False) -> None:
+        if self.pending:
+            raise PG2ManagerError("Save your changes first.")
+        self.profiles.save(name, include_save)
+
+    def switch_profile(self, name: str) -> None:
+        if self.pending:
+            raise PG2ManagerError("Save or discard your changes first.")
+        self.profiles.get(name)
+        active = self.profiles.active()
+        if active and active in self.profiles.names():
+            self.profiles.save(active, self.profiles.get(active)["include_save"])
+        try:
+            self._restoring(lambda: self.profiles.load(name), f"Profile {name}")
+        except BaseException:
+            blob = self.profiles._read()
+            blob["active"] = active
+            self.profiles._write_index(blob)
+            raise
+
+    # ------------------------------------------------------------- textures, audio, models
+
+    def _file(self, path: str, ext: str) -> Path:
+        return self.store / "files" / (path + ext)
+
+    def _drop_file(self, path: str) -> None:
+        for ext in self.files.pop(path)["exts"]:
+            self._file(path, ext).unlink(missing_ok=True)
+
+    def _put_files(self, path: str, kind: str, files: dict[str, bytes], source: str) -> None:
+        if path in self.files:
+            self._drop_file(path)
+        for ext, data in files.items():
+            target = self._file(path, ext)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp = target.with_name(target.name + ".tmp")
+            tmp.write_bytes(data)
+            os.replace(tmp, target)
+        self.files[path] = {"kind": kind, "exts": sorted(files), "source": source}
+
+    def _shipped(self, path: str) -> tuple[bytes, bytes, bytes]:
+        return tuple(self.archive.read_file(path + e) if path + e in self.archive.files else b""
+                     for e in EXTENSIONS)
+
+    def _stored(self, path: str) -> dict[str, bytes]:
+        return {e: self._file(path, e).read_bytes() for e in self.files[path]["exts"]}
+
+    def texture_index(self, progress=None) -> list[pg2tex.TextureEntry]:
+        if self._textures is None:
+            cache = self.data / "cache" / "textures.json"
+            signature = [[Path(p).name, os.path.getsize(p), int(os.path.getmtime(p))]
+                         for p in self.archive.pak_paths]
+            try:
+                blob = _read_json(cache, {})
+            except PG2ManagerError:
+                blob = {}
+            found = pg2tex.index_from_json(blob.get("index", {})) \
+                if blob.get("paks") == signature else None
+            if found is None:
+                found = pg2tex.build_index(self.archive, progress)
+                _write_json(cache, {"paks": signature, "index": pg2tex.index_to_json(found)})
+            self._textures = found
+        return self._textures
+
+    def sound_index(self, progress=None):
+        return pg2audio.get_index(self.archive, self._cache("sounds.json"), progress)
+
+    def mesh_index(self, progress=None):
+        return pg2mesh.get_index(self.archive, self._cache("meshes.json"), progress)
+
+    def _cache(self, name: str) -> Path:
+        path = self.data / "cache" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def texture_image(self, path: str, original: bool = False):
+        if path in self.files and not original:
+            files = self._stored(path)
+        else:
+            files = dict(zip(EXTENSIONS, self._shipped(path)))
+        return pg2tex.decode(pg2pkg.Package.from_parts(files[".uasset"], files[".uexp"]),
+                             files.get(".ubulk", b""))
+
+    def replace_textures(self, images: dict[str, object]) -> int:
+        """{content path: PIL image or file}. Each is resized to the shipped size."""
+        for path, image in images.items():
+            built = pg2tex.replace(*self._shipped(path), image)
+            files = {e: b for e, b in zip(EXTENSIONS, built) if b}
+            self._put_files(path, "texture", files,
+                            Path(image).name if isinstance(image, (str, Path)) else "image")
+        if images:
+            self._edited("Texture" if len(images) == 1 else f"{len(images)} textures")
+        return len(images)
+
+    def replace_sound(self, path: str, wav) -> dict:
+        files, info = pg2audio.replace_sound(self.archive, path, wav)
+        self._put_files(path, "audio", files, Path(wav).name)
+        self._edited("Sound")
+        return info
+
+    def sound_wav(self, path: str, original: bool = False) -> bytes:
+        if path in self.files and not original:
+            return pg2audio.files_to_wav(self._stored(path))
+        return pg2audio.sound_wav(self.archive, path)
+
+    def replace_mesh(self, path: str, model):
+        files, report = pg2mesh.replace_static_mesh(self.archive, path, model)
+        self._put_files(path, "mesh", files, Path(model).name)
+        self._edited("Model")
+        return report
+
+    def load_mesh(self, path: str):
+        if path in self.files:
+            files = self._stored(path)
+            return pg2mesh.parse_mesh(files[".uasset"], files[".uexp"], path)
+        return pg2mesh.load_mesh(self.archive, path)
+
+    def restore_files(self, paths) -> int:
+        paths = [p for p in paths if p in self.files]
+        for path in paths:
+            self._drop_file(path)
+        if paths:
+            self._edited("Restore original")
+        return len(paths)
+
+    # ------------------------------------------------------------- value edits
+
+    def shipped_values(self, section: str) -> dict:
+        read = self.reader
+        return {"sliders": lambda: gp.read_current(read),
+                "rules": lambda: pg2config.shipped_rules(read),
+                "physics": lambda: pg2config.shipped_physics(read),
+                "season": lambda: pg2campaign.shipped_season(read),
+                "tips": lambda: pg2tips.read_tips(read(pg2tips.TIPS_ASSET)),
+                "ini": lambda: pg2config.shipped_ini(self.archive)}[section]()
+
+    def set_values(self, section: str, values: dict) -> int:
+        """Replace a section's edits. Values equal to the shipped ones are dropped."""
+        if section == "sliders":
+            return self.set_sliders(values)
+        check = {"rules": pg2config.validate_rules, "physics": pg2config.validate_physics,
+                 "season": pg2campaign.validate_season, "ini": pg2config.validate_ini,
+                 "tips": lambda v: pg2tips.clean_edits(v, self.shipped_values("tips")),
+                 }[section]
+        shipped = self.shipped_values(section)
+        self.values[section] = {k: v for k, v in check(values).items() if v != shipped.get(k)}
+        self._edited({"rules": "Rules", "physics": "Physics", "season": "Season",
+                      "ini": "Game.ini", "tips": "Loading tips"}[section])
+        return len(self.values[section])
+
+    def set_sliders(self, values: dict, levels=None, season: bool = False) -> int:
+        """Kept as given: a CPU slider that matches one difficulty may still
+        change the other three."""
+        unknown = set(values) - set(gp.ALL_SLIDERS)
+        if unknown:
+            raise PG2ManagerError(f"not PG2 sliders: {', '.join(sorted(unknown))}")
+        shipped = gp.read_globals(self.reader)
+        clean = {}
+        for key, value in values.items():
+            spec = gp.ALL_SLIDERS[key]
+            value = gp.clamp(spec, value)
+            if spec.group == gp.GROUP_AI or not gp.same_value(spec.kind, value,
+                                                              shipped.get(key)):
+                clean[key] = value
+        options = {}
+        if levels is not None and set(levels) != set(gp.AI_LEVELS):
+            options["levels"] = [x for x in gp.AI_LEVELS if x in levels]
+        if season:
+            options["season"] = True
+        gp.build_assets(self.reader, clean)          # refuse what cannot be built
+        self.values["sliders"], self.slider_options = clean, options
+        self._edited("Sliders")
+        return len(clean)
+
+    def set_camera(self, cam: str, values: dict) -> int:
+        stock = pg2config.read_camera(self.reader, cam)
+        clean = pg2config.validate_camera(self.reader, values, cam)
+        self.camera[cam] = {k: v for k, v in clean.items() if v != stock.get(k)}
+        self._edited("Camera")
+        return len(self.camera[cam])
+
+    def set_season_teams(self, edits: dict[str, dict]) -> int:
+        read = self.reader
+        clean = {}
+        for key, edit in edits.items():
+            team = pg2campaign.read_team(read, key)
+            row = {}
+            if edit.get("power") not in (None, team.power):
+                row["power"] = edit["power"]
+            starters = [None if s == old else s for s, old in
+                        zip(edit.get("starters") or (), team.starters)]
+            if any(starters):
+                row["starters"] = starters
+            if row:
+                clean[key] = row
+        added = self.roster.build() if self.roster.added else {}
+        extra = {a: (added[a + ".uasset"], added[a + ".uexp"]) for a in self.roster.added}
+        pg2campaign.build_teams(gp.overlay(read, extra), clean)
+        self.values["season_teams"] = clean
+        self._edited("Season teams")
+        return len(clean)
+
+    # ------------------------------------------------------------- roster
+
+    def roster_changed(self, label: str) -> bool:
+        """Record what was just done through `self.roster`."""
+        return self._edited(label)
+
+    def remove_added(self, asset: str) -> None:
+        player = next((p for p in self.roster.players() if p.asset == asset), None)
+        path = self.save_path()
+        if player and path and player.uid in pg2save.load(path).by_id:
+            raise PG2ManagerError(f"The save already has {player.name}; removing them could "
+                                  "stop the game from starting.")
+        name = asset.rsplit("/", 1)[-1]
+        used = [t for t, e in self.values["season_teams"].items()
+                if name in (e.get("starters") or ())]
+        if used:
+            raise PG2ManagerError(f"{player.name} starts for {', '.join(used)} in Season. "
+                                  "Pick another starter first.")
+        self.roster.remove_added(asset)
+        self._edited("Remove player")
+
+    def experience(self) -> dict[str, int]:
+        """{player uid: XP} for owned players, waiting edits included."""
+        path = self.save_path()
+        if not path or not Path(path).is_file():
+            return {}
+        return {**pg2save.load(path).experience_map(), **self.xp}
+
+    def set_experience(self, uid: str, value: int) -> None:
+        path = self.save_path()
+        owned = pg2save.load(path).experience_map() if path else {}
+        if uid not in owned:
+            raise PG2ManagerError("Only players the save already owns have XP.")
+        value = max(0, min(1_000_000, int(value)))
+        self.xp.pop(uid, None)
+        if value != owned[uid]:
+            self.xp[uid] = value
+        self._edited("Player XP")
+
+    # ------------------------------------------------------------- mod packs
+
+    def export_pack(self, path, name: str = "", author: str = "") -> int:
+        """Everything in the store but XP, which belongs to one save."""
+        state = self._state()
+        state.pop("xp", None)
+        if not state and not self.files:
+            raise PG2ManagerError("There are no PG2 edits to export.")
+        path = Path(path)
+        tmp = path.with_name(path.name + ".tmp")
+        try:
+            with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+                z.writestr("pack.json", json.dumps(
+                    {"format": PACK_FORMAT, "version": 1, "name": name or path.stem,
+                     "author": author, "state": state, "files": self.files}, indent=1))
+                for asset, row in self.files.items():
+                    for ext in row["exts"]:
+                        z.write(self._file(asset, ext), f"files/{asset}{ext}")
+            os.replace(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
+        return sum(n for k, n in self.counts().items() if k != "XP edit")
+
+    @staticmethod
+    def read_pack(path) -> dict:
+        try:
+            with zipfile.ZipFile(path) as z:
+                pack = json.loads(z.read("pack.json"))
+        except (OSError, KeyError, ValueError, zipfile.BadZipFile) as exc:
+            raise PG2ManagerError(f"{Path(path).name} is not a PG2 mod pack") from exc
+        if not isinstance(pack, dict) or pack.get("format") != PACK_FORMAT:
+            raise PG2ManagerError(f"{Path(path).name} is not a PG2 mod pack")
+        return pack
+
+    def install_pack(self, path) -> int:
+        """Lay a pack over the current edits. Nothing is kept if it fails."""
+        pack = self.read_pack(path)
+        before = self.history.points.snapshot()
+        try:
+            self._merging = True
+            try:
+                self._merge(pack, path)
+                self.build()
+            finally:
+                self._merging = False
+            self._edited(f"Mod pack {pack.get('name', '')}".strip())
+        except BaseException as exc:
+            self.history.points.put_back(before)
+            self._load()
+            if isinstance(exc, (KeyError, TypeError, AttributeError)):
+                raise PG2ManagerError(f"the pack is damaged: {exc!r}") from exc
+            raise
+        return sum(self.counts().values())
+
+    def _merge(self, pack: dict, path) -> None:
+        state = pack.get("state", {})
+        with zipfile.ZipFile(path) as z:
+            for asset, row in pack.get("files", {}).items():
+                # Only shipped assets, so a pack cannot name a path of its own.
+                if row["kind"] not in KINDS or not self.archive.has(asset) \
+                        or not set(row["exts"]) <= set(EXTENSIONS):
+                    raise PG2ManagerError(f"the pack replaces something unknown: {asset}")
+                files = {e: z.read(f"files/{asset}{e}") for e in row["exts"]}
+                pg2pkg.Package.from_parts(files[".uasset"], files[".uexp"])
+                self._put_files(asset, row["kind"], files, str(row.get("source", "")))
+
+        roster = state.get("roster", {})
+        renamed: dict[str, str] = {}
+        for asset, args in roster.get("added", {}).items():
+            if self.roster.added.get(asset) == args:
+                continue
+            args = dict(args)
+            if args["index"] in {p.index for p in self.roster.players()}:
+                args["index"] = None                 # taken here: next free slot
+            renamed[asset] = self.roster.add_player(**args)
+        for asset, row in roster.get("players", {}).items():
+            self.roster.edit(renamed.get(asset, asset), row.get("edits"), row.get("identity"))
+        for team, row in roster.get("teams", {}).items():
+            self.roster.rename_team(team, row.get("name", ""), row.get("short_name", ""))
+
+        stems = {a.rsplit("/", 1)[-1]: b.rsplit("/", 1)[-1] for a, b in renamed.items()}
+        teams = {t: {**e, "starters": [stems.get(s, s) for s in e["starters"]]}
+                 if e.get("starters") else e for t, e in state.get("season_teams", {}).items()}
+        for section in ("rules", "physics", "season", "ini", "tips"):
+            if state.get(section):
+                self.set_values(section, {**self.values[section], **state[section]})
+        if state.get("sliders"):
+            options = state.get("slider_options", {})
+            self.set_sliders({**self.values["sliders"], **state["sliders"]},
+                             options.get("levels"), bool(options.get("season")))
+        for cam, values in state.get("camera", {}).items():
+            self.set_camera(cam, {**self.camera[cam], **values})
+        if teams:
+            self.set_season_teams({**self.values["season_teams"], **teams})
