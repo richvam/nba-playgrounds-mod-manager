@@ -141,6 +141,7 @@ class PG2Manager:
                                         for c in pg2config.CAMERAS}
         self.slider_options: dict = dict(state.get("slider_options", {}))
         self.xp: dict[str, int] = dict(state.get("xp", {}))
+        self.unlock: bool = bool(state.get("unlock"))
         self.roster = pg2roster.PG2Roster(self.archive, state.get("roster"))
         self.files: dict[str, dict] = _read_json(self.store / "files.json", {})
         # {player: {"label", "slots" (blueprint property: asset), "paths", "recipe"}}
@@ -153,6 +154,7 @@ class PG2Manager:
         cameras = {c: v for c, v in self.camera.items() if v}
         roster = {k: v for k, v in self.roster.state().items() if v}
         for key, value in (("camera", cameras), ("roster", roster), ("xp", self.xp),
+                           ("unlock", self.unlock),
                            ("looks", self.looks), ("moves", self.moves.rows),
                            ("slider_options", self.slider_options if self.values["sliders"]
                             else {})):
@@ -195,9 +197,9 @@ class PG2Manager:
 
     @property
     def pending(self) -> set[str]:
-        """What Save would write: "pak", and "save" when XP edits wait."""
+        """What Save would write: "pak", and "save" when XP or unlocks wait."""
         out = {"pak"} if self._current() != self._base else set()
-        return out | ({"save"} if self.xp else set())
+        return out | ({"save"} if self.xp or self.unlock else set())
 
     # ------------------------------------------------------------- undo etc.
 
@@ -305,8 +307,10 @@ class PG2Manager:
         path = self.save_path()
         save = pg2save.load(path) if path and Path(path).is_file() else None
         self._check_added_players(save)
-        if self.xp and save is None:
-            raise PG2ManagerError("There is no PG2 save to put XP in: play the game once.")
+        if (self.xp or self.unlock) and save is None:
+            raise PG2ManagerError("There is no PG2 save to put XP or players in: "
+                                  "start the game once.")
+        unlocked = save.unlock(self._earnable()) if self.unlock else 0
         files = self.build()
         ini = pg2config.validate_ini(self.values["ini"])
         done = []
@@ -320,13 +324,14 @@ class PG2Manager:
             _write_json(note, ini)
             if ini:
                 done.append("Game.ini")
-        if self.xp:
+        if self.xp or self.unlock:
             for uid, value in self.xp.items():
                 save.set_experience(uid, value)
             if save.dirty:
                 save.write(path, self.data / "save_backups")
-                done.append("save file")
-            self.xp = {}
+                done.append(f"save file ({unlocked} players unlocked)" if unlocked
+                            else "save file")
+            self.xp, self.unlock = {}, False
         _write_json(self.data / "added_players.json", self._added_uids())
         label = label or ", ".join(dict.fromkeys(
             e["label"] for e in self.history.entries[1:self.history.pos + 1])) or "Saved"
@@ -366,7 +371,7 @@ class PG2Manager:
         out.update({"player": len(state["players"]), "added player": len(state["added"]),
                     "team name": len(state["teams"]), "imported look": len(self.looks),
                     "imported move": len(self.moves.rows),
-                    "XP edit": len(self.xp),
+                    "XP edit": len(self.xp), "player unlock": int(self.unlock),
                     "camera setting": sum(len(v) for v in self.camera.values())})
         names = {"sliders": "slider", "rules": "rule", "physics": "physics setting",
                  "season": "season setting", "season_teams": "season team",
@@ -405,7 +410,7 @@ class PG2Manager:
             self._drop_file(path)
         self.values = {k: {} for k in DICT_SECTIONS}
         self.camera = {c: {} for c in pg2config.CAMERAS}
-        self.slider_options, self.xp = {}, {}
+        self.slider_options, self.xp, self.unlock = {}, {}, False
         edits = {a: r for a, r in self.roster.edits.items() if a in added}
         self.roster = pg2roster.PG2Roster(self.archive, {"added": added, "players": edits})
         self._edited("Restore everything")
@@ -802,12 +807,41 @@ class PG2Manager:
             self.xp[uid] = value
         self._edited("Player XP")
 
+    def _earnable(self) -> list[tuple[str, str, str]]:
+        """(uid, name, free bloodline) of the players card packs can give.
+
+        Those who only come with a DLC, or are never in packs, are left out.
+        """
+        out = []
+        for p in self.roster.players():
+            free = next((b for b in p.bloodlines if pg2save.is_free(b)), None)
+            if p.uid and p.in_roster and p.in_packs and free:
+                out.append((p.uid, p.name, free))
+        return out
+
+    def unlock_counts(self) -> dict[str, int]:
+        """How many players a pack can give, and how many of those are locked."""
+        path = self.save_path()
+        owned = pg2save.load(path).by_id if path and Path(path).is_file() else {}
+        earnable = {uid for uid, _, _ in self._earnable()}
+        return {"earnable": len(earnable), "locked": len(earnable - set(owned))}
+
+    def set_unlock(self, on: bool) -> None:
+        """Unlock every earnable player at the next Save, or no longer."""
+        path = self.save_path()
+        if on and not (path and Path(path).is_file()):
+            raise PG2ManagerError("There is no PG2 save yet: start the game once.")
+        if bool(on) != self.unlock:
+            self.unlock = bool(on)
+            self._edited("Unlock players" if on else "Do not unlock players")
+
     # ------------------------------------------------------------- mod packs
 
     def export_pack(self, path, name: str = "", author: str = "") -> int:
-        """Everything in the store but XP, which belongs to one save."""
+        """Everything in the store but XP and unlocks, which belong to one save."""
         state = self._state()
         state.pop("xp", None)
+        state.pop("unlock", None)
         if not state and not self.files:
             raise PG2ManagerError("There are no PG2 edits to export.")
         path = Path(path)
@@ -823,7 +857,7 @@ class PG2Manager:
             os.replace(tmp, path)
         finally:
             tmp.unlink(missing_ok=True)
-        return sum(n for k, n in self.counts().items() if k != "XP edit")
+        return sum(n for k, n in self.counts().items() if k not in ("XP edit", "player unlock"))
 
     @staticmethod
     def read_pack(path) -> dict:

@@ -282,10 +282,26 @@ itself ("Additional content has been refreshed"). Checked in game
 (2026-11-13): after that, an added Moses Malone was in the 76ers list, could be
 picked, and played an Exhibition match.
 
-**Unlock all players is switched off.** In the same test, a save with players
-unlocked by this app opened on the game's licence screen, as if it could not be
-read - accepting that screen would likely start a new save. Until the save's
-checksum is understood, the button only explains this.
+### Unlocking everybody else
+
+Both games have a tick box on the Roster tab. They work differently, because the
+games do.
+
+- **NBA 2K Playgrounds 2: Unlock every player card packs can give.** Tick it and
+  press Save: every locked player is written into your save, exactly as the game
+  writes one won in a pack, and is there the next time you play (seen in game
+  2026-12-22, 491 players). The old save is kept as a backup. The save must have
+  its first players already, so open the first packs of a new game before.
+- **NBA Playgrounds: Unlock players.** The game does not read a save that players
+  were added to: it opens on the licence screen (tried twice; do not accept that
+  screen, it starts a new save). So the tick box changes the card packs instead.
+  Every level then gives 20 packs of five players you do not have, and an
+  Exhibition match gives at least 1,000 XP, win or lose. A new save went from 30
+  to 330 players after one lost match. Packs come up to level 50. Untick it when
+  you have everybody.
+
+Neither touches paid content. In PG1 the eight Rio, Toronto and Miami rookies stay
+locked; in PG2, 30 players that packs never hold do.
 
 ### Rating tools
 
@@ -903,8 +919,7 @@ Not yet verified in-game, and worth knowing before you go looking:
   owns the roster DLC the game unlocks added players by itself (Kobe and Jordan
   were appended with the `DLCUnlockRoster` source). For any other save,
   press **Q** (Check Add-ons) on the game's main menu: the game then adds every
-  new player itself. The Roster tab's **Unlock all players** button is switched
-  off, because the game rejected a save with entries appended to it.
+  new player itself.
 - **The lobby grid.** Nothing says the character-select screen copes with more
   than 351 entries.
 - **Online play.** A modified roster will almost certainly desync or fail

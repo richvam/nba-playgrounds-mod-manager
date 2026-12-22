@@ -22,6 +22,14 @@ ADDED = "+"
 SAME_AS_DONOR = "Same as the donor"
 LOCKED_NOTE = "not stored in this asset"
 STOCK_ANIMATIONS = "Shipped set (no copy)"
+UNLOCK_TEXT = (
+    "The game does not accept a save that players were added to, so they are won in "
+    "packs instead, only much faster.\n\n"
+    "Every level you gain gives 20 packs of five players you do not have yet, and an "
+    "Exhibition match gives at least 1,000 XP, win or lose. On a new save, one match "
+    "unlocked 330 players.\n\n"
+    "Press Save, play an Exhibition match and open the packs. Packs come up to level 50. "
+    "Players from a DLC stay locked. Untick this when you have everybody.")
 
 
 class ScrollableFrame(ttk.Frame):
@@ -946,8 +954,10 @@ class RosterTab(ttk.Frame):
         self.btn_xp_set_all.grid(row=1, column=1, sticky="ew", padx=2, pady=2)
         self.btn_xp_restore = ttk.Button(xp_buttons, text="Restore a save backup...",
                                          command=self._restore_save)
-        self.btn_unlock = ttk.Button(xp_buttons, text="Unlock all players",
-                                     command=self._unlock_all)
+        self.unlock_var = tk.BooleanVar(value=False)
+        self.btn_unlock = ttk.Checkbutton(
+            xp_buttons, text="Unlock players: level-ups give 20 packs of new players",
+            variable=self.unlock_var, command=self._toggle_unlock)
         self.btn_unlock.grid(row=2, column=0, columnspan=2, sticky="ew",
                              padx=2, pady=2)
         self.btn_xp_restore.grid(row=3, column=0, columnspan=2, sticky="ew",
@@ -1048,6 +1058,8 @@ class RosterTab(ttk.Frame):
         have_save = enabled and bool(self.experience)
         for btn in (self.btn_xp_all, self.btn_xp_set_all):
             btn.configure(state="normal" if have_save else "disabled")
+        self.btn_unlock.configure(state="normal" if enabled else "disabled")
+        self.unlock_var.set(bool(enabled and self.app.manager.unlock_packs))
         for btn in (self.btn_xp_restore, self.btn_save_pick):
             btn.configure(state="normal" if enabled else "disabled")
         if enabled:
@@ -1502,38 +1514,27 @@ class RosterTab(ttk.Frame):
         self._write_xp(lambda m: m.max_character_experience(),
                        "{changed} player(s) maxed out at " + f"{top:,} XP.")
 
-    def _unlock_all(self):
-        if self.app.manager is None:
+    def _toggle_unlock(self):
+        manager = self.app.manager
+        if manager is None:
             return
-        # Seen in game 2026-11-13: a save with entries added this way opened on
-        # the licence screen, i.e. the game treated it as unreadable. Until the
-        # save checksum is understood, do not write such saves.
-        messagebox.showwarning(
-            "Unlock all players",
-            "Unlocking is switched off for now.\n\n"
-            "In a test, the game would not load a save that this button had "
-            "changed: it opened on the licence agreement as if starting fresh, "
-            "which risks replacing your progress.\n\n"
-            "Instead, start the game and press Q (Check Add-ons) on the main "
-            "menu: the game adds every new player to your save itself, and they "
-            "appear in their team's list straight away.")
-        return
-        try:
-            locked = self.app.manager.locked_players()
-        except Exception as exc:
-            messagebox.showerror("Unlock players", f"Could not read the save:\n{exc}")
+        on = self.unlock_var.get()
+        if on and not messagebox.askokcancel(
+                "Unlock players", UNLOCK_TEXT, parent=self.winfo_toplevel()):
+            self.unlock_var.set(False)
             return
-        if not locked:
-            messagebox.showinfo("Unlock players",
-                                "Every player is already unlocked in this save.")
-            return
-        names = ", ".join(p.name for p in locked[:8])
-        more = f" and {len(locked) - 8} more" if len(locked) > 8 else ""
-        if not self._confirm_save_write(
-                f"Unlock {len(locked)} player(s) in the save ({names}{more})?"):
-            return
-        self._write_xp(lambda m: len(m.unlock_players()),
-                       "{changed} player(s) unlocked.")
+
+        def done(_):
+            self.app.set_status("Extra card packs are on. Save, then play one Exhibition "
+                                "match." if on else "Card packs are back to normal.")
+            if hasattr(self.app, "refresh_mod_state"):
+                self.app.refresh_mod_state()
+
+        def failed(exc, *rest):
+            self.unlock_var.set(manager.unlock_packs)
+            self.app.report_error(exc, *rest)
+
+        self.app.worker.submit(lambda: manager.set_unlock_packs(on), done, failed)
 
     def _set_all_xp(self):
         if not self.experience:

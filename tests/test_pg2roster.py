@@ -341,6 +341,28 @@ def main() -> int:
                   and again.digest_ok and again.experience_map()[who.character_id] == want
                   and out[:20] == hashlib.sha1(out[24:]).digest())
         check("a player not owned is refused", not save.set_experience("01CH9999", 5))
+        new = next((c for c in save.characters if not c.experience
+                    and len(c.bloodlines) == 1 and not c.challenges), None)
+        if new:
+            check("a new entry is byte for byte the game's own",
+                  pg2save._entry(new.character_id, new.name, new.bloodlines[0]) in data)
+        save = pg2save.PG2Save(data)
+        before = len(save.characters)
+        extra = [("01CH9998", "Zoë Test", "CoreGame"), ("01CH9999", "B", "FreeContentUpdate002"),
+                 (save.characters[0].character_id, "Owned", "CoreGame")]
+        check("only players not owned are unlocked", save.unlock(extra) == 2)
+        again = pg2save.PG2Save(save.to_bytes())
+        check("the longer save reads back whole", again.digest_ok
+              and len(again.characters) == before + 2
+              and again.by_id["01CH9998"].name == "Zoë Test"
+              and again.by_id["01CH9999"].bloodlines == ("FreeContentUpdate002",)
+              and again.user_experience == save.user_experience)
+        for who in ("DLCUnlockRoster", "DLCAllStar", ""):
+            try:
+                pg2save.PG2Save(data).unlock([("01CH9997", "Paid", who)])
+                check(f"{who or 'no content'} is refused", False)
+            except pg2save.SaveError:
+                check(f"{who or 'no content'} is refused", True)
     archive.close()
 
     print()

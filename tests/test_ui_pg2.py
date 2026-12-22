@@ -121,7 +121,7 @@ def main() -> int:
         shutil.copytree(_CACHE, data / "cache")
     save = _TMP / "save.sav"
     if _REAL_SAVE.is_file():
-        copy_save(_REAL_SAVE, save)
+        copy_save(_REAL_SAVE, save, keep=40)
     real = pg2manager.PG2Manager
     pg2manager.PG2Manager = lambda root: real(root, data, _TMP / "mod.pak", save,
                                               _TMP / "Game.ini")
@@ -230,6 +230,15 @@ def main() -> int:
     h.settle()
     check("Export then import", m.roster.identity(lebron)["last_name"] == "TEST", h.status)
     if save.is_file():
+        locked = m.unlock_counts()["locked"]
+        check("the unlock box says how many are locked", str(locked) in r.unlock_box["text"]
+              or not locked, r.unlock_box["text"])
+        for on in (True, False):
+            if locked:
+                r.unlock_box.invoke()
+                h.settle()
+                check(f"ticking it {'on' if on else 'off'}", m.unlock is on
+                      and r.unlock.get() is on and ("save" in m.pending) is on, h.status)
         uid = next(iter(m.experience()))
         owned = next(p.asset for p, _ in r.players if p.uid == uid)
         r.tree.selection_set(owned)

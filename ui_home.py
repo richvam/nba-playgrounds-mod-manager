@@ -153,7 +153,7 @@ class HomeTab(ttk.Frame):
             colour = ""
             if s["locked"]:
                 text += (f"\n{s['locked']} player(s) are not unlocked yet - "
-                         "Roster tab > Unlock all players.")
+                         "tick Unlock players on the Roster tab.")
                 colour = WARN_COLOUR
         self.sections["save"].configure(text=text, foreground=colour)
 

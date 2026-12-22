@@ -565,6 +565,7 @@ class PlayerEntry:
     parent: str
     bloodlines: tuple    # which content grants him
     in_roster: bool      # listed by the game; five leftovers are not
+    in_packs: bool = True  # card packs can hold him
 
     @property
     def is_variant(self) -> bool:
@@ -845,7 +846,7 @@ class PG2Roster:
                     (first("BodyType") or "SmallSlim").rsplit("::", 1)[-1],
                     (first("Rarity") or "Common").rsplit("::", 1)[-1], chain[0].parent,
                     tuple(b.rsplit("::", 1)[-1] for b in first("Bloodlines") or ()),
-                    asset in listed))
+                    asset in listed, first("bAvailableInEnvelopes") is not False))
             self._players = sorted(out, key=lambda e: (e.sort_key, e.index))
         return self._players
 

@@ -14,8 +14,10 @@ Layout:
 `ChallengesCompleted`. Ratings are not stored; the game adds level and
 challenge bonuses to the blueprint's base values.
 
-The only edit offered is an owned player's `Experience`, patched in place so
-the file never changes size. Ownership, currency, purchases and the user's own
+Two edits are offered. An owned player's `Experience` is patched in place.
+`unlock` adds players, each marked with the free content he belongs to, exactly
+as the game marks one found in a card pack; `DLCUnlockRoster`, which stands for
+the paid roster unlock, is refused. Currency, purchases and the user's own
 level (which pays out coins) are deliberately left alone. The game also keeps
 an online profile, which may overwrite a local edit.
 """
@@ -34,6 +36,7 @@ from .savegame import SaveError
 SAVE_DIR = "NBAPlaygrounds2/Saved/SaveGames"
 SAVE_NAME = "NBA2KPlaygrounds2.sav"
 HEADER = 24                    # digest + length
+BLOODLINE = "EItemBloodline::"
 
 LEVEL_NAMES = savegame.LEVEL_NAMES
 # DefaultContentProgression.ExperienceToLevelUpCharacter: (silver, gold) by
@@ -51,6 +54,29 @@ class Character:
     offset: int                # of the XP int32, in the whole file
 
 
+def is_free(bloodline: str) -> bool:
+    """Content every copy of the game has, as opposed to a DLC's."""
+    return bloodline == "CoreGame" or bloodline.startswith("FreeContentUpdate")
+
+
+def _entry(character_id: str, name: str, bloodline: str) -> bytes:
+    """One NB2UnlockedCharacter, byte for byte as the game writes a new one."""
+    text = savegame._fstring_bytes
+
+    def tag(name, kind, value, extra=b""):
+        return text(name) + text(kind) + struct.pack("<q", len(value)) + extra + b"\0" + value
+
+    none = struct.pack("<i", 0)
+    return (tag("CharacterID", "StrProperty", text(character_id))
+            + tag("CharacterName", "StrProperty", text(name))
+            + tag("Experience", "IntProperty", none)
+            + tag("FromBloodlines", "ArrayProperty",
+                  struct.pack("<i", 1) + text(BLOODLINE + bloodline), text("EnumProperty"))
+            + tag("VanityItemsConfigured", "ArrayProperty", none, text("StrProperty"))
+            + tag("ChallengesCompleted", "ArrayProperty", none, text("EnumProperty"))
+            + text("None"))
+
+
 def level_of(experience: int, rarity: str = "Common") -> int:
     """1 bronze, 2 silver, 3 gold."""
     return 1 + sum(experience >= need for need in LEVEL_XP.get(rarity, LEVEL_XP["Common"]))
@@ -65,23 +91,28 @@ class PG2Save:
         self.digest_ok = (struct.unpack_from("<i", data, 20)[0] == len(data) - HEADER
                           and hashlib.sha1(data[HEADER:]).digest() == data[:20])
         self.dirty = False
+        self._parse(bytes(data))
+
+    def _parse(self, body: bytes) -> None:
         self.characters: list[Character] = []
         self.user_experience = 0
-        body = bytes(data)
+        # Where `unlock` puts entries, and every int64 size around that place.
+        self._list_at = self._list_end = 0
+        self._list_sizes: tuple = ()
         # The GVAS header helper reads from the start of its input.
         start = HEADER + savegame._read_header(body[HEADER:])
         try:
             top, _ = self._tags(body, start)
-            for name, _, extra, at, _ in top:
+            for name, _, extra, at, _, size_at in top:
                 if name == "Data" and extra == "NB2LocalData":
-                    self._read_data(body, at)
+                    self._read_data(body, at, size_at)
         except (struct.error, IndexError) as exc:
             raise SaveError(f"the save could not be read: {exc}") from exc
         self.by_id = {c.character_id: c for c in self.characters}
 
     @staticmethod
     def _tags(d: bytes, p: int) -> tuple[list[tuple], int]:
-        """(name, type, extra, value offset, size) up to `None`."""
+        """(name, type, extra, value offset, size, offset of the size) up to `None`."""
         text, out = savegame._fstring, []
         while True:
             name, used = text(d, p)
@@ -90,7 +121,7 @@ class PG2Save:
                 return out, p
             kind, used = text(d, p)
             p += used
-            size = struct.unpack_from("<i", d, p)[0]
+            size, size_at = struct.unpack_from("<i", d, p)[0], p
             p += 8
             extra = ""
             if kind == "StructProperty":
@@ -107,10 +138,10 @@ class PG2Save:
             p += 17 if d[p] else 1
             if size < 0 or p + size > len(d):
                 raise SaveError(f"{name} runs past the end of the save")
-            out.append((name, kind, extra, p, size))
+            out.append((name, kind, extra, p, size, size_at))
             p += size
 
-    def _read_data(self, d: bytes, at: int) -> None:
+    def _read_data(self, d: bytes, at: int, data_size_at: int) -> None:
         text = savegame._fstring
 
         def strings(at):
@@ -121,15 +152,19 @@ class PG2Save:
                 out.append(value.rsplit("::", 1)[-1])
             return tuple(out)
 
-        for name, kind, extra, p, size in self._tags(d, at)[0]:
+        for name, kind, extra, p, size, size_at in self._tags(d, at)[0]:
             if name == "UserExp" and kind == "IntProperty":
                 self.user_experience = struct.unpack_from("<i", d, p)[0]
             if name != "UnlockedCharacters" or extra != "StructProperty":
                 continue
             count, q = struct.unpack_from("<i", d, p)[0], p + 4
             q += text(d, q)[1]
-            q += text(d, q)[1] + 8
+            q += text(d, q)[1]
+            inner_size_at = q
+            q += 8
             q += text(d, q)[1] + 17
+            self._list_at, self._list_end = p, p + size
+            self._list_sizes = (data_size_at, size_at, inner_size_at)
             for _ in range(count):
                 tags, q = self._tags(d, q)
                 f = {t[0]: t[3] for t in tags}
@@ -159,6 +194,39 @@ class PG2Save:
         entry.experience = value
         self.dirty = True
         return True
+
+    def unlock(self, players) -> int:
+        """Add `(character id, name, free bloodline)` players who are not owned.
+
+        Returns how many were added.
+        """
+        new = {}
+        for character_id, name, bloodline in players:
+            if not is_free(bloodline):
+                raise SaveError(f"{name} does not belong to the free content")
+            if character_id and character_id not in self.by_id:
+                new.setdefault(character_id, _entry(character_id, name, bloodline))
+        if not new:
+            return 0
+        if not self._list_sizes:
+            raise SaveError("the save has no player list yet: start the game once and "
+                            "open the first card packs")
+        if not self.digest_ok:
+            raise SaveError("the save was already damaged when it was opened")
+        block = b"".join(new.values())
+        data = bytearray(self.data)
+        for at, step in ((self._list_at, "<i"), *((at, "<q") for at in self._list_sizes)):
+            grow = len(new) if step == "<i" else len(block)
+            struct.pack_into(step, data, at, struct.unpack_from(step, data, at)[0] + grow)
+        data[self._list_end:self._list_end] = block
+        struct.pack_into("<i", data, 20, len(data) - HEADER)
+        before = len(self.characters)
+        self.data = data
+        self._parse(bytes(data))
+        if len(self.characters) != before + len(new):
+            raise SaveError("the players could not be added")
+        self.dirty = True
+        return len(new)
 
     def to_bytes(self) -> bytes:
         """The save with its SHA-1 brought up to date."""

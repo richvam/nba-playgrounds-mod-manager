@@ -29,7 +29,8 @@ from PIL import Image, ImageDraw
 from . import (animations, appearance, audio, campaign, catalog, crossmoves, gameconfig,
                gamepath, material, mesh, meshbuild,
                meshexport, meshimport, meshindex, render3d, roster, rosteradd,
-               restorepoints, savegame, sliders, teamorder, uasset, upackage, upak)
+               restorepoints, savegame, sliders, teamorder, uasset, unlockpacks,
+               upackage, upak)
 from . import jersey as jersey_art
 from . import tips as tips_mod
 
@@ -3548,7 +3549,7 @@ class ModManager:
 
         Several features write this one package: the roster list an added player
         needs and team orders rearrange, the Crazy Event and shot-meter sliders,
-        campaign edits and loading tips.
+        campaign edits, loading tips and the extra card packs.
         Each of them builds from the shipped original - which is what makes
         them individually re-appliable - so they have to be layered here in one
         pass. Doing it anywhere else means the last feature applied silently
@@ -3561,8 +3562,9 @@ class ModManager:
         tip_edits = self._tips
 
         orders = self._team_order
+        packs = self.unlock_packs
 
-        if not paths and not slider_values and not edits and not tip_edits and not orders:
+        if not (paths or slider_values or edits or tip_edits or orders or packs):
             record = self._mods.get(asset)
             if record is not None and record.kind in (ROSTER_LIST, SLIDERS, CAMPAIGN):
                 self._mods.pop(asset)
@@ -3590,6 +3592,8 @@ class ModManager:
                 data = campaign.apply_campaign(data, edits)
             if tip_edits:
                 data = tips_mod.build_tips(data, tip_edits)
+            if packs:                           # last: it raises some slider values
+                data = unlockpacks.build(data)
         except (tips_mod.TipsError, rosteradd.RosterAddError, sliders.SliderError,
                 campaign.CampaignError, upackage.PackageError, ValueError) as exc:
             raise ModManagerError(f"could not rebuild {asset.rsplit('/', 1)[-1]}: {exc}") from exc
@@ -3602,6 +3606,8 @@ class ModManager:
             kind, label = ROSTER_LIST, f"Player order ({len(orders)} team(s))"
         elif edits:
             kind, label = CAMPAIGN, f"Campaign ({len(edits)} tournament(s))"
+        elif packs and not tip_edits and not slider_values:
+            kind, label = CAMPAIGN, "Extra card packs"
         elif tip_edits and not slider_values:
             kind, label = CAMPAIGN, f"Loading tips ({len(tip_edits)} changed)"
         else:
@@ -3743,18 +3749,42 @@ class ModManager:
         pool = self.added_players() if added_only else self.players()
         return [p for p in pool if p.uid and not save.is_unlocked(p.uid)]
 
-    def unlock_players(self, added_only: bool = False, write: bool = True) -> list[str]:
-        """Add every locked player to the save's `UnlockedCharacters`.
+    # Faster unlocking through card packs: see `unlockpacks`.
 
-        Entries are written exactly as the game writes the ones it adds itself
-        (0 XP, `DLCUnlockRoster` bloodline). Returns the names unlocked.
-        """
-        save = self.save_game()
-        done = [p.name for p in self.locked_players(added_only)
-                if save.unlock_character(p.uid, p.name)]
-        if done and write:
-            self.write_save_game()
-        return done
+    @property
+    def _unlock_state_path(self) -> Path:
+        return self.data_dir / "mods" / "unlock_packs.json"
+
+    @property
+    def unlock_packs(self) -> bool:
+        """True while the generous card packs are on."""
+        return self._unlock_state_path.is_file()
+
+    def _drop_unlock_packs(self) -> None:
+        self._unlock_state_path.unlink(missing_ok=True)
+
+    def set_unlock_packs(self, on: bool, apply: bool = True) -> bool:
+        """Turn the generous card packs on or off. True if that changed."""
+        if bool(on) == self.unlock_packs:
+            return False
+        before = self.unlock_packs
+
+        def put(value: bool) -> None:
+            if value:
+                self._unlock_state_path.write_text('{"on": true}', encoding="utf-8")
+            else:
+                self._drop_unlock_packs()
+
+        put(on)
+        try:
+            self._rebuild_default_content()
+        except ModManagerError:
+            put(before)
+            raise
+        self._save_state()
+        if apply:
+            self.rebuild_mod_pak()
+        return True
 
     def tournament_progress(self) -> list[dict]:
         """Per tournament in the save: flags, rounds and challenges done."""
@@ -5299,6 +5329,7 @@ class ModManager:
         self._save_tips_state()
         self._team_order = {}
         self._save_order_state()
+        self._drop_unlock_packs()
         # Everything that contributes to NBDefaultContent is now gone, but a
         # stale entry here would otherwise keep the pak alive with nothing in it.
         self._rebuild_default_content()
@@ -5416,6 +5447,7 @@ class ModManager:
         self._save_slider_state()
         self._campaign = {}
         self._save_campaign_state()
+        self._drop_unlock_packs()
         self._rebuild_default_content()      # keeps only the roster list, if any
         self._level_xp = None
         self._save_state()

@@ -55,7 +55,7 @@ def make(name: str) -> pg2manager.PG2Manager:
     base.mkdir(exist_ok=True)
     save = base / "save.sav"
     if not save.exists() and _REAL_SAVE.is_file():
-        copy_save(_REAL_SAVE, save)
+        copy_save(_REAL_SAVE, save, keep=40)
     return pg2manager.PG2Manager(ROOT, base / "store", base / "mod.pak", save, base / "Game.ini")
 
 
@@ -172,6 +172,32 @@ def main() -> int:
         check("XP reaches the save", after.by_id[uid].experience == xp + 111 and after.digest_ok
               and len(after.data) == len(before))
         check("the old save is backed up", any((m.data / "save_backups").iterdir()))
+        counts = m.unlock_counts()
+        earnable = {u: free for u, _, free in m._earnable()}
+        never = {p.uid for p in m.roster.players() if p.in_roster and not p.in_packs}
+        check("most players are locked in the test save", counts["locked"] > 400, str(counts))
+        check("players that packs never hold are not offered",
+              never and not never & set(earnable), f"{len(earnable)} earnable, {len(never)} not")
+        check("nobody is offered under a paid DLC",
+              all(pg2save.is_free(free) for free in earnable.values()))
+        before = path.read_bytes()
+        m.set_unlock(True)
+        check("the unlock waits for Save", m.pending == {"save"} | (m.pending & {"pak"})
+              and "save" in m.pending and path.read_bytes() == before)
+        m.undo()
+        check("it can be undone", not m.unlock and not m.pending)
+        m.redo()
+        m.commit()
+        after = pg2save.load(path)
+        old = pg2save.PG2Save(before)
+        check("Save unlocks them all, once", after.digest_ok and not m.unlock and not m.pending
+              and len(after.characters) == len(old.characters) + counts["locked"]
+              and m.unlock_counts()["locked"] == 0)
+        check("each under his own free content, the others as they were",
+              all((after.by_id[u].experience, after.by_id[u].bloodlines)
+                  == (c.experience, c.bloodlines) for u, c in old.by_id.items())
+              and all(after.by_id[u].bloodlines == (free,) for u, free in earnable.items()
+                      if u not in old.by_id))
         refused("no XP for a player not owned", lambda: m.set_experience("01CH0999", 5),
                 pg2manager.PG2ManagerError)
     ini_key = "IntroRoundSeconds"

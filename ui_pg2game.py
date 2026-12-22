@@ -769,6 +769,7 @@ def _field_item(f: pg2roster.Field) -> Item:
 
 
 XP_KEY = "save:experience"
+UNLOCK_LABEL = "Unlock every player card packs can give"
 
 
 class PG2RosterPage(ttk.Frame):
@@ -821,6 +822,10 @@ class PG2RosterPage(ttk.Frame):
             ttk.Button(tools, text=text, command=command).grid(row=i // 3, column=i % 3,
                                                                sticky="ew", padx=2, pady=2)
         tools.columnconfigure((0, 1, 2), weight=1)
+        self.unlock = tk.BooleanVar(value=False)
+        self.unlock_box = ttk.Checkbutton(left, text=UNLOCK_LABEL, variable=self.unlock,
+                                          command=self.toggle_unlock)
+        self.unlock_box.pack(fill="x", pady=(6, 0))
 
         right = ttk.Frame(self)
         right.pack(side="right", fill="both", expand=True, padx=(10, 0))
@@ -847,10 +852,11 @@ class PG2RosterPage(ttk.Frame):
         def work():
             r = m.roster
             return ([(p, pg2roster.overall(r.fields(p.asset))) for p in r.players()],
-                    {t.team: t.name for t in r.teams()})
+                    {t.team: t.name for t in r.teams()}, m.unlock_counts())
 
         def done(result):
-            self.players, self.team_names = result
+            self.players, self.team_names, counts = result
+            self.show_unlock(counts)
             self.team_box.configure(values=["All teams"] + sorted(self.team_names.values()))
             self.fill()
             self.show()
@@ -860,6 +866,28 @@ class PG2RosterPage(ttk.Frame):
             self.view.report_error(exc, detail)
 
         self.view.worker.submit(work, done, failed)
+
+    def show_unlock(self, counts: dict[str, int]) -> None:
+        self.unlock.set(self.view.manager.unlock)
+        locked = counts["locked"]
+        self.unlock_box.configure(
+            text=UNLOCK_LABEL + (f" ({locked} locked)" if locked else " (none are locked)"),
+            state="normal" if locked or self.unlock.get() else "disabled")
+
+    def toggle_unlock(self) -> None:
+        m, on = self.view.manager, self.unlock.get()
+        if m is None:
+            return
+
+        def failed(exc, detail=""):
+            self.unlock.set(m.unlock)
+            self.view.report_error(exc, detail)
+
+        self.view.worker.submit(
+            lambda: m.set_unlock(on),
+            lambda _: self.view.set_status(
+                "Save puts the locked players into your save file. A backup is kept."
+                if on else "No players will be unlocked."), failed)
 
     def fill(self) -> None:
         m = self.view.manager
