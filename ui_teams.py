@@ -1,4 +1,4 @@
-"""Teams tab - rename a team, move players onto it in bulk, boost a whole team.
+"""Teams tab - rename a team, order its players, move players onto it, boost it.
 
 A team has no roster list of its own: each player points at his team, so
 moving players rewrites those players, the same edit the Roster tab makes one
@@ -14,6 +14,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from nbapg import roster
+from ui_order import OrderBox
 
 QUIET = "#888"
 # Placeholders the game may treat specially (no team, the old default); not
@@ -29,6 +30,9 @@ class TeamsTab(ttk.Frame):
         self.loaded = False
         self.teams: list[tuple[str, str, str, int]] = []   # team, shown, shipped, players
         self.players: list[roster.PlayerEntry] = []
+        self.orders: dict[str, list[roster.PlayerEntry]] = {}
+        self.shipped_orders: dict[str, list[str]] = {}
+        self.ratings: dict[str, float] = {}
 
         left = ttk.Frame(self)
         left.pack(side="left", fill="y")
@@ -72,16 +76,19 @@ class TeamsTab(ttk.Frame):
         ttk.Label(buttons, foreground=QUIET,
                   text="A square PNG with a clear background works best.").pack(side="left")
 
-        members = ttk.LabelFrame(right, text="Players on this team", padding=8)
-        members.pack(fill="both", expand=True, pady=(10, 0))
-        self.members = tk.Listbox(members, height=8)
-        self.members.pack(fill="both", expand=True)
-        row = ttk.Frame(members)
-        row.pack(fill="x", pady=(6, 0))
-        ttk.Button(row, text="Boost this team...", command=self._boost).pack(side="left")
+        lists = ttk.Notebook(right)
+        lists.pack(fill="both", expand=True, pady=(10, 0))
+        members = ttk.Frame(lists, padding=8)
+        lists.add(members, text="Players on this team")
+        ttk.Button(members, text="Boost this team...", command=self._boost).pack(
+            side="bottom", anchor="w", pady=(8, 0))
+        self.order = OrderBox(members, self._set_order)
+        self.order.pack(fill="both", expand=True)
 
-        move = ttk.LabelFrame(right, text="Move players onto this team", padding=8)
-        move.pack(fill="both", expand=True, pady=(10, 0))
+        move = ttk.Frame(lists, padding=8)
+        lists.add(move, text="Move players here")
+        ttk.Button(move, text="Move selected players here",
+                   command=self._move).pack(side="bottom", anchor="w", pady=(6, 0))
         top = ttk.Frame(move)
         top.pack(fill="x")
         ttk.Label(top, text="Filter:").pack(side="left")
@@ -90,8 +97,6 @@ class TeamsTab(ttk.Frame):
         ttk.Entry(top, textvariable=self.filter_var, width=28).pack(side="left", padx=4)
         self.pool = tk.Listbox(move, height=10, selectmode="extended")
         self.pool.pack(fill="both", expand=True, pady=(6, 0))
-        ttk.Button(move, text="Move selected players here",
-                   command=self._move).pack(anchor="w", pady=(6, 0))
         self.pool_items: list[roster.PlayerEntry] = []
 
     # ------------------------------------------------------------- loading
@@ -112,10 +117,14 @@ class TeamsTab(ttk.Frame):
                 counts[p.team] = counts.get(p.team, 0) + 1
             rows = [(t, manager.team_display_name(t), manager.team_display_name(t, True),
                      counts.get(t, 0)) for t in manager.teams() if t not in HIDDEN_TEAMS]
-            return rows, players
+            shipped = {t: [p.asset for p in manager.team_order(t, original=True)]
+                       for t, *_ in rows}
+            orders = {t: manager.team_order(t) for t, *_ in rows}
+            ratings = {r["asset"]: r["overall"] or 0 for r in manager.ratings_overview()}
+            return rows, players, orders, shipped, ratings
 
         def done(result):
-            self.teams, self.players = result
+            self.teams, self.players, self.orders, self.shipped_orders, self.ratings = result
             self.loaded = True
             self.tree.delete(*self.tree.get_children())
             for team, shown, shipped, count in self.teams:
@@ -141,9 +150,8 @@ class TeamsTab(ttk.Frame):
             return
         self.name_var.set(row[1])
         self.shipped_label.configure(text=f"shipped: {row[2]}")
-        self.members.delete(0, "end")
-        for p in sorted((p for p in self.players if p.team == team), key=lambda p: p.name):
-            self.members.insert("end", p.name)
+        self.order.set_team(team, [(p.asset, p.name) for p in self.orders[team]],
+                            self.shipped_orders[team], self.ratings)
         self._fill_pool()
         self._show_logos(team)
 
@@ -167,6 +175,9 @@ class TeamsTab(ttk.Frame):
             if self._team() != team:
                 return
             from PIL import ImageTk
+            for child in self.logo_row.winfo_children():     # an earlier load may just have ended
+                child.destroy()
+            self.logo_images.clear()
             for asset, img, modded in rows:
                 photo = ImageTk.PhotoImage(img)
                 self.logo_images.append(photo)
@@ -246,6 +257,15 @@ class TeamsTab(ttk.Frame):
         self.app.worker.submit(lambda: manager.rename_team(team, row[2]),
                                self._after(f"{team} has its shipped name again."),
                                self.app.report_error)
+
+    def _set_order(self, team: str, assets: list[str]) -> None:
+        manager = self.app.manager
+        if manager is None:
+            return
+        text = f"{team}: player order changed. Save to play it." if assets \
+            else f"{team} has the game's own order again."
+        self.app.worker.submit(lambda: manager.set_team_order(team, assets),
+                               self._after(text), self.app.report_error)
 
     def _move(self) -> None:
         team, manager = self._team(), self.app.manager

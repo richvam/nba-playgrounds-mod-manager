@@ -50,10 +50,11 @@ PLAYER, ADDED, PG2 = "player", "added", "pg2"
 SLIDERS, CAMPAIGN, RULES, CAMERA = "sliders", "campaign", "rules", "camera"
 TEAM, TIPS, PHYSICS = "team", "tips", "physics"
 MOVE = "move"
-ORDER = (ADDED, PG2, TEAM, PLAYER, TEXTURE, MODEL, AUDIO, SLIDERS, CAMPAIGN, TIPS, RULES,
+LINE_UP = "team_order"
+ORDER = (ADDED, PG2, TEAM, PLAYER, LINE_UP, TEXTURE, MODEL, AUDIO, SLIDERS, CAMPAIGN, TIPS, RULES,
          PHYSICS, CAMERA, MOVE)
 KIND_TITLES = {
-    MOVE: "PG2 move",
+    MOVE: "PG2 move", LINE_UP: "Player order",
     "tips": "Loading tips",
     "physics": "Physics",
     TEXTURE: "Texture", MODEL: "Model", AUDIO: "Sound", PLAYER: "Player edit",
@@ -187,6 +188,10 @@ def collect(mm) -> tuple[Pack, dict[str, Path]]:
     if mm._tips:
         pack.entries.append(Entry("tips", TIPS, f"{len(mm._tips)} tip(s)",
                                   {"tips": {str(k): v for k, v in mm._tips.items()}}))
+    orders = mm.team_orders()
+    if orders:
+        pack.entries.append(Entry("team_order", LINE_UP, f"{len(orders)} team(s)",
+                                  {"teams": orders}))
     rules = mm.user_rules()
     if rules:
         pack.entries.append(Entry("rules", RULES, ", ".join(f"{k}={v}" for k, v in rules.items()),
@@ -306,6 +311,10 @@ def preview(mm, pack: Pack) -> list[tuple[Entry, str, bool]]:
             rows.append((e, "replaces your campaign edits" if mm._campaign else "new", True))
         elif e.kind == TIPS:
             rows.append((e, "replaces your loading tips" if mm._tips else "new", True))
+        elif e.kind == LINE_UP:
+            both = set(mm.team_orders()) & set(e.data["teams"])
+            rows.append((e, f"replaces your order for {len(both)} team(s)" if both else "new",
+                         True))
         elif e.kind == RULES:
             rows.append((e, "replaces your rules" if mm.user_rules() else "new", True))
         elif e.kind == PHYSICS:
@@ -414,6 +423,11 @@ def conflicts(mm, pack: Pack) -> list[Conflict]:
                      [f"both edit tournament {t}" for t in both]
                      or ["you edit other tournaments; merge keeps both"])
             out.append(Conflict(e, lines, True, same=same))
+        elif e.kind == LINE_UP and set(mm.team_orders()) & set(d["teams"]):
+            mine = mm.team_orders()
+            both = [t for t in sorted(d["teams"]) if t in mine and mine[t] != d["teams"][t]]
+            out.append(Conflict(e, [f"both order the players of {t}" for t in both]
+                                or ["the same order as yours"], False, same=not both))
         elif e.kind == TIPS and mm._tips:
             theirs = {int(k): v for k, v in d["tips"].items()}
             both = [i for i in sorted(set(mm._tips) & set(theirs)) if mm._tips[i] != theirs[i]]
@@ -538,6 +552,12 @@ def install(mm, pack: Pack, entry_ids: list[str] | None = None,
                     mm.apply_campaign(d["edits"], apply=False)
                 elif e.kind == TIPS:
                     mm.set_loading_tips({int(k): v for k, v in d["tips"].items()}, apply=False)
+                elif e.kind == LINE_UP:
+                    for team, names in d["teams"].items():
+                        here = {p.file_name for p in mm.team_order(team)}
+                        names = [n for n in names if n in here]
+                        if names:
+                            mm.set_team_order(team, names, apply=False)
                 elif e.kind == RULES:
                     mm.apply_rules(d["values"])
                 elif e.kind == CAMERA:

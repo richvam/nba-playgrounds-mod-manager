@@ -29,7 +29,7 @@ from PIL import Image, ImageDraw
 from . import (animations, appearance, audio, campaign, catalog, crossmoves, gameconfig,
                gamepath, material, mesh, meshbuild,
                meshexport, meshimport, meshindex, render3d, roster, rosteradd,
-               restorepoints, savegame, sliders, uasset, upackage, upak)
+               restorepoints, savegame, sliders, teamorder, uasset, upackage, upak)
 from . import jersey as jersey_art
 from . import tips as tips_mod
 
@@ -297,6 +297,9 @@ class ModManager:
         self._sliders: dict[str, float] = {}
         self._campaign: dict[str, dict] = {}
         self._tips: dict[int, str] = {}
+        self._team_order: dict[str, list[str]] = {}    # team -> player file names
+        self._shipped_list: list[str] | None = None
+        self._order_stale = False       # a player changed since the list was built
         self._moves = crossmoves.MoveSet()
         self._game_moves: crossmoves.Game | None = None
         self._family: dict[str, list[str]] | None = None
@@ -329,6 +332,7 @@ class ModManager:
         self._load_slider_state()
         self._load_campaign_state()
         self._load_tips_state()
+        self._load_order_state()
         self._load_moves()
         self._reconcile()
         self.restore_points = restorepoints.RestorePoints(
@@ -1336,6 +1340,88 @@ class ModManager:
         if moved and apply:
             self.rebuild_mod_pak()
         return moved, errors
+
+    # The order of a team's players in the picker: see `teamorder`.
+
+    @property
+    def _order_state_path(self) -> Path:
+        return self.data_dir / "mods" / "team_order.json"
+
+    def _load_order_state(self) -> None:
+        try:
+            blob = json.loads(self._order_state_path.read_text(encoding="utf-8"))
+            self._team_order = {str(t): [str(p) for p in row]
+                                for t, row in blob["teams"].items()}
+        except (OSError, ValueError, AttributeError, KeyError, TypeError):
+            self._team_order = {}
+        self._team_order = {t: [rosteradd.package_path_of(p) for p in row]
+                            for t, row in self._team_order.items()}
+
+    def team_orders(self) -> dict[str, list[str]]:
+        """{team: player file names, first shown first}, for the teams changed."""
+        return {t: [p.rsplit("/", 1)[-1] for p in row]
+                for t, row in self._team_order.items()}
+
+    def _save_order_state(self) -> None:
+        if not self._team_order:
+            self._order_state_path.unlink(missing_ok=True)
+            return
+        tmp = self._order_state_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"teams": self.team_orders()}, indent=2), encoding="utf-8")
+        os.replace(tmp, self._order_state_path)
+
+    def _team_of(self) -> dict[str, str]:
+        return {rosteradd.package_path_of(p.asset): p.team for p in self.players()}
+
+    def team_order(self, team: str, original: bool = False) -> list[roster.PlayerEntry]:
+        """`team`'s players as the game lists them, first to last.
+
+        A blueprint the game's own list leaves out is not shown in game and so
+        is not here either.
+        """
+        if self._shipped_list is None:
+            self._shipped_list = rosteradd.read_roster_list(
+                self.archive.read(DEFAULT_CONTENT_ASSET)).entries
+        listed = list(self._shipped_list)
+        known = set(listed)
+        listed += [p for p in (rosteradd.package_path_of(a) for a in sorted(self.added_assets()))
+                   if p not in known]
+        players = {rosteradd.package_path_of(p.asset): p for p in self.players()}
+        return [players[p] for p in teamorder.line_up(
+            listed, {k: p.team for k, p in players.items()}, team,
+            () if original else self._team_order.get(team, ()))]
+
+    def set_team_order(self, team: str, players: list[str], apply: bool = True) -> bool:
+        """Set `team`'s order from assets or file names; True if it changed.
+
+        Players left out follow in the game's order. The game's own order, or
+        an empty list, drops the edit.
+        """
+        if team not in self.teams():
+            raise ModManagerError(f"unknown team {team}")
+        wanted = list(dict.fromkeys(rosteradd.package_path_of(p) for p in players))
+        natural = [rosteradd.package_path_of(p.asset)
+                   for p in self.team_order(team, original=True)]
+        strangers = [p.rsplit("/", 1)[-1] for p in wanted if p not in natural]
+        if strangers:
+            raise ModManagerError(f"not in {team}'s list: {', '.join(strangers)}")
+        full = wanted + [p for p in natural if p not in wanted]
+        previous = dict(self._team_order)
+        self._team_order.pop(team, None)
+        if wanted and full != natural:
+            self._team_order[team] = full
+        if self._team_order == previous:
+            return False
+        try:
+            self._rebuild_default_content()
+        except ModManagerError:
+            self._team_order = previous
+            raise
+        self._save_order_state()
+        self._save_state()
+        if apply:
+            self.rebuild_mod_pak()
+        return True
 
     def team_logos(self, team: str) -> list[str]:
         """The logo and team-card textures a team's blueprint points at.
@@ -3410,8 +3496,9 @@ class ModManager:
     def _rebuild_default_content(self) -> None:
         """Rebuild `NBDefaultContent` from every feature that contributes to it.
 
-        Three features write this one package: the roster list an added player
-        needs, the Crazy Event and shot-meter sliders, and campaign edits.
+        Several features write this one package: the roster list an added player
+        needs and team orders rearrange, the Crazy Event and shot-meter sliders,
+        campaign edits and loading tips.
         Each of them builds from the shipped original - which is what makes
         them individually re-appliable - so they have to be layered here in one
         pass. Doing it anywhere else means the last feature applied silently
@@ -3423,7 +3510,9 @@ class ModManager:
         edits = self._campaign
         tip_edits = self._tips
 
-        if not paths and not slider_values and not edits and not tip_edits:
+        orders = self._team_order
+
+        if not paths and not slider_values and not edits and not tip_edits and not orders:
             record = self._mods.get(asset)
             if record is not None and record.kind in (ROSTER_LIST, SLIDERS, CAMPAIGN):
                 self._mods.pop(asset)
@@ -3438,6 +3527,10 @@ class ModManager:
         try:
             if paths:
                 data = rosteradd.build_roster_list(data, paths)
+            if orders:
+                data = rosteradd.reorder_roster_list(data, teamorder.arrange(
+                    rosteradd.read_roster_list(data).entries, self._team_of(), orders))
+            self._order_stale = False
             if slider_values:
                 built = sliders.build_assets(
                     lambda a, current=data: current if a == asset else self.read_original(a),
@@ -3455,6 +3548,8 @@ class ModManager:
         # by, most specific first.
         if paths:
             kind, label = ROSTER_LIST, f"Roster list ({len(paths)} added)"
+        elif orders:
+            kind, label = ROSTER_LIST, f"Player order ({len(orders)} team(s))"
         elif edits:
             kind, label = CAMPAIGN, f"Campaign ({len(edits)} tournament(s))"
         elif tip_edits and not slider_values:
@@ -3682,6 +3777,7 @@ class ModManager:
         else:
             self._roster_cache.clear()
         self._players = None
+        self._order_stale = True
 
     # ------------------------------------------------------- roster tooling
 
@@ -5126,6 +5222,9 @@ class ModManager:
             if self._moves.forget_player(self._content_path(asset)):
                 self._save_moves()
         self._save_state()
+        if record.kind == ROSTER_LIST and self._team_order:
+            self._team_order = {}
+            self._save_order_state()
         if record.kind in (ROSTER, ROSTER_LIST):
             self._invalidate_roster(asset)
         if record.kind == MESH:
@@ -5148,6 +5247,8 @@ class ModManager:
         self._save_campaign_state()
         self._tips = {}
         self._save_tips_state()
+        self._team_order = {}
+        self._save_order_state()
         # Everything that contributes to NBDefaultContent is now gone, but a
         # stale entry here would otherwise keep the pak alive with nothing in it.
         self._rebuild_default_content()
@@ -5159,6 +5260,10 @@ class ModManager:
 
     def rebuild_mod_pak(self) -> Path | None:
         """Write the override pak - or, while staging, mark it to be written."""
+        if self._team_order and self._order_stale:
+            # Somebody may have joined or left a team whose order is set.
+            self._rebuild_default_content()
+            self._save_state()
         if self.staging:
             self._stage("pak")
             return self.mod_pak_path

@@ -1157,7 +1157,8 @@ class PG2Teams(ttk.Frame):
             "Logos are on the Textures tab under Team Logos. To move players between teams use "
             "the Roster tab. Strength decides Season's simulated results. "
             "The gift players are what Season gives you once, at your first season, if you do "
-            "not own two players of a team.")
+            "not own two players of a team. The order of a team's players cannot be set: PG2 "
+            "always sorts them by rarity, then last name.")
                   ).pack(anchor="w", pady=(0, 6))
         row = ttk.Frame(right)
         row.pack(side="bottom", fill="x", pady=(8, 0))

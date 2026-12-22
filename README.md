@@ -339,13 +339,23 @@ team you can:
 - **Rename** it - the name the game shows, kept in the team's own blueprint.
   The new name gets its own text key, so the game cannot swap the shipped name
   back in from its translation table. **Shipped name** undoes it.
+- **Set the order of its players**, first to last as the game's team picker
+  shows them. Drag a player, or use *To top*, *Up*, *Down* and *To bottom* on
+  one or several; *A to Z* and *Best first* sort the whole team. **Use this
+  order**, then Save. *Game's order* goes back. A player who joins later goes
+  last until you move him.
 - **Move players onto it** in one step: filter the list, select several and
   move them. Each player keeps his other edits.
 - **Boost this team**: set chosen card stats for every player on it. Alternate
   versions of a player that inherit their stats from the main entry are
   boosted through that entry.
 
-Team renames travel in mod packs.
+Team renames and player orders travel in mod packs.
+
+Checked in game (2026-12-22): with the Bulls reversed, the picker listed Michael
+Jordan (an added player) first and Dennis Rodman last. NBA 2K Playgrounds 2 has
+no such setting. With its list reversed it still sorted the Bulls by rarity and
+then last name, a rule fixed in the game's program.
 
 **Checked in game (2026-11-12): the team name text is not shown anywhere we
 looked.** With the Bulls and Celtics renamed, the main menu, Exhibition team

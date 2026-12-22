@@ -77,6 +77,7 @@ class RosterList:
     properties: list[roster.Property]
     array: roster.Property
     entries: list[str] = field(default_factory=list)   # package paths, in order
+    spans: list[tuple[int, int]] = field(default_factory=list)   # each entry's bytes
 
     @property
     def count(self) -> int:
@@ -129,6 +130,7 @@ def read_roster_list(data: bytes) -> RosterList:
         raise RosterAddError(f"implausible roster length {count}")
 
     entries: list[str] = []
+    spans: list[tuple[int, int]] = []
     end = array.value_at + array.size
     offset = array.value_at + 4 + _INNER_TAG_SIZE
     for _ in range(count):
@@ -145,12 +147,27 @@ def read_roster_list(data: bytes) -> RosterList:
             raise RosterAddError("a roster entry does not point at an imported class")
         entries.append(package.name_text(outer.object_name[0]))
         last = element[-1]
-        offset = last.value_at + last.size + 8        # + the terminating "None"
+        start, offset = offset, last.value_at + last.size + 8   # + the terminating "None"
+        spans.append((start, offset))
 
     if offset != end:
         raise RosterAddError(
             f"roster entries end at {offset} but the array ends at {end}")
-    return RosterList(package, cdo_index, blob, names, properties, array, entries)
+    return RosterList(package, cdo_index, blob, names, properties, array, entries, spans)
+
+
+def reorder_roster_list(data: bytes, sources: list[int]) -> bytes:
+    """`NBDefaultContent` with roster place i holding what place `sources[i]` held."""
+    listing = read_roster_list(data)
+    if sorted(sources) != list(range(listing.count)):
+        raise RosterAddError("a new roster order must hold every entry exactly once")
+    if not sources or sources == sorted(sources):
+        return data
+    blob, spans = listing.blob, listing.spans
+    body = b"".join(blob[slice(*spans[i])] for i in sources)
+    listing.package.set_export_blob(
+        listing.cdo_index, blob[:spans[0][0]] + body + blob[spans[-1][1]:])
+    return listing.package.to_bytes()
 
 
 def package_path_of(asset: str) -> str:
