@@ -415,11 +415,13 @@ _C, _M, _B, _G, _P, _O = (GROUP_CHARACTER, GROUP_MOVEMENT, GROUP_BALL, GROUP_CON
 
 CATEGORIES: tuple[Category, ...] = _ai_categories() + (
     Category("Movement", "Applies to every player on the court, yours included.", (
-        _s(_M, "MaxWalkSpeed", "Base movement speed", 0, 2000, "cm/s"),
+        _s(_M, "MaxWalkSpeed", "Base movement speed", 0, 2000, "cm/s",
+           "No effect seen in game: each player's own speeds win. Set those on the Roster tab."),
         _s(_M, "MaxAcceleration", "Acceleration", 0, 10000, "cm/s2"),
         _s(_M, "GroundFriction", "Ground friction", 0, 50, "",
            "Higher stops and turns more sharply."),
-        _s(_M, "JumpZVelocity", "Jump power", 0, 3000, "cm/s"),
+        _s(_M, "JumpZVelocity", "Jump power", 0, 3000, "cm/s",
+           "No effect seen in game: animation drives the jumps."),
         _s(_M, "RotationRate.Yaw", "Turn rate", 0, 3000, "deg/s"),
         _s(_M, "BrakingDecelerationFalling", "Air braking", 0, 5000),
         _s(_M, "AirControl", "Air control", 0, 1, "", "Shipped at 0 - jumps are on rails."),

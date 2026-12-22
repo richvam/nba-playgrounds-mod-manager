@@ -15,7 +15,7 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import ImageTk
 
 from nbapg import (audio, meshimport, pg2, pg2campaign, pg2config, pg2manager, pg2mesh,
-                   pg2roster, pg2save)
+                   pg2roster, pg2save, pg2server)
 from nbapg import pg2gameplay as gp
 from ui_audio import AudioTab
 from ui_models import ModelsTab
@@ -71,7 +71,7 @@ class PG2View(ttk.Frame):
             self.notebook, self, "season", "Season mode", pg2campaign.SETTINGS,
             "PG2 has no tournament list to edit; its campaign is Season mode. A season you "
             "have already started may keep its old settings. Each team's strength and "
-            "starting players are on the Teams tab.")
+            "gift players are on the Teams tab.")
         self.pages = {"Home": self.home, "Textures": self.textures, "Audio": self.audio,
                       "Models": self.models, "Roster": self.roster, "Teams": self.teams,
                       "Gameplay": self.gameplay, "Season": self.season}
@@ -174,8 +174,7 @@ class PG2Home(ttk.Frame):
         ttk.Label(self, text=f"{TITLE} mods", font=("Segoe UI", 14, "bold")).pack(anchor="w")
         ttk.Label(self, foreground=CHANGED, wraplength=860, justify="left", text=(
             "For offline play. The mod pak also changes files the online modes use, so do not "
-            "go online with mods installed. After the title screen the game can show \"Please "
-            "wait\" for several minutes while it tries its server; it goes on by itself.")
+            "go online with mods installed.")
                   ).pack(anchor="w", pady=(4, 0))
         self.running = ttk.Label(self, foreground=CHANGED, font=("Segoe UI", 10, "bold"))
         self.running.pack(anchor="w", pady=(4, 0))
@@ -185,6 +184,12 @@ class PG2Home(ttk.Frame):
             box.pack(fill="x", pady=(8, 0))
             self.sections[key] = ttk.Label(box, text="...", wraplength=860, justify="left")
             self.sections[key].pack(anchor="w")
+        self.quick = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            self, variable=self.quick, command=self.set_quick,
+            text="Skip the five-minute \"Please wait\" after the title screen (PG2's servers "
+                 "are closed; the game then gives up after about 10 seconds)"
+        ).pack(anchor="w", pady=(10, 0))
         row = ttk.Frame(self)
         row.pack(fill="x", pady=(12, 0))
         for text, command in (("Play", self.play), ("Refresh", self.load),
@@ -214,6 +219,10 @@ class PG2Home(ttk.Frame):
                                if pg2manager.game_running() else "")
         if m is None:
             return
+        try:
+            self.quick.set(pg2server.is_quick(self._engine_ini()))
+        except (OSError, pg2config.ConfigError) as exc:
+            self.view.set_status(str(exc))
         self.view.worker.submit(lambda: (m.overview(), m.points.list()), self._show,
                                 self.view.report_error)
 
@@ -232,6 +241,24 @@ class PG2Home(ttk.Frame):
         self.tree.delete(*self.tree.get_children())
         for p in points:
             self.tree.insert("", "end", iid=p.id, values=(p.when, p.label))
+
+    def _engine_ini(self) -> Path:
+        return self.view.manager.ini_path.with_name("Engine.ini")
+
+    def set_quick(self) -> None:
+        """Written at once: it is a repair, not a mod that waits for Save."""
+        want = self.quick.get()
+        try:
+            if self.view.manager is None or not self.view.need_closed_game():
+                self.quick.set(not want)
+                return
+            pg2server.set_quick(want, self._engine_ini())
+        except pg2config.ConfigError as exc:
+            self.quick.set(not want)
+            messagebox.showerror(TITLE, str(exc))
+            return
+        self.view.set_status("The wait after the title screen is now about 10 seconds." if want else
+                             "The game waits for its servers again.")
 
     def play(self) -> None:
         if pg2manager.game_running():
@@ -1124,7 +1151,9 @@ class PG2Teams(ttk.Frame):
         right.pack(side="right", fill="both", expand=True, padx=(10, 0))
         ttk.Label(right, foreground=QUIET, wraplength=520, justify="left", text=(
             "Logos are on the Textures tab under Team Logos. To move players between teams use "
-            "the Roster tab. Strength and starting players are used by Season mode.")
+            "the Roster tab. Strength decides Season's simulated results. "
+            "The gift players are what Season gives you once, at your first season, if you do "
+            "not own two players of a team.")
                   ).pack(anchor="w", pady=(0, 6))
         row = ttk.Frame(right)
         row.pack(side="bottom", fill="x", pady=(8, 0))
@@ -1192,7 +1221,7 @@ class PG2Teams(ttk.Frame):
                 edits["power"] = edit["power"]
             for i, starter in enumerate(season.starters):
                 k = f"starter{i}"
-                items.append(Item(k, "Season", f"Starting player {i + 1}", "enum",
+                items.append(Item(k, "Season", f"Gift player {i + 1}", "enum",
                                   choices=tuple(sorted(self.starter_names,
                                                        key=self.starter_names.get))))
                 shipped[k], labels[k] = starter, self.starter_names

@@ -138,8 +138,10 @@ gold or silver, the per-card odds of common, epic and legendary, the chance of
 at least one of each, and how many new (not yet owned) cards are guaranteed.
 Checked in game (2026-11-13): with Miami set to the Tokyo arena, the
 tournament map and its preview title read "Tokyo" (the preview picture stayed
-Miami's), and the tournament's round was played on the Tokyo court. Not
-checked: the pack reward, which only shows after winning a tournament.
+Miami's), and the tournament's round was played on the Tokyo court. Checked in
+game (2026-12-21): New York's reward set to 5 packs, all legendary, gave 5 gold
+packs after the final. Three held only legends; in the first two the game put
+the new add-on rookies first.
 
 #### Tournament progress in your save
 
@@ -490,6 +492,11 @@ About 40 PG1 stars have their own dunks, jump shots, dribbles, passes, finger
 rolls, blocks or rebounds. The Roster tab's **Signature animations** box gives
 any player any star's set per action, or puts them back on the shipped set.
 
+A set adds the star's move to the ordinary ones, so it does not show every
+time. Rick Barry's underhand shot, for example, is drawn only when facing the
+basket from about 2 to 5 m, and then roughly one time in three. Checked in game
+(2026-12-21): Bob Pettit, given Barry's set, shot underhand.
+
 ## NBA 2K Playgrounds 2
 
 The **Game** switch at the top of the window picks NBA Playgrounds or NBA 2K
@@ -503,20 +510,30 @@ everything takes the edits out again.
 - **Textures, Audio, Models**: browse, export and replace, as for PG1. Only
   static models can be replaced, not heads or bodies.
 - **Gameplay**: sliders, both cameras, rules, ball physics, loading tips.
-- **Season**: team strength, starting players and season rules.
+- **Season**: team strength, gift players and season rules.
 
-**Use it offline.** The mod pak also changes files the online modes use. After
-the title screen the game can show "Please wait" for about five minutes while
-it tries its server; it then goes on by itself.
+**Use it offline.** The mod pak also changes files the online modes use.
 
-Checked in game (2026-12-21): name, short name, team, height and a rating; an
-added player through whole matches; team names in Season's schedule and
-standings; XP rank; match length, shot clock and first-score bonus; both
-cameras; a replaced ball model, menu music and team background; loading tips.
+**The five-minute "Please wait".** After the title screen PG2 signs in to its
+own servers, which closed in August 2026. Tick **Skip the five-minute "Please
+wait"** on the PG2 Home tab and it takes about 10 seconds instead. It lowers the
+time limits in your own `Engine.ini`, works without any mods, and stays on
+until you untick it; Restore everything leaves it alone. **Startup movies can be
+skipped** (Gameplay > Other settings) saves about 13 seconds more.
 
-Not confirmed in game: movement speed and jump settings, ball physics, Season's
-team strength, starters and rules, and the `Game.ini` settings on the **Other
-settings** page. The point value of a two or a three cannot be set in PG2.
+Checked in game (2026-12-21): name, short name, team, height and a rating; run
+and sprint speeds; an added player through whole matches; team names in Season's
+schedule and standings; XP rank; match length, shot clock and first-score bonus;
+dunk distance and the tip-off; both cameras; Season's team strength, match
+length, season length and playoff wins needed (one win per round took the
+title); the three-point contest's timings; skippable startup
+movies; a replaced ball model, menu music and team background; loading tips.
+
+Checked, and they change nothing you can see: jump height, jump power and the
+base movement speed. PG2 drives jumps by animation, and each player's own speeds
+win. Not checked in game: the other ball physics values. Season's two gift
+players per team are only given at a first season, to someone who does not own
+two players of a team. The point value of a two or a three cannot be set in PG2.
 
 An added player cannot be removed once the game has saved him, because the save
 would then name a player that no longer exists. The app refuses and says so.
@@ -874,11 +891,10 @@ Not yet verified in-game, and worth knowing before you go looking:
 
 - **Unlocking.** Characters are unlocked through card packs. On a save that
   owns the roster DLC the game unlocks added players by itself (Kobe and Jordan
-  were appended with the `DLCUnlockRoster` source). For any other save, the
-  Roster tab's **Unlock all players** button writes every missing player into
-  the save's `UnlockedCharacters`, byte for byte the way the game writes its
-  own entries, after backing the save up. Whether the game accepts that on a
-  save without the DLC has not been seen in game yet.
+  were appended with the `DLCUnlockRoster` source). For any other save,
+  press **Q** (Check Add-ons) on the game's main menu: the game then adds every
+  new player itself. The Roster tab's **Unlock all players** button is switched
+  off, because the game rejected a save with entries appended to it.
 - **The lobby grid.** Nothing says the character-select screen copes with more
   than 351 entries.
 - **Online play.** A modified roster will almost certainly desync or fail
@@ -949,6 +965,13 @@ Two of the shipped values are worth knowing about before you drag them.
 `AirControl` and `GravityScale` are both zero: the game drives jumps by
 animation rather than by physics, so raising them changes how every jump in the
 game lands. Restore Stock puts them back.
+
+Checked in game (2026-12-21): rim bounce at 0 drops a miss beside the rim, and
+at 3 sends it over the backboard. The CPU's shooting and defense sliders and
+Team boost work too. **Jump power** (even at 3000) and the Physics page's **Net
+bounce** (0 against 1.5) made no visible difference. Wall bounce was not seen
+either way. The startup picture `UI/LoadingScreens/Boot/boot_bg` can be
+replaced, but the game never showed it in a normal start.
 
 ## Where things are stored
 

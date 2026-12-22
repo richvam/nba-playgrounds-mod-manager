@@ -5,12 +5,16 @@ that as data: the schedule and playoff draw are made in code, from
 
 * `Data/DefaultContentOfflineGameModes` - match lengths, playoff rules, and
   which CPU config plays each playoff round on each difficulty;
-* `Teams/Blueprints/<Team>` - a strength and two starting players per team.
+* `Teams/Blueprints/<Team>` - a strength and two gift players per team.
 
 Those are what this module edits. A season already under way is in the save,
 so changes may only show in a new one. Each team also names the card it awards
 for a finished season; that is shown (`Team.reward_id`) but not editable, as
 cards belong to the game's store economy. Season XP is with the sliders.
+
+The gift players (`InitialSeasonCharacters`) are not a line-up. The game gives
+them once, to a player who starts a first season without two cards of any one
+team; the CPU's pairs are drawn from its whole roster.
 
 The online Championship mode is not touched.
 """
@@ -65,7 +69,7 @@ SETTINGS: tuple[Setting, ...] = (
                          ("TimePlayOffMatch", "Playoff match length"),
                          ("TimeFinalMatch", "Finals match length"))),
     _s("MaxRoundSameConference", "Matches", "Rounds against each conference rival", 1, 4,
-       note="By its name; likely sets how long the regular season is. Untested."),
+       note="Sets how long a new season is: 1 gives 15 game days, 3 gives 45."),
     _s("LastPositionToPlayOff", "Playoffs", "Teams per conference in the playoffs", 8, 8,
        note="Shown for reference: the draw has eight places."),
     _s("MatchForWinPlayOff", "Playoffs", "Wins needed - playoff round", 1, 4),

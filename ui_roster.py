@@ -1312,7 +1312,8 @@ class RosterTab(ttk.Frame):
                 note = "Now: the stock set every player inherits from _Default."
             self.anim_source_var.set(label)
             self.anim_note.configure(
-                text=f"{note} {len(sources)} player(s) have their own {action} set.")
+                text=f"{note} {len(sources)} player(s) have their own {action} set. "
+                     "The signature move is mixed in with the ordinary ones.")
 
         self.app.worker.submit(work, done, self.app.report_error)
 

@@ -40,7 +40,7 @@ LIMITATIONS = (
     "  Without the head mesh it is painted onto that head's own textures, so its\n"
     "  original owner shows the new face too.\n"
     "- Colours are synthesised from PG2's skin parameters; expect approximate tones.\n"
-    "- Nothing here has been verified in game yet."
+    "- Checked in game: name, kit, own number, ported head and face."
 )
 
 
@@ -129,7 +129,7 @@ class PG2Tab(ttk.Frame):
         self.jersey_var = tk.StringVar()
         ttk.Entry(jersey_row, textvariable=self.jersey_var, width=4).pack(side="left")
         self.jersey_route = tk.StringVar(value="child")
-        ttk.Radiobutton(jersey_row, text="own material (untested in game)",
+        ttk.Radiobutton(jersey_row, text="own material",
                         variable=self.jersey_route, value="child").pack(side="left", padx=(8, 0))
         ttk.Radiobutton(jersey_row, text="commentator's (safe, one kit)",
                         variable=self.jersey_route, value="commentator").pack(side="left", padx=(4, 0))

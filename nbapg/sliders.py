@@ -349,7 +349,9 @@ CATEGORIES: tuple[Category, ...] = (
             SliderSpec("GroundFriction", "Ground friction", GROUP_MOVEMENT,
                        "float", 0, 50, "Higher stops and turns more sharply."),
             SliderSpec("JumpZVelocity", "Jump power", GROUP_MOVEMENT,
-                       "float", 0, 3000, unit="cm/s"),
+                       "float", 0, 3000,
+                       "No visible effect in game, even at 3000: jumps follow "
+                       "their animation.", unit="cm/s"),
             SliderSpec("BrakingDecelerationFalling", "Air braking", GROUP_MOVEMENT,
                        "float", 0, 5000),
             SliderSpec("AirControl", "Air control", GROUP_MOVEMENT, "float", 0, 1,
@@ -401,7 +403,9 @@ CATEGORIES: tuple[Category, ...] = (
         "How the ball behaves off the rim, the wall and a missed dunk.",
         (
             SliderSpec("HoopRestitutionMinScale", "Rim bounce - softest", GROUP_BALL,
-                       "float", 0, 3),
+                       "float", 0, 3,
+                       "Seen in game with both rim sliders: at 0 a miss drops by "
+                       "the rim, at 3 it flies over the backboard."),
             SliderSpec("HoopRestitutionMaxScale", "Rim bounce - hardest", GROUP_BALL,
                        "float", 0, 3),
             SliderSpec("WallRestitution", "Wall bounce", GROUP_BALL, "float", 0, 2),
@@ -586,13 +590,15 @@ CATEGORIES: tuple[Category, ...] = (
                        GROUP_CONTENT, "int", 0, 100000, unit="coins"),
             SliderSpec("NumberOfPacks", "Packs per reward",
                        GROUP_CONTENT, "int", 1, 10,
-                       "Shipped 3. Meaning not confirmed in game yet."),
+                       "Shipped 3. Not the tournament reward (Campaign tab sets that). "
+                       "Probably a new save's starter packs; not checked."),
             SliderSpec("NumberOfCommons", "Commons in the pool",
                        GROUP_CONTENT, "int", 0, 50,
-                       "Shipped 13. Meaning not confirmed in game yet."),
+                       "Shipped 13. 13 commons + 2 epics fill 3 packs of 5, so probably "
+                       "a new save's starter packs; not checked."),
             SliderSpec("NumberOfEpics", "Epics in the pool",
                        GROUP_CONTENT, "int", 0, 20,
-                       "Shipped 2. Meaning not confirmed in game yet."),
+                       "Shipped 2. See Commons above; not checked."),
         ),
     ),
 )

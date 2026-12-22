@@ -27,7 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from PIL import Image  # noqa: E402
 
-from nbapg import pg2, pg2manager  # noqa: E402
+from nbapg import pg2, pg2manager, pg2server  # noqa: E402
 from pg2_save_copy import copy_save  # noqa: E402
 
 ROOT = pg2.resolve_pg2_root()
@@ -133,6 +133,17 @@ def main() -> int:
     m = v.manager
     check("opens", m is not None and not h.errors)
     check("Home shows the state", "No PG2 edits" in v.home.sections["pak"].cget("text"))
+    engine = m.ini_path.with_name("Engine.ini")
+    check("short server wait starts off", not v.home.quick.get())
+    v.home.quick.set(True)
+    v.home.set_quick()
+    check("ticking it writes Engine.ini at once, beside this manager's Game.ini",
+          pg2server.is_quick(engine) and not m.pending)
+    v.home.load()
+    check("Home reads it back", v.home.quick.get())
+    v.home.quick.set(False)
+    v.home.set_quick()
+    check("unticking takes it out", not pg2server.is_quick(engine))
 
     print("roster")
     h.go("Roster")
