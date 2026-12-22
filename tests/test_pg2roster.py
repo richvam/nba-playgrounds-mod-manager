@@ -322,8 +322,12 @@ def main() -> int:
         data = path.read_bytes()
         save = pg2save.PG2Save(data)
         check("the leading SHA-1 is a plain digest of the save", save.digest_ok)
+        # The user's own added players are saved too, numbered after the shipped ones.
+        last = max(p.index for p in players)
         check("every saved player is in the roster",
-              not save.unknown_characters(p.uid for p in players), f"{len(save.characters)}")
+              all(int(c.character_id[-4:]) > last
+                  for c in save.unknown_characters(p.uid for p in players)),
+              f"{len(save.characters)}")
         check("untouched save is unchanged", save.to_bytes() == data)
         if save.characters:
             who = save.characters[0]

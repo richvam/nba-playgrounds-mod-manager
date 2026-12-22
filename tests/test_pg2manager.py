@@ -25,6 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from PIL import Image  # noqa: E402
 
 from nbapg import pg2, pg2gameplay as gp, pg2manager, pg2pkg, pg2roster, pg2save, upak  # noqa: E402
+from pg2_save_copy import copy_save  # noqa: E402
 
 ROOT = pg2.resolve_pg2_root()
 os.environ["LOCALAPPDATA"] = str(_TMP / "local")
@@ -54,7 +55,7 @@ def make(name: str) -> pg2manager.PG2Manager:
     base.mkdir(exist_ok=True)
     save = base / "save.sav"
     if not save.exists() and _REAL_SAVE.is_file():
-        shutil.copyfile(_REAL_SAVE, save)
+        copy_save(_REAL_SAVE, save)
     return pg2manager.PG2Manager(ROOT, base / "store", base / "mod.pak", save, base / "Game.ini")
 
 

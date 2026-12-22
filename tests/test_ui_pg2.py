@@ -28,6 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from PIL import Image  # noqa: E402
 
 from nbapg import pg2, pg2manager  # noqa: E402
+from pg2_save_copy import copy_save  # noqa: E402
 
 ROOT = pg2.resolve_pg2_root()
 os.environ["LOCALAPPDATA"] = str(_TMP / "local")
@@ -120,7 +121,7 @@ def main() -> int:
         shutil.copytree(_CACHE, data / "cache")
     save = _TMP / "save.sav"
     if _REAL_SAVE.is_file():
-        shutil.copyfile(_REAL_SAVE, save)
+        copy_save(_REAL_SAVE, save)
     real = pg2manager.PG2Manager
     pg2manager.PG2Manager = lambda root: real(root, data, _TMP / "mod.pak", save,
                                               _TMP / "Game.ini")
