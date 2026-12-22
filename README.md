@@ -490,14 +490,45 @@ About 40 PG1 stars have their own dunks, jump shots, dribbles, passes, finger
 rolls, blocks or rebounds. The Roster tab's **Signature animations** box gives
 any player any star's set per action, or puts them back on the shipped set.
 
+## NBA 2K Playgrounds 2
+
+The **Game** switch at the top of the window picks NBA Playgrounds or NBA 2K
+Playgrounds 2 (Steam app `726590`, Unreal Engine 4.20). Each game has its own
+mods, Save, undo, profiles, restore points and packs (`.pg2mod`). PG2's shipped
+paks are never changed either: everything goes into one mod pak, and Restore
+everything takes the edits out again.
+
+- **Roster and Teams**: names, team, ratings, height, movement, XP, added
+  players, team names.
+- **Textures, Audio, Models**: browse, export and replace, as for PG1. Only
+  static models can be replaced, not heads or bodies.
+- **Gameplay**: sliders, both cameras, rules, ball physics, loading tips.
+- **Season**: team strength, starting players and season rules.
+
+**Use it offline.** The mod pak also changes files the online modes use. After
+the title screen the game can show "Please wait" for about five minutes while
+it tries its server; it then goes on by itself.
+
+Checked in game (2026-12-21): name, short name, team, height and a rating; an
+added player through whole matches; team names in Season's schedule and
+standings; XP rank; match length, shot clock and first-score bonus; both
+cameras; a replaced ball model, menu music and team background; loading tips.
+
+Not confirmed in game: movement speed and jump settings, ball physics, Season's
+team strength, starters and rules, and the `Game.ini` settings on the **Other
+settings** page. The point value of a two or a three cannot be set in PG2.
+
+An added player cannot be removed once the game has saved him, because the save
+would then name a player that no longer exists. The app refuses and says so.
+
 ## Requirements
 
 - Windows
 - Python 3.10 or newer ([python.org](https://www.python.org/downloads/) — tick
   *Add python.exe to PATH* during setup)
 - NBA Playgrounds installed
-- Optional, for the PG2 Import tab only: NBA Playgrounds 2 installed (your own
-  copy; no PG2 files are included with this app)
+- Optional, for the PG2 tabs: NBA 2K Playgrounds 2 installed (your own copy; no
+  PG2 files are included with this app)
 
 ## Running it
 
