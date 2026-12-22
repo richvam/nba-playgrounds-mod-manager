@@ -39,7 +39,7 @@ def main() -> int:
     import numpy as np
     from PIL import Image
 
-    from nbapg import (appearance, gamepath, material, modmanager, render3d,
+    from nbapg import (jersey, appearance, gamepath, material, modmanager, render3d,
                        roster, rosteradd, uasset, upackage, upak)
 
     root = gamepath.resolve_game_root()
@@ -107,11 +107,15 @@ def main() -> int:
               all(all(t in kit.files
                       for _, t in material.texture_parameters(kit.files[m]))
                   for m in kit.materials))
-        check("every material keeps its parent",
-              all(material.parent_material(kit.files[m]).endswith("Standard_Char.uasset")
-                  for m in kit.materials))
-        check("nothing in the kit still names the donor",
-              not [a for a, d in kit.files.items() if b"046_Ray_Allen" in d])
+        shipped = {appearance.soft_path(appearance.asset_of(p)).split(".")[0]
+                   for p in appearance.donor_paths(donor).values()}
+        infos = [jersey.describe_material(kit.files[m]) for m in kit.materials]
+        check("every material is a small child of the donor's shipped one",
+              all(i["parent"] in shipped and not i["static_permutation"]
+                  and i["size"] < 60_000 for i in infos),
+              str([i["size"] for i in infos]))
+        check("no texture in the kit still names the donor",
+              not [a for a in kit.textures if b"046_Ray_Allen" in kit.files[a]])
         check("shared shoes are cloned once, not twice",
               kit.paths[f"{appearance.HOME_OUTFIT}.{appearance.SHOES_MATERIAL}"]
               == kit.paths[f"{appearance.AWAY_OUTFIT}.{appearance.SHOES_MATERIAL}"])
@@ -240,6 +244,30 @@ def main() -> int:
         check("and it decodes as the donor's art again",
               np.asarray(mm.load_image(face).convert("RGB"))[0, 0].tolist()
               != [40, 190, 90])
+
+        print("\na store from before materials were children")
+        worn = {appearance.asset_of(p) for p in appearance.donor_paths(donor).values()}
+        mats = [c for c in companions if mm.mod_record(c).kind == modmanager.MATERIAL]
+        small = {m: mm.read_effective(m) for m in mats}
+        for lost_donor in (False, True):
+            for m in mats:
+                parent = jersey.describe_material(small[m])["parent"]
+                src = next(w for w in worn
+                           if appearance.soft_path(w).split(".")[0] == parent)
+                textures = dict(zip(
+                    (t for _, t in material.texture_parameters(mm.read_original(src))),
+                    (t for _, t in material.texture_parameters(small[m]))))
+                full = appearance.clone_material(mm.read_original(src), src, m, textures)
+                mm._mod_file(m).write_bytes(full)
+                mm._added_base_file(m).write_bytes(full)
+            if lost_donor:
+                mm.mod_record(asset).added["donor"] = ""
+            mm.rebuild_mod_pak()
+            with upak.PakArchive([str(mm.mod_pak_path)]) as pak:
+                check("full copies are replaced before they reach the pak"
+                      + (", donor unknown" if lost_donor else ""),
+                      all(pak.read(m) == small[m] == mm.read_original(m) for m in mats),
+                      f"{len(mats)} materials")
 
         print("\nrecovery after the mod list is lost")
         mm.close()

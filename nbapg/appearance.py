@@ -185,6 +185,16 @@ def build_of(body_asset: str, all_builds: list[Part]) -> Part | None:
 # cloning a package to a new path
 # --------------------------------------------------------------------------
 
+def export_number(package: upackage.Package, stem: str) -> int:
+    """The number the engine stores beside a package's one export name, or 0.
+
+    `Name_2` is stored as `Name` with number 3 (the suffix plus one).
+    """
+    index, number = package.exports[0].object_name
+    matches = number and f"{package.name_text(index)}_{number - 1}".lower() == stem.lower()
+    return number if matches else 0
+
+
 def _rename_self(package: upackage.Package, src_asset: str, dst_asset: str) -> None:
     """Point a package's own path and its single export at a new name."""
     src_stem = src_asset.rsplit("/", 1)[-1].removesuffix(".uasset")
@@ -192,10 +202,20 @@ def _rename_self(package: upackage.Package, src_asset: str, dst_asset: str) -> N
     src_package = soft_path(src_asset).split(".", 1)[0]
     dst_package = soft_path(dst_asset).split(".", 1)[0]
 
-    renames = {src_package: dst_package, src_stem: dst_stem}
+    # A trailing "_2" is not in the name table: the engine keeps it as a number
+    # beside the name (Larry Bird's `..._Cloth_White_Mat_2`).
+    number = export_number(package, src_stem)
+    if number:
+        tail = len(f"_{number - 1}")
+        src_stem, src_package = src_stem[:-tail], src_package[:-tail]
+        package.exports[0].object_name = (package.exports[0].object_name[0], 0)
+
+    # Names compare without case in the engine, and a few shipped packages
+    # spell themselves differently from their own file (`_Cloth_mat`/`_Mat`).
+    renames = {src_package.lower(): dst_package, src_stem.lower(): dst_stem}
     seen = set()
     for entry in package.names:
-        replacement = renames.get(entry.text)
+        replacement = renames.get(entry.text.lower())
         if replacement is None:
             continue
         entry.text, entry.raw = replacement, None
@@ -253,6 +273,26 @@ def clone_material(data: bytes, src_asset: str, dst_asset: str,
             entry.text, entry.raw = replacement, None
     package._name_index.clear()
     return package.to_bytes()
+
+
+def own_material(data: bytes, src_asset: str, dst_asset: str,
+                 texture_map: dict[str, str]) -> bytes:
+    """A material of a new player's own that the game will load.
+
+    A shipped material embeds a ~1 MB compiled shader map, and a full copy of
+    one never finishes loading: the game crashes, or sits on the match loading
+    screen reading the pak for ever. So those become a small child instance of
+    the shipped material that overrides only the textures. A material with no
+    shader map (such a child itself) is safe to copy as it is.
+    """
+    from . import jersey                # jersey builds on this module
+
+    if not jersey.describe_material(data)["static_permutation"]:
+        return clone_material(data, src_asset, dst_asset, texture_map)
+    try:
+        return jersey.child_material(data, src_asset, dst_asset, texture_map)
+    except jersey.JerseyError as exc:
+        raise AppearanceError(str(exc)) from exc
 
 
 # --------------------------------------------------------------------------
@@ -332,8 +372,8 @@ def build_kit(read_asset, player: roster.PlayerAsset, file_name: str,
             kit.files[dst_asset] = clone_texture(data, src_asset, dst_asset)
             kit.textures.append(dst_asset)
         else:
-            kit.files[dst_asset] = clone_material(data, src_asset, dst_asset,
-                                                  texture_map)
+            kit.files[dst_asset] = own_material(data, src_asset, dst_asset,
+                                                texture_map)
             kit.materials.append(dst_asset)
         kit.labels[dst_asset] = label
         cloned[src_asset] = dst_asset
@@ -361,8 +401,8 @@ def build_kit(read_asset, player: roster.PlayerAsset, file_name: str,
             texture_map[texture_asset] = new_texture
 
         new_material = folder + _new_stem(file_name, src_material) + ".uasset"
-        kit.files[new_material] = clone_material(material_data, src_material,
-                                                 new_material, texture_map)
+        kit.files[new_material] = own_material(material_data, src_material,
+                                               new_material, texture_map)
         kit.materials.append(new_material)
         kit.labels[new_material] = f"{label} material"
         cloned[src_material] = new_material

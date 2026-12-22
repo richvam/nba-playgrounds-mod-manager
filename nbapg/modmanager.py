@@ -12,11 +12,13 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import itertools
 import json
 import math
 import os
 import re
 import shutil
+import struct
 import time
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
@@ -53,6 +55,10 @@ TEAM_KIND = "team"
 # Holds the roster, the XP awarded per match and the two character level
 # thresholds.
 DEFAULT_CONTENT_ASSET = rosteradd.DEFAULT_CONTENT_ASSET
+
+# A material this big embeds a compiled shader map (~1 MB); without one it is
+# about 10 KB. A full copy of such a material keeps the game from loading.
+FULL_MATERIAL_BYTES = 200_000
 LEVEL_2_KEY = "CharacterExperienceForLevel2"
 LEVEL_3_KEY = "CharacterExperienceForLevel3"
 
@@ -610,6 +616,12 @@ class ModManager:
             self.startup_notes.append(
                 f"Recovered {len(recovered)} mod(s) whose entry in the mod list had "
                 "been lost.")
+
+        healed = self._heal_cloned_materials()
+        if healed:
+            self.startup_notes.append(
+                f"Repaired {healed} material(s) of added players that kept matches "
+                "from loading.")
 
         if self.staging and "pak" in self.pending:
             # The app closed without saving or discarding. The pak still holds
@@ -2728,6 +2740,65 @@ class ModManager:
                 added={"owner": player_asset, "part": kit.labels.get(companion, "")},
             )
 
+    def _heal_cloned_materials(self) -> int:
+        """Replace full copies of shipped materials with small child instances.
+
+        Before 2026-12-21 a new player's own art held full copies, compiled
+        shaders and all, and a match with such a player never finished loading
+        (see `appearance.own_material`). Returns how many were replaced; one
+        whose shipped material cannot be found is left alone.
+        """
+        healed = 0
+        for asset, record in self._mods.items():
+            if record.kind != MATERIAL or not record.is_added_art:
+                continue
+            for path in (self._mod_file(asset), self._added_base_file(asset)):
+                try:
+                    if path.stat().st_size < FULL_MATERIAL_BYTES:
+                        continue
+                    data = path.read_bytes()
+                    source = self._material_copied_from(data, record)
+                    if not source:
+                        continue
+                    shipped = self.archive.read(source)
+                    textures = dict(zip(
+                        (t for _, t in material.texture_parameters(shipped)),
+                        (t for _, t in material.texture_parameters(data))))
+                    path.write_bytes(appearance.own_material(
+                        shipped, source, asset, textures))
+                except (OSError, ValueError, struct.error):
+                    continue
+                healed += path == self._mod_file(asset)
+        return healed
+
+    def _material_copied_from(self, data: bytes, record: ModRecord) -> str:
+        """The shipped material a full copy was made of, or "".
+
+        Copying only renames, so the copy's one export is byte for byte the
+        original's. The player's donor is tried first; a recovered player has
+        none on record, and then every shipped player material is compared.
+        """
+        blob = upackage.read_package(data).export_blobs[0]
+        owner = self._mods.get(record.added.get("owner", ""))
+        donor = owner.added.get("donor", "") if owner is not None else ""
+        likely: list[str] = []
+        if donor in self.archive:
+            player = roster.parse_player(self.archive.read(donor), donor)
+            if player is not None:
+                likely = [appearance.asset_of(path)
+                          for path in appearance.donor_paths(player).values()]
+        folder = appearance.PLAYER_MODELS_DIR
+        others = (n for n in self.archive.names() if n.startswith(folder)
+                  and FULL_MATERIAL_BYTES < self.archive.size_of(n)
+                  and "mat" in n.rsplit("/", 1)[-1].lower())
+        for source in itertools.chain(likely, others):
+            if source not in self.archive:
+                continue
+            package = upackage.read_package(self.archive.read(source))
+            if len(package.exports) == 1 and package.export_blobs[0] == blob:
+                return source
+        return ""
+
     # ------------------------------------------------------------ own jersey
 
     def _cloth_textures(self, material_asset: str) -> dict[str, str]:
@@ -4736,6 +4807,7 @@ class ModManager:
                 raise ModManagerError(f"could not remove {target}: {exc}") from exc
             return None
 
+        self._heal_cloned_materials()       # a mod pack or restore point may be old
         files: dict[str, bytes] = {}
         for asset in self._mods:
             path = self._mod_file(asset)

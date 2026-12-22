@@ -26,7 +26,7 @@ be another material instance. `child_material` therefore builds a tiny instance
 (a few KB, the shape of the shipped `087_Isaiah_Thomas_Cloth_Green_D_Eye_Mat`)
 whose parent is the donor's own jersey material and which overrides only the
 textures. It shares every shader with the donor's kit and carries none itself.
-Whether the game accepts it is untested in game; see `ROUTES`.
+The game accepts it, in the menu and in a match (checked 2026-11-12).
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ from . import appearance, roster, upackage
 ROUTES = {
     "child": "a small material instance of his own whose parent is the donor's "
              "jersey material; overrides only the textures (no shader map is "
-             "copied). Clean, but not yet tried in game.",
+             "copied). Works in game.",
     "commentator": "repaint the courtside commentator's (EJ Johnson NPC) jersey "
                    "textures and wear his shipped material: no new material at "
                    "all, so it loads like any texture mod; one kit for home and "
@@ -145,13 +145,18 @@ def child_material(parent_data: bytes, parent_asset: str, dst_asset: str,
         raise JerseyError("the parent material's package is shared by other imports")
 
     package.set_export_blob(0, bytes(new_blob))
+    parent_number = appearance.export_number(
+        package, parent_asset.rsplit("/", 1)[-1].removesuffix(".uasset"))
     appearance._rename_self(package, parent_asset, dst_asset)
 
     parent_package = appearance.soft_path(parent_asset).split(".", 1)[0]
     parent_stem = parent_asset.rsplit("/", 1)[-1].removesuffix(".uasset")
     parent_import.class_name = package.fname("MaterialInstanceConstant")
-    parent_import.object_name = package.fname(parent_stem)
-    parent_outer.object_name = package.fname(parent_package)
+    tail = len(f"_{parent_number - 1}") if parent_number else 0
+    parent_import.object_name = (
+        package.add_name(parent_stem[:len(parent_stem) - tail]), parent_number)
+    parent_outer.object_name = (
+        package.add_name(parent_package[:len(parent_package) - tail]), parent_number)
 
     renames: dict[str, str] = {}
     for src, dst in texture_map.items():
@@ -161,7 +166,8 @@ def child_material(parent_data: bytes, parent_asset: str, dst_asset: str,
             dst.rsplit("/", 1)[-1].removesuffix(".uasset")
     for entry in package.names:
         replacement = renames.get(entry.text)
-        if replacement is not None and entry.text not in (parent_package, parent_stem):
+        if replacement is not None and entry.text not in (
+                parent_package[:len(parent_package) - tail], parent_stem[:len(parent_stem) - tail]):
             entry.text, entry.raw = replacement, None
     package._name_index.clear()
     return package.to_bytes()
