@@ -30,8 +30,8 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import (gamepath, pg2, pg2audio, pg2campaign, pg2config, pg2mesh, pg2pkg,
-               pg2roster, pg2save, pg2tex, pg2tips)
+from . import (crossmoves, gamepath, pg1look, pg2, pg2audio, pg2campaign, pg2config, pg2dress,
+               pg2look, pg2mesh, pg2pkg, pg2roster, pg2save, pg2tex, pg2tips, roster)
 from . import pg2gameplay as gp
 from .restorepoints import EditHistory, Profiles, RestorePoints
 
@@ -40,6 +40,9 @@ PACK_FORMAT = "nbapg2-pack"
 PACK_SUFFIX = ".pg2mod"
 KINDS = ("texture", "audio", "mesh")
 EXTENSIONS = (".uasset", ".uexp", ".ubulk")
+MOVE = "move"                       # files that belong to an imported move
+LOOK = "look"                       # files that belong to a player's imported look
+PG1_DEFAULT_DONOR = "Characters/Blueprints/Parameters/003_Anfernee_Hardaway"
 DICT_SECTIONS = ("sliders", "rules", "physics", "season", "season_teams", "tips", "ini")
 
 
@@ -118,6 +121,7 @@ class PG2Manager:
                                         lambda: None)
         self._base: dict = _read_json(self.data / "committed" / "base.json", {})
         self._textures: list | None = None
+        self._game_moves: crossmoves.Game | None = None
         self._merging = False
         self._load()
         self.history.capture("Opened")
@@ -139,6 +143,9 @@ class PG2Manager:
         self.xp: dict[str, int] = dict(state.get("xp", {}))
         self.roster = pg2roster.PG2Roster(self.archive, state.get("roster"))
         self.files: dict[str, dict] = _read_json(self.store / "files.json", {})
+        # {player: {"label", "slots" (blueprint property: asset), "paths", "recipe"}}
+        self.looks: dict[str, dict] = {a: dict(r) for a, r in state.get("looks", {}).items()}
+        self.moves = crossmoves.MoveSet(state.get("moves", ()))
 
     def _state(self) -> dict:
         """The value edits, empty sections left out: no edits is no file."""
@@ -146,6 +153,7 @@ class PG2Manager:
         cameras = {c: v for c, v in self.camera.items() if v}
         roster = {k: v for k, v in self.roster.state().items() if v}
         for key, value in (("camera", cameras), ("roster", roster), ("xp", self.xp),
+                           ("looks", self.looks), ("moves", self.moves.rows),
                            ("slider_options", self.slider_options if self.values["sliders"]
                             else {})):
             if value:
@@ -235,6 +243,11 @@ class PG2Manager:
                     for f in built if f.endswith(".uasset")}
 
         steps = [roster_step]
+        if self.looks:
+            steps += [lambda r: {a: pg2dress.wear(self.archive, r(a), row["slots"])
+                                 for a, row in self.looks.items()}, self._variants_step]
+        if self.moves:
+            steps.append(self._moves_step)
         if v["sliders"]:
             options = self.slider_options
             steps.append(lambda r: gp.build_assets(
@@ -347,10 +360,13 @@ class PG2Manager:
 
     def counts(self) -> dict[str, int]:
         """How many edits of each kind the store holds."""
-        out = Counter(row["kind"] for row in self.files.values())
+        out = Counter(row["kind"] for row in self.files.values() 
+                      if row["kind"] not in (LOOK, MOVE))
         state = self.roster.state()
         out.update({"player": len(state["players"]), "added player": len(state["added"]),
-                    "team name": len(state["teams"]), "XP edit": len(self.xp),
+                    "team name": len(state["teams"]), "imported look": len(self.looks),
+                    "imported move": len(self.moves.rows),
+                    "XP edit": len(self.xp),
                     "camera setting": sum(len(v) for v in self.camera.values())})
         names = {"sliders": "slider", "rules": "rule", "physics": "physics setting",
                  "season": "season setting", "season_teams": "season team",
@@ -382,7 +398,10 @@ class PG2Manager:
         """Drop every edit except added players. Staged, like any edit."""
         before = sum(self.counts().values())
         added = self.roster.added
-        for path in list(self.files):
+        for asset in [a for a in self.looks if a not in added]:
+            self._drop_look(asset)
+        self.moves.rows = []
+        for path in [p for p, row in self.files.items() if row["kind"] != LOOK]:
             self._drop_file(path)
         self.values = {k: {} for k in DICT_SECTIONS}
         self.camera = {c: {} for c in pg2config.CAMERAS}
@@ -529,7 +548,7 @@ class PG2Manager:
         return pg2mesh.load_mesh(self.archive, path)
 
     def restore_files(self, paths) -> int:
-        paths = [p for p in paths if p in self.files]
+        paths = [p for p in paths if p in self.files and self.files[p]["kind"] in KINDS]
         for path in paths:
             self._drop_file(path)
         if paths:
@@ -632,7 +651,138 @@ class PG2Manager:
             raise PG2ManagerError(f"{player.name} starts for {', '.join(used)} in Season. "
                                   "Pick another starter first.")
         self.roster.remove_added(asset)
+        self._drop_look(asset)
+        if self.moves.forget_player(asset):
+            self._drop_spare_moves()
         self._edited("Remove player")
+
+    # ------------------------------------------------------------- PG1 looks
+
+    def _drop_look(self, asset: str) -> bool:
+        row = self.looks.pop(asset, None)
+        for path in row["paths"] if row else ():
+            if path in self.files:
+                self._drop_file(path)
+        return row is not None
+
+    def _variants_step(self, read) -> dict[str, tuple[bytes, bytes]]:
+        """Alternate-team entries inherit most of their look from the main player.
+        Those of a player who wears an imported one get their own written in."""
+        out = {}
+        for p in self.roster.players():
+            main = self.looks.get(p.parent)
+            if main is None or not p.is_variant:
+                continue
+            kept = pg2look.Blueprint(self.archive, p.asset).inherited(main["slots"])
+            own = self.looks.get(p.asset, {}).get("slots", {})
+            kept = {k: str(v).rsplit("::", 1)[-1] for k, v in kept.items() if v and k not in own}
+            if kept:
+                out[p.asset] = pg2dress.wear(self.archive, tuple(read(p.asset)), kept)
+        return out
+
+    def take_off_look(self, asset: str) -> bool:
+        """Give a player their own look back."""
+        return self._drop_look(asset) and self._edited("Original look")
+
+    def put_on_look(self, asset: str, made: list, recipe: dict, label: str) -> None:
+        """Dress a player in converted packages (`pg2dress.Files`)."""
+        slots = {k: v for part in made for k, v in part.slots.items()}
+        files = {k: v for part in made for k, v in part.files.items()}
+        pg2dress.wear(self.archive, self.roster.read(asset), slots)            # refuse before storing
+        self._drop_look(asset)
+        for path, parts in files.items():
+            self._put_files(path, LOOK, parts, label)
+        self.looks[asset] = {"label": label, "slots": slots, "paths": sorted(files),
+                             "recipe": recipe}
+        self._edited(f"Look: {label}")
+
+    def wear_pg1_player(self, asset: str, read, parameters: str, card: bool = True,
+                        progress=None) -> None:
+        """Replace how a player looks with an NBA Playgrounds player.
+
+        `read` gives a PG1 package's bytes, `parameters` is the PG1 blueprint.
+        Name, team, ratings and moves stay as they are.
+        """
+        say = progress or (lambda text: None)
+        stem = asset.rsplit("/", 1)[-1] + "_PG1"
+        painter = pg1look.Painter(read)
+        try:
+            say("Painting their skin, clothes and shoes")
+            made = [pg2dress.convert(self.archive, painter, parameters,
+                                     f"{pg2dress.PLAYERS}{stem}/", stem)]
+            if card:
+                say("Making their card pictures")
+                made.append(pg2dress.write_cards(self.archive, painter, parameters, stem))
+        except (pg2look.LookError, pg2pkg.PackageError, KeyError) as exc:
+            raise PG2ManagerError(f"could not bring the player over: {exc}") from exc
+        say("Saving")
+        name = parameters.rsplit("/", 1)[-1].removesuffix(".uasset")
+        self.put_on_look(asset, made, {"game": "pg1", "player": parameters, "card": card},
+                         f"PG1 {name}")
+
+    def add_pg1_player(self, read, parameters: str, donor: str = "", team: str = "",
+                       index: int | None = None, stats: bool = True, progress=None) -> str:
+        """Add an NBA Playgrounds player as a new one who looks as in that game.
+
+        Name, team and ratings come from PG1; `donor` supplies the rest (price,
+        bloodlines, moves). Returns the new player's asset.
+        """
+        blueprint = pg1look.Blueprint(read, parameters)
+        full = str(blueprint.get("CharacterName") or "").strip()
+        first, last = roster.split_name(full)
+        if not team:
+            team = str(blueprint.get("Team") or "").rsplit("/", 1)[-1].removesuffix("_C")
+            team = team if self.roster.find_team(team) else ""
+        with self.grouped(f"Add {full}"):
+            asset = self.roster.add_player(donor or PG1_DEFAULT_DONOR, first, last,
+                                           str(blueprint.get("ShortCharacterName") or ""),
+                                           team, index)
+            if stats:
+                self.roster.edit(asset, pg2dress.ratings(blueprint))
+            self.wear_pg1_player(asset, read, parameters, progress=progress)
+        return asset
+
+    # ------------------------------------------------------------- PG1 moves
+
+    def game_moves(self) -> crossmoves.Game:
+        """This game's animations and move lists."""
+        if self._game_moves is None:
+            self._game_moves = crossmoves.Game(self.archive)
+        return self._game_moves
+
+    def _moves_step(self, read) -> dict[str, tuple[bytes, bytes]]:
+        changed = {*self.roster.added, *self.roster.edits, *self.looks,
+                   *(p.asset for p in self.roster.players() if p.parent in self.looks)}
+        return self.moves.build(self.game_moves(), lambda p: tuple(read(p)), changed)
+
+    def _drop_spare_moves(self) -> None:
+        used = self.moves.files()
+        for path in [p for p, r in self.files.items() if r["kind"] == MOVE and p not in used]:
+            self._drop_file(path)
+
+    def imported_moves(self) -> list[dict]:
+        return [dict(r) for r in self.moves.rows]
+
+    def import_move(self, source: crossmoves.Game, move: crossmoves.Move, players=(),
+                    share: float = 0.5, instead_of: crossmoves.Move | None = None) -> list[str]:
+        """Bring a PG1 move over, for chosen players or in place of a move everyone has.
+        Returns notes on what could not be carried."""
+        try:
+            made, notes = self.moves.add(self.game_moves(), source, move, list(players), share,
+                                         instead_of)
+        except (crossmoves.CrossError, pg2pkg.PackageError, KeyError) as exc:
+            raise PG2ManagerError(f"{move.name} could not be brought over: {exc}") from exc
+        for path, (uasset, uexp) in made.items():
+            self._put_files(path, MOVE, {".uasset": uasset, ".uexp": uexp}, f"PG1 {move.name}")
+        self._drop_spare_moves()
+        self._edited(f"Move: {move.name}")
+        return notes
+
+    def remove_move(self, row_id: str) -> bool:
+        if not self.moves.remove(row_id):
+            return False
+        self._drop_spare_moves()
+        return self._edited("Remove move")
 
     def experience(self) -> dict[str, int]:
         """{player uid: XP} for owned players, waiting edits included."""
@@ -699,10 +849,19 @@ class PG2Manager:
 
     def _merge(self, pack: dict, path) -> None:
         state = pack.get("state", {})
+        looks = state.get("looks", {})
+        worn = {p for row in looks.values() for p in row["paths"] if not self.archive.has(p)}
+        moved = crossmoves.MoveSet(state.get("moves", ()))
+        moving = moved.files()          # new, or in place of a montage the game ships
+        for asset in [a for a, row in self.looks.items() if worn & set(row["paths"])]:
+            self._drop_look(asset)              # the same look again, or a newer one
         with zipfile.ZipFile(path) as z:
             for asset, row in pack.get("files", {}).items():
-                # Only shipped assets, so a pack cannot name a path of its own.
-                if row["kind"] not in KINDS or not self.archive.has(asset) \
+                # Shipped assets, or the new files of a look the pack also holds.
+                known = asset in worn if row["kind"] == LOOK else \
+                    asset in moving if row["kind"] == MOVE else \
+                    row["kind"] in KINDS and self.archive.has(asset)
+                if not known or ".." in asset.split("/") \
                         or not set(row["exts"]) <= set(EXTENSIONS):
                     raise PG2ManagerError(f"the pack replaces something unknown: {asset}")
                 files = {e: z.read(f"files/{asset}{e}") for e in row["exts"]}
@@ -720,6 +879,21 @@ class PG2Manager:
             renamed[asset] = self.roster.add_player(**args)
         for asset, row in roster.get("players", {}).items():
             self.roster.edit(renamed.get(asset, asset), row.get("edits"), row.get("identity"))
+        for asset, row in looks.items():
+            asset = renamed.get(asset, asset)
+            if not all(p in self.files for p in row["paths"]):
+                raise PG2ManagerError(f"the pack is missing files of the look {row['label']}")
+            pg2dress.wear(self.archive, self.roster.read(asset), row["slots"])
+            self._drop_look(asset)
+            self.looks[asset] = dict(row)
+        for row in moved.rows:
+            if "players" in row:
+                row["players"] = [renamed.get(p, p) for p in row["players"]]
+            if not all(p in self.files for p in row["files"]):
+                raise PG2ManagerError(f"the pack is missing files of the move {row['label']}")
+            self.moves.remove(row["id"])
+            self.moves.rows.append(row)
+        self._drop_spare_moves()
         for team, row in roster.get("teams", {}).items():
             self.roster.rename_team(team, row.get("name", ""), row.get("short_name", ""))
 

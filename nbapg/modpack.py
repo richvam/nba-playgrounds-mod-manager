@@ -20,6 +20,10 @@ Manifest entries (`kind` decides the rest):
     campaign  edits
     rules     values
     camera    values
+    move      move (Dunk, ...), source, players + share | replaces
+
+A player or added entry may hold `look`: which PG2 player and clothes the look
+came from. Looks and moves are made again from the receiver's own PG2.
 
 Installing is ordinary edits through `ModManager`, so in the app it is staged
 like anything else: previewable, undoable, and not in the game until Save.
@@ -45,9 +49,11 @@ TEXTURE, MODEL, AUDIO = "texture", "model", "audio"
 PLAYER, ADDED, PG2 = "player", "added", "pg2"
 SLIDERS, CAMPAIGN, RULES, CAMERA = "sliders", "campaign", "rules", "camera"
 TEAM, TIPS, PHYSICS = "team", "tips", "physics"
+MOVE = "move"
 ORDER = (ADDED, PG2, TEAM, PLAYER, TEXTURE, MODEL, AUDIO, SLIDERS, CAMPAIGN, TIPS, RULES,
-         PHYSICS, CAMERA)
+         PHYSICS, CAMERA, MOVE)
 KIND_TITLES = {
+    MOVE: "PG2 move",
     "tips": "Loading tips",
     "physics": "Physics",
     TEXTURE: "Texture", MODEL: "Model", AUDIO: "Sound", PLAYER: "Player edit",
@@ -79,6 +85,10 @@ class Pack:
     entries: list[Entry] = field(default_factory=list)
     path: Path | None = None
     skipped: list[str] = field(default_factory=list)    # export notes
+
+
+def _look(record) -> dict:
+    return {"look": record.look["recipe"]} if record.look.get("recipe") else {}
 
 
 def _short(asset: str) -> str:
@@ -117,7 +127,8 @@ def collect(mm) -> tuple[Pack, dict[str, Path]]:
         recipe = {k: v for k, v in record.added.items() if k not in ("uid",)}
         art = []
         for a2, r2 in sorted(records.items()):
-            if owner(r2) == asset and r2.kind == M.TEXTURE and "pg2" not in recipe:
+            if owner(r2) == asset and r2.kind == M.TEXTURE and "pg2" not in recipe \
+                    and a2 not in record.look.get("files", ()):
                 name = source_of(r2, "textures")
                 if name:
                     art.append({"asset": a2, "file": name})
@@ -127,7 +138,7 @@ def collect(mm) -> tuple[Pack, dict[str, Path]]:
         pack.entries.append(Entry(f"{kind}:{asset}", kind, title, {
             "asset": asset, "recipe": recipe, "edits": record.edits,
             "identity": record.identity, "animations": record.animations,
-            "art": art}))
+            "art": art, **_look(record)}))
 
     for asset, record in sorted(records.items()):
         if record.is_added:
@@ -152,12 +163,18 @@ def collect(mm) -> tuple[Pack, dict[str, Path]]:
             pack.entries.append(Entry(f"team:{team}", TEAM, record.label, {
                 "asset": asset, "team": team, "name": record.identity.get("name", "")}))
         elif record.kind == M.ROSTER and (record.edits or record.identity
-                                          or record.animations):
+                                          or record.animations or record.look):
             pack.entries.append(Entry(f"player:{asset}", PLAYER,
                                       record.label or _short(asset), {
                                           "asset": asset, "edits": record.edits,
                                           "identity": record.identity,
-                                          "animations": record.animations}))
+                                          "animations": record.animations,
+                                          **_look(record)}))
+
+    for row in mm.imported_moves():
+        to = {k: row[k] for k in ("players", "share", "replaces") if k in row}
+        pack.entries.append(Entry(f"move:{row['id']}", MOVE, row["label"], {
+            "move": row["kind"], "source": row["source"], **to}))
 
     if mm._sliders:
         pack.entries.append(Entry("sliders", SLIDERS, mm.slider_preset or "Custom set", {
@@ -277,6 +294,12 @@ def preview(mm, pack: Pack) -> list[tuple[Entry, str, bool]]:
                              else "needs NBA Playgrounds 2 installed - skipped", pg2_ok))
             else:
                 rows.append((e, f"new player in slot {index:03d}", True))
+        elif e.kind == MOVE:
+            if pg2_ok is None:
+                from . import pg2
+                pg2_ok = pg2.detect_pg2_root() is not None
+            rows.append((e, "made from your NBA Playgrounds 2 install" if pg2_ok
+                         else "needs NBA Playgrounds 2 installed - skipped", pg2_ok))
         elif e.kind == SLIDERS:
             rows.append((e, "replaces your slider set" if mm._sliders else "new", True))
         elif e.kind == CAMPAIGN:
@@ -462,6 +485,18 @@ def install(mm, pack: Pack, entry_ids: list[str] | None = None,
     start = history.pos if history is not None else None
     tmp = Path(work_dir) if work_dir else Path(tempfile.mkdtemp(prefix="nbapg_pack_"))
     tmp.mkdir(parents=True, exist_ok=True)
+    opened: list = []
+
+    def two():
+        """The receiver's PG2, opened once and only when something needs it."""
+        if not opened:
+            from . import pg2
+            root = pg2.detect_pg2_root()
+            if root is None:
+                raise PackError("NBA Playgrounds 2 is not installed")
+            opened.append(pg2.PG2Archive(root))
+        return opened[0]
+
     with zipfile.ZipFile(pack.path) as z:
         def extract(ref: str) -> Path:
             target = tmp / Path(ref).name
@@ -486,8 +521,14 @@ def install(mm, pack: Pack, entry_ids: list[str] | None = None,
                 elif e.kind == PLAYER:
                     mm.edit_player(d["asset"], d.get("edits"), d.get("identity"),
                                    apply=False, animations=d.get("animations") or None)
+                    if d.get("look"):
+                        _wear(mm, d["asset"], d["look"], two())
                 elif e.kind == ADDED:
-                    _install_added(mm, d, extract)
+                    asset = _install_added(mm, d, extract)
+                    if d.get("look"):
+                        _wear(mm, asset, d["look"], two())
+                elif e.kind == MOVE:
+                    _install_move(mm, d, two())
                 elif e.kind == PG2:
                     _install_pg2(mm, d)
                 elif e.kind == SLIDERS:
@@ -506,6 +547,8 @@ def install(mm, pack: Pack, entry_ids: list[str] | None = None,
                 done.append(f"{KIND_TITLES[e.kind]}: {e.title}")
             except Exception as exc:          # one bad entry must not stop the rest
                 problems.append(f"{KIND_TITLES[e.kind]} {e.title}: {exc}")
+    for archive in opened:
+        archive.close()
     mm.rebuild_mod_pak()
     history = getattr(mm, "history", None)
     if history is not None and start is not None and history.pos > start:
@@ -518,7 +561,32 @@ _ADD_FIELDS = ("first_name", "last_name", "short_name", "team", "index", "rarity
                "own_art")
 
 
-def _install_added(mm, d: dict, extract) -> None:
+def _wear(mm, asset: str, recipe: dict, archive) -> None:
+    mm.wear_pg2_player(asset, archive, recipe.get("player", ""), bool(recipe.get("card")),
+                       apply=False, items=recipe.get("items", ()))
+
+
+def _install_move(mm, d: dict, archive) -> None:
+    from . import crossmoves
+    source = crossmoves.Game(archive)
+    move = next((m for m in source.moves() if (m.kind, m.key) == (d["move"], d["source"])), None)
+    if move is None:
+        raise PackError(f"{d['source']} is not in your NBA Playgrounds 2")
+    target = None
+    if d.get("replaces"):
+        target = next((m for m in mm.game_moves().moves()
+                       if (m.kind, m.key) == (d["move"], d["replaces"])), None)
+        if target is None:
+            raise PackError(f"{d['replaces']} is not in your game")
+    root = crossmoves.PG1_ROOT
+    here = [p for p in (f"{root}{x}.uasset" for x in d.get("players", ()))
+            if p in mm.archive or p in mm._mods]
+    if target is None and not here:
+        raise PackError("none of the players it was given to are here")
+    mm.import_move(source, move, here, float(d.get("share", 0.5)), target, apply=False)
+
+
+def _install_added(mm, d: dict, extract) -> str:
     recipe = d["recipe"]
     kwargs = {k: recipe[k] for k in _ADD_FIELDS if k in recipe}
     record = mm.add_player(recipe["donor"], kwargs.pop("first_name"),
@@ -528,6 +596,7 @@ def _install_added(mm, d: dict, extract) -> None:
                        animations=d.get("animations") or None)
     for art in d.get("art", []):
         mm.import_image(art["asset"], extract(art["file"]), apply=False)
+    return record.asset
 
 
 def _pg2_enabled() -> bool:

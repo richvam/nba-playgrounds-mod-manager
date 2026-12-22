@@ -43,6 +43,7 @@ from ui_modes import ModesPage
 from ui_home import HomeTab
 from ui_teams import TeamsTab
 from ui_models import ModelsTab
+from ui_import import ImportTab, ToPG1
 from ui_pg2 import PG2Tab
 from ui_pg2game import PG2View
 from ui_roster import RosterTab
@@ -255,6 +256,9 @@ class App(tk.Tk):
         self.campaign_tab = CampaignTab(self.notebook, self)
         self.notebook.add(self.campaign_tab, text="  Campaign  ")
 
+        self.import_tab = ImportTab(self.notebook, ToPG1(self))
+        self.notebook.add(self.import_tab, text="  Import from PG2  ")
+
         from nbapg import features
         self.pg2_tab = None
         if features.PG2_IMPORT:
@@ -456,6 +460,9 @@ class App(tk.Tk):
         elif tab == "Campaign":
             self.audio_tab._stop()
             self.campaign_tab.load()
+        elif tab == "Import from PG2":
+            self.audio_tab._stop()
+            self.import_tab.load()
         elif tab == "PG2 Import" and self.pg2_tab is not None:
             self.audio_tab._stop()
             self.pg2_tab.load()
@@ -475,6 +482,7 @@ class App(tk.Tk):
         """
         if self.manager is None:
             return
+        self.import_tab.invalidate()
         # Adding or removing a player changes who the campaign can field, so
         # its roster is re-read the next time that tab is opened.
         if self.notebook.tab(self.notebook.select(), "text").strip() != "Campaign":
@@ -527,6 +535,7 @@ class App(tk.Tk):
             self.models_tab.invalidate()
             self.sliders_tab.invalidate()
             self.campaign_tab.invalidate()
+            self.import_tab.invalidate()
             self._report_startup_repairs(manager)
             self._load_index()
             if self.notebook.tab(self.notebook.select(), "text").strip() == "Home":

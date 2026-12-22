@@ -75,7 +75,7 @@ class Camera:
     # ------------------------------------------------------------ movement
 
     def orbit(self, dyaw: float, dpitch: float) -> None:
-        self.yaw = (self.yaw + dyaw) % (2 * math.pi)
+        self.yaw = (self.yaw - dyaw) % (2 * math.pi)    # drag right, turn right
         self.pitch = min(self.MAX_PITCH, max(self.MIN_PITCH, self.pitch + dpitch))
 
     def zoom(self, factor: float) -> None:
@@ -105,9 +105,11 @@ class Camera:
         world_up = np.array([0.0, 0.0, 1.0])
         if abs(float(np.dot(forward, world_up))) > 0.999:
             world_up = np.array([0.0, 1.0, 0.0])
-        right = np.cross(forward, world_up)
+        # Unreal is left-handed; the other order shows everything mirrored,
+        # which is easy to miss until a jersey has a name on it.
+        right = np.cross(world_up, forward)
         right /= max(float(np.linalg.norm(right)), 1e-9)
-        up = np.cross(right, forward)
+        up = np.cross(forward, right)
         return eye, right, up, forward
 
     def frame(self, centre, radius: float) -> None:

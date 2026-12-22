@@ -26,8 +26,8 @@ from typing import Callable
 
 from PIL import Image, ImageDraw
 
-from . import (animations, appearance, audio, campaign, catalog, gameconfig, gamepath, material,
-               mesh, meshbuild,
+from . import (animations, appearance, audio, campaign, catalog, crossmoves, gameconfig,
+               gamepath, material, mesh, meshbuild,
                meshexport, meshimport, meshindex, render3d, roster, rosteradd,
                restorepoints, savegame, sliders, uasset, upackage, upak)
 from . import jersey as jersey_art
@@ -86,6 +86,9 @@ class ModRecord:
     added: dict = field(default_factory=dict)     # set when the player is new
     # roster mods: action ("Dunk", ...) -> the player asset its array came from
     animations: dict = field(default_factory=dict)
+    # roster mods: an imported look. "paths": slot -> soft path of the part worn,
+    # "recipe": where it came from, enough to make it again.
+    look: dict = field(default_factory=dict)
 
     @property
     def is_added(self) -> bool:
@@ -132,13 +135,15 @@ class ModRecord:
                 parts.append(f"{len(self.identity)} detail(s)")
             if self.animations:
                 parts.append(f"{len(self.animations)} animation set(s)")
+            if self.look:
+                parts.append(f"wears {self.look.get('label') or 'an imported look'}")
             return ", ".join(parts) or "no changes"
         return f"{self.pixel_format} {self.width}x{self.height}"
 
     @property
     def change_count(self) -> int:
         return (len(self.edits) + len(self.identity) + len(self.animations)
-                + (1 if self.is_added else 0))
+                + (1 if self.look else 0) + (1 if self.is_added else 0))
 
 
 # The idle second-player team grid: a flat picture of team tiles 01-10.
@@ -208,11 +213,19 @@ class ModManagerError(RuntimeError):
     pass
 
 
+class MissingAsset(ModManagerError, KeyError):
+    """An asset the paks do not have. A KeyError too, as an archive raises."""
+    __str__ = Exception.__str__
+
+
 
 
 def _pg2_chest(details: dict) -> str:
     """The home jersey material path a PG2 Parameters blueprint names."""
-    value = details.get("DefaultOutfitChestMaterial")
+    return _pg2_chest_path(details.get("DefaultOutfitChestMaterial"))
+
+
+def _pg2_chest_path(value) -> str:
     return str(value.get("HomeMaterialInstanceAP", "")) if isinstance(value, dict) else ""
 
 
@@ -284,6 +297,9 @@ class ModManager:
         self._sliders: dict[str, float] = {}
         self._campaign: dict[str, dict] = {}
         self._tips: dict[int, str] = {}
+        self._moves = crossmoves.MoveSet()
+        self._game_moves: crossmoves.Game | None = None
+        self._family: dict[str, list[str]] | None = None
         self._slider_preset = ""
         self._slider_tournaments = False
         self._slider_presets: dict[str, dict[str, float]] | None = None
@@ -313,6 +329,7 @@ class ModManager:
         self._load_slider_state()
         self._load_campaign_state()
         self._load_tips_state()
+        self._load_moves()
         self._reconcile()
         self.restore_points = restorepoints.RestorePoints(
             self.data_dir / "restore_points", self.data_dir / "mods",
@@ -628,7 +645,7 @@ class ModManager:
             # the last Save and the store is ahead of it on purpose, so neither
             # rebuild it nor treat it as an orphan. The Save bar already says so.
             pass
-        elif self._mods:
+        elif self._mods or self._moves:
             ok, why = self.verify_mod_pak()
             if not ok:
                 # Everything in the store was saved, so this is a repair and
@@ -1041,7 +1058,7 @@ class ModManager:
         if base is not None:
             return base
         if asset not in self.archive:
-            raise ModManagerError(f"{asset} is not in the game paks")
+            raise MissingAsset(f"{asset} is not in the game paks")
         return self.archive.read(asset)
 
     def _added_base_file(self, asset: str) -> Path:
@@ -1488,8 +1505,8 @@ class ModManager:
 
     def edit_player(self, asset: str, edits: dict[str, float] | None = None,
                     identity: dict | None = None, label: str = "",
-                    apply: bool = True, animations: dict | None = None
-                    ) -> ModRecord | None:
+                    apply: bool = True, animations: dict | None = None,
+                    look: dict | None = None) -> ModRecord | None:
         """Write attribute and identity changes into a player's blueprint.
 
         Numbers are patched over their existing 4-byte payloads; names, trivia
@@ -1499,6 +1516,7 @@ class ModManager:
         animation sets; None keeps whatever he has. On a shipped player they
         are re-copied over every rebuild, since the rebuild starts from the
         shipped file. An added player's sets live in his baseline instead.
+        `look` (an imported appearance, `ModRecord.look`) works the same way.
         """
         edits = edits or {}
         identity = identity or {}
@@ -1534,14 +1552,18 @@ class ModManager:
         existing = self._mods.get(asset)
         if animations is None:
             animations = dict(existing.animations) if existing is not None else {}
-        regraft = {} if (existing is not None and existing.is_added) else animations
-        if not changed and not changed_identity and not regraft:
+        if look is None:
+            look = dict(existing.look) if existing is not None else {}
+        added = existing is not None and existing.is_added
+        regraft = {} if added else animations
+        redress = {} if added else look.get("paths", {})
+        if not changed and not changed_identity and not regraft and not redress:
             if existing is not None and existing.is_added:
                 # An added player with no edits left still has to ship, so put
                 # the clone back instead of deleting the player outright.
                 self._mod_file(asset).write_bytes(original)
                 existing.edits, existing.identity = {}, {}
-                existing.animations = animations
+                existing.animations, existing.look = animations, look
                 self._save_state()
                 self._invalidate_roster(asset)
                 if apply:
@@ -1576,6 +1598,8 @@ class ModManager:
         built = editor.to_bytes()
         if regraft:
             built = self._graft_animations(built, asset, regraft)
+        if redress:
+            built = self._dress(built, asset, redress)
         self._mod_file(asset).write_bytes(built)
 
         record = ModRecord(
@@ -1588,6 +1612,7 @@ class ModManager:
             label=label or asset.rsplit("/", 1)[-1].removesuffix(".uasset"),
             added=dict(existing.added) if existing is not None else {},
             animations=dict(animations),
+            look=dict(look),
         )
         self._mods[asset] = record
         self._save_state()
@@ -1595,6 +1620,187 @@ class ModManager:
         if apply:
             self.rebuild_mod_pak()
         return record
+
+    # -------------------------------------------------- imported looks
+
+    def _dress(self, data: bytes, asset: str, slots: dict[str, str]) -> bytes:
+        from . import animations as anim, crosslook
+        try:
+            return crosslook.wear(data, asset, slots, self.archive.read(PG2_DEFAULT_DONOR),
+                                  self._default_property_order())
+        except (crosslook.LookError, anim.AnimationError, roster.RosterEditError) as exc:
+            raise ModManagerError(f"the look could not be put on: {exc}") from exc
+
+    def imported_looks(self) -> dict[str, dict]:
+        """{player asset: the look they wear from the other game}."""
+        return {a: r.look for a, r in self._mods.items() if r.look}
+
+    def undressed(self, asset: str) -> bytes:
+        """`read_effective`, but a player comes without an imported look."""
+        data, record = self.read_effective(asset), self._mods.get(asset)
+        if record is None or not record.look:
+            return data
+        return self._dress(data, asset, record.look.get("before", {}))
+
+    def _variants(self) -> dict[str, list[str]]:
+        """{main player: their alternate-team entries}, for players with imported looks."""
+        looks = self.imported_looks()
+        if not looks:
+            return {}
+        if self._family is None:
+            self._family = {}
+            for asset in self.archive.names():
+                if roster.is_player_asset(asset):
+                    entry = roster.describe_player(self.archive.read(asset), asset)
+                    if entry is not None and entry.is_variant:
+                        self._family.setdefault(entry.parent, []).append(asset)
+        return {a: self._family[a] for a in looks if a in self._family}
+
+    def _built_variants(self, files: dict[str, bytes]) -> dict[str, bytes]:
+        """Alternate-team entries that keep their own look while the main player,
+        from whom they inherit most of it, wears an imported one."""
+        from . import pg1look
+        out = {}
+        for main, variants in self._variants().items():
+            for asset in variants:
+                kept = pg1look.Blueprint(self.undressed, asset).inherited(
+                    self._mods[main].look["paths"])
+                worn = self._mods[asset].look if asset in self._mods else {}
+                kept = {k: v for k, v in kept.items() if v and k not in worn.get("paths", {})}
+                if kept:
+                    data = files.get(asset) or self.archive.read(asset)
+                    out[asset] = self._dress(data, asset, kept)
+        return out
+
+    def take_off_look(self, asset: str, apply: bool = True) -> None:
+        """Put a player back in the parts he had before a look was imported."""
+        record = self._mods.get(asset)
+        if record is None or not record.look:
+            return
+        for owned in record.look.get("files", []):
+            self.restore(owned, apply=False, _cascade=True)
+        before = record.look.get("before", {})
+        if record.is_added:
+            for path, data in ((self._added_base_file(asset), self.read_original(asset)),
+                               (self._mod_file(asset), self.read_effective(asset))):
+                path.write_bytes(self._dress(data, asset, before))
+            record.look = {}
+            self._save_state()
+            self._invalidate_roster(asset)
+        else:
+            self.edit_player(asset, dict(record.edits), dict(record.identity),
+                             label=record.label, apply=False, look={})
+        self._mesh_cache = None
+        if apply:
+            self.rebuild_mod_pak()
+
+    def put_on_look(self, asset: str, files: dict[str, bytes], kinds: dict[str, str],
+                    slots: dict[str, str], recipe: dict, label: str,
+                    apply: bool = True) -> ModRecord:
+        """Give a player parts of his own: new packages, and the slots naming them.
+
+        `files` are new packages by asset, `kinds` what each is ("texture",
+        "material" or a mesh), `slots` slot -> soft path (`crosslook.paths`).
+        An earlier imported look is taken off first.
+        """
+        self.take_off_look(asset, apply=False)
+        for path in files:
+            if path in self._mods or path in self.archive:
+                raise ModManagerError(f"{path} already exists")
+        player = roster.parse_player(self.read_effective(asset), asset)
+        if player is None:
+            raise ModManagerError(f"{asset} is not a player parameters blueprint")
+        editor = roster.PlayerEditor(self.read_effective(asset), asset)
+        before = {slot: (editor.struct_asset_path(*slot.split(".")) if "." in slot
+                         else player.get(slot) or "") for slot in slots}
+        for path, data in files.items():
+            kind = {"texture": TEXTURE, "material": MATERIAL}.get(kinds.get(path, ""), MESH)
+            record = ModRecord(asset=path, applied_at=time.time(), kind=kind,
+                               label=f"{label}: {path.rsplit('_', 1)[-1].removesuffix('.uasset')}",
+                               added={"owner": asset, "part": "Imported look"})
+            if kind == TEXTURE:
+                texture = uasset.parse_texture(data)
+                record.pixel_format, record.width, record.height = (
+                    texture.pixel_format, texture.mips[0].width, texture.mips[0].height)
+            elif kind == MESH:
+                parsed = mesh.parse_mesh(data, path)
+                record.pixel_format, record.width, record.height = (
+                    parsed.kind, parsed.vertex_count, parsed.triangle_count)
+            self._added_base_file(path).write_bytes(data)
+            self._mod_file(path).write_bytes(data)
+            self._mods[path] = record
+        look = {"label": label, "paths": dict(slots), "files": sorted(files),
+                "before": {k: v for k, v in before.items() if v}, "recipe": recipe}
+        existing = self._mods.get(asset)
+        if existing is not None and existing.is_added:
+            for path, data in ((self._added_base_file(asset), self.read_original(asset)),
+                               (self._mod_file(asset), self.read_effective(asset))):
+                path.write_bytes(self._dress(data, asset, slots))
+            existing.look = look
+            self._save_state()
+            self._invalidate_roster(asset)
+        else:
+            self.edit_player(asset, dict(existing.edits) if existing else {},
+                             dict(existing.identity) if existing else {},
+                             label=existing.label if existing else "", apply=False, look=look)
+        self._mesh_cache = None
+        if apply:
+            self.rebuild_mod_pak()
+        return self._mods[asset]
+
+    def wear_pg2_player(self, asset: str, archive, parameters: str = "", card: bool = True,
+                        apply: bool = True, progress=None, items=()) -> ModRecord:
+        """Replace how a player looks with a PG2 player: head, body and clothes.
+
+        `parameters` is the PG2 player's blueprint. `card` also brings his card
+        pictures. Names, team, ratings and moves stay as they are.
+        `items` are PG2 clothes (asset paths) to put on; with no `parameters` the
+        player only changes clothes, over the PG2 look worn now if there is one.
+        """
+        from . import crosslook, pg1look, pg2closet, pg2look
+        say = progress or (lambda text: None)
+        stem = asset.rsplit("/", 1)[-1].removesuffix(".uasset")
+        folder, name = f"{appearance.PLAYER_MODELS_DIR}{stem}/", f"{stem}_PG2"
+        record = self._mods.get(asset)
+        worn = record.look.get("recipe", {}) if record is not None else {}
+        if not parameters and worn.get("player"):
+            parameters, card = worn["player"], bool(worn.get("card"))
+        try:
+            chosen = [pg2look.read_item(archive, i) for i in items]
+            if parameters:
+                say("Reading the NBA Playgrounds 2 player")
+                look = pg2look.player_look(archive, parameters)
+                away = pg2look.player_look(archive, parameters, away=True)
+            elif chosen:
+                say("Reading the player")
+                look = pg1look.player_look(self.undressed, asset)
+                away = pg1look.player_look(self.undressed, asset, away=True)
+            else:
+                raise crosslook.LookError("nothing was chosen")
+            say("Painting their skin, clothes and shoes")
+            if chosen:
+                made = pg2closet.convert(self.read_effective, archive, look, away, folder,
+                                         name, chosen, own_head=not parameters)
+            else:
+                made = crosslook.convert(self.archive.read, pg2look.Painter(archive), look,
+                                         folder, name, away)
+            files, kinds, slots = made.files, made.kinds, crosslook.paths(made)
+            if card and parameters:
+                say("Making the card pictures")
+                cards, card_paths = crosslook.write_cards(
+                    self.archive.read,
+                    crosslook.card_pictures(pg2look.Painter(archive), parameters), name)
+                files.update(cards)
+                kinds.update(dict.fromkeys(cards, "texture"))
+                slots.update({k: appearance.soft_path(v) for k, v in card_paths.items()})
+        except (crosslook.LookError, KeyError, ValueError) as exc:
+            raise ModManagerError(f"could not bring the look over: {exc}") from exc
+        say("Saving")
+        label = " + ".join(([f"PG2 {look.name}"] if parameters else [])
+                           + [f"PG2 {pg2look.item_name(i)}" for i in chosen])
+        return self.put_on_look(asset, files, kinds, slots,
+                                {"game": "pg2", "player": parameters, "items": list(items),
+                                 "card": card}, label, apply=apply)
 
     # -------------------------------------------------- animation sets
 
@@ -1708,6 +1914,97 @@ class ModManager:
                                 dict(existing.identity) if existing is not None else {},
                                 label=existing.label if existing is not None else "",
                                 apply=apply, animations=sets)
+
+    # ------------------------------------------------ moves from PG2
+
+    @property
+    def _moves_path(self) -> Path:
+        return self.data_dir / "mods" / "moves.json"
+
+    def _move_file(self, path: str) -> Path:
+        return self.data_dir / "mods" / "moves" / f"{path}.uasset"
+
+    @staticmethod
+    def _content_path(asset: str) -> str:
+        return asset.removeprefix(crossmoves.PG1_ROOT).removesuffix(".uasset")
+
+    def _load_moves(self) -> None:
+        try:
+            rows = json.loads(self._moves_path.read_text(encoding="utf-8"))["moves"]
+            rows = [r for r in rows if all(self._move_file(f).is_file() for f in r["files"])]
+        except (OSError, ValueError, KeyError, TypeError):
+            rows = []
+        self._moves = crossmoves.MoveSet(rows)
+
+    def _save_moves(self) -> None:
+        folder = self.data_dir / "mods" / "moves"
+        used = {self._move_file(f) for f in self._moves.files()}
+        for path in folder.rglob("*.uasset") if folder.is_dir() else ():
+            if path not in used:
+                path.unlink(missing_ok=True)
+        if not self._moves:
+            self._moves_path.unlink(missing_ok=True)
+            return
+        tmp = self._moves_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"moves": self._moves.rows}, indent=1), encoding="utf-8")
+        os.replace(tmp, self._moves_path)
+
+    def game_moves(self) -> crossmoves.Game:
+        """This game's animations and move lists."""
+        if self._game_moves is None:
+            self._game_moves = crossmoves.Game(self.archive)
+        return self._game_moves
+
+    def _built_moves(self, files: dict[str, bytes]) -> dict[str, bytes]:
+        """What imported moves add to the pak whose other files are `files`."""
+        if not self._moves:
+            return {}
+        root = crossmoves.PG1_ROOT
+
+        def read(path: str) -> bytes:
+            asset = f"{root}{path}.uasset"
+            return files.get(asset) or self.archive.read(asset)
+
+        changed = [self._content_path(a) for a in files if roster.is_player_asset(a)]
+        try:
+            built = self._moves.build(self.game_moves(), read, changed)
+        except (crossmoves.CrossError, upackage.PackageError, KeyError) as exc:
+            raise ModManagerError(f"the imported moves could not be built: {exc}") from exc
+        built.update({p: self._move_file(p).read_bytes() for p in self._moves.files()})
+        return {f"{root}{p}.uasset": data for p, data in built.items()}
+
+    def imported_moves(self) -> list[dict]:
+        return [dict(r) for r in self._moves.rows]
+
+    def import_move(self, source: crossmoves.Game, move: crossmoves.Move, players=(),
+                    share: float = 0.5, instead_of: crossmoves.Move | None = None,
+                    apply: bool = True) -> list[str]:
+        """Bring a PG2 move over, for chosen players or in place of a move everyone has.
+
+        `players` are player assets. Returns notes on what could not be carried.
+        """
+        try:
+            made, notes = self._moves.add(self.game_moves(), source, move,
+                                          [self._content_path(p) for p in players], share,
+                                          instead_of)
+        except (crossmoves.CrossError, upackage.PackageError, KeyError) as exc:
+            raise ModManagerError(f"{move.name} could not be brought over: {exc}") from exc
+        for path, data in made.items():
+            target = self._move_file(path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+        self._save_moves()
+        if apply:
+            self.rebuild_mod_pak()
+        return notes
+
+    def remove_move(self, row_id: str, apply: bool = True) -> bool:
+        if not self._moves.remove(row_id):
+            return False
+        self._save_moves()
+        if apply:
+            self.rebuild_mod_pak()
+        return True
 
     # ------------------------------------------------------- adding players
 
@@ -2365,6 +2662,46 @@ class ModManager:
             same = next((o for o in fits if o.family == outfit_part.family), None)
             outfit = same.asset if same is not None else outfit
         return {"player": p.name, "asset": p.asset, "outfit": outfit, "models": models}
+
+    def add_pg2_player(self, archive, parameters: str, donor_asset: str = "",
+                       index: int | None = None, team: str | None = None,
+                       stats: bool = True, apply: bool = True, progress=None,
+                       items=()) -> ModRecord:
+        """Add a PG2 player as a new one who looks as he does in PG2.
+
+        `parameters` is his PG2 blueprint. His name, team and ratings come from
+        it too; `donor_asset` supplies what PG2 has no equal of (tendencies,
+        unlock rules, moves).
+        """
+        from . import pg2, pg2look
+
+        details = pg2look.Blueprint(archive, parameters)
+        first, last = roster.split_name(str(details.get("CharacterName") or
+                                            pg2.pretty_name(parameters.rsplit("/", 1)[-1])).strip())
+        if team is None:
+            team = str(details.get("Team") or "").rsplit("/", 1)[-1].removesuffix("_C")
+            if team not in self.teams():        # no team, but perhaps a team's kit
+                kit = _pg2_kit(_pg2_chest_path(details.get("DefaultOutfitChestMaterial")))
+                team = KIT_TEAMS.get(kit.split("_")[0], "")
+            team = team if team in self.teams() else ""
+        record = self.add_player(donor_asset or PG2_DEFAULT_DONOR, first, last,
+                                 short_name=str(details.get("ShortCharacterName") or ""),
+                                 team=team, index=index, apply=False)
+        asset = record.asset
+        try:
+            if stats:
+                stored = roster.parse_player(self.read_effective(asset), asset)
+                edits = {k: v for k, v in pg2.pg1_stat_edits(details).items()
+                         if k in stored.by_name and stored.by_name[k].editable}
+                self.edit_player(asset, edits=edits, apply=False)
+            self.wear_pg2_player(asset, archive, parameters, apply=False,
+                                 progress=progress, items=items)
+        except Exception:
+            self.restore(asset, apply=False)        # never leave him half made
+            raise
+        if apply:
+            self.rebuild_mod_pak()
+        return self._mods[asset]
 
     def import_pg2_player(self, archive, pg2_player, donor_asset: str = "",
                           head_asset: str = "", port_textures: bool = True,
@@ -4737,7 +5074,7 @@ class ModManager:
                 self.rebuild_mod_pak()
             return True
 
-        companions = self.added_companions(asset) if record.is_added_player else []
+        companions = self.added_companions(asset) if record.kind == ROSTER else []
         for companion in companions:
             self.restore(companion, apply=False, _cascade=True)
 
@@ -4760,6 +5097,8 @@ class ModManager:
             # The player no longer exists, so it must leave the roster array as
             # well - otherwise the game loads a reference to a missing package.
             self._sync_roster_list()
+            if self._moves.forget_player(self._content_path(asset)):
+                self._save_moves()
         self._save_state()
         if record.kind in (ROSTER, ROSTER_LIST):
             self._invalidate_roster(asset)
@@ -4773,6 +5112,8 @@ class ModManager:
         count = len(self._mods)
         for asset in list(self._mods):
             self.restore(asset, apply=False)
+        self._moves.rows = []
+        self._save_moves()
         self._sliders = {}
         self._slider_preset = ""
         self._slider_tournaments = False
@@ -4800,7 +5141,7 @@ class ModManager:
     def _write_mod_pak(self) -> Path | None:
         """Write the override pak, or remove it when no mods are active."""
         target = self.mod_pak_path
-        if not self._mods:
+        if not self._mods and not self._moves:
             try:
                 target.unlink(missing_ok=True)
             except OSError as exc:
@@ -4813,6 +5154,8 @@ class ModManager:
             path = self._mod_file(asset)
             if path.is_file():
                 files[asset] = path.read_bytes()
+        files.update(self._built_variants(files))
+        files.update(self._built_moves(files))
         if not files:
             try:
                 target.unlink(missing_ok=True)
@@ -4837,6 +5180,8 @@ class ModManager:
         counts: dict[str, int] = {}
         for record in self._mods.values():
             counts[record.kind] = counts.get(record.kind, 0) + 1
+        if self._moves:
+            counts["moves"] = len(self._moves.rows)
         return counts
 
     def overview(self) -> dict:
@@ -4871,11 +5216,18 @@ class ModManager:
         on the Roster tab instead. The save file itself is left alone.
         """
         keep = {a for a, r in self._mods.items() if r.is_added}
+        # A shipped player's imported look goes with his other changes.
+        worn = {a for a in keep if self.companion_owner(a) in self._mods
+                and not self._mods[self.companion_owner(a)].is_added}
+        keep -= worn
         removed = 0
-        for asset in [a for a in self._mods if a not in keep
+        for asset in [a for a in self._mods if a not in keep and a not in worn
                       and a != DEFAULT_CONTENT_ASSET]:
             self.restore(asset, apply=False)
             removed += 1
+        removed += len(self._moves.rows)
+        self._moves.rows = []
+        self._save_moves()
         self._sliders = {}
         self._slider_preset = ""
         self._slider_tournaments = False
@@ -4893,7 +5245,7 @@ class ModManager:
     def verify_mod_pak(self) -> tuple[bool, str]:
         """Check the installed override pak matches the current mod set."""
         target = self.mod_pak_path
-        if not self._mods:
+        if not self._mods and not self._moves:
             if target.exists():
                 return False, "Mod pak is present but no mods are active."
             return True, "No mods active; no mod pak installed."
@@ -4903,8 +5255,11 @@ class ModManager:
             _, entries = upak.read_index(str(target))
         except Exception as exc:
             return False, f"Mod pak is unreadable: {exc}"
-        missing = set(self._mods) - set(entries)
-        extra = set(entries) - set(self._mods)
+        wanted = set(self._mods) | {f"{crossmoves.PG1_ROOT}{p}.uasset" for p in
+                                    self._moves.files() | self._moves.blueprints()}
+        wanted |= {v for variants in self._variants().values() for v in variants}
+        missing = wanted - set(entries)
+        extra = set(entries) - wanted
         if missing or extra:
             return False, f"Mod pak is out of date ({len(missing)} missing, {len(extra)} stale)."
         return True, f"{len(entries)} mod(s) installed in {target.name}."

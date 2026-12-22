@@ -18,6 +18,7 @@ from nbapg import (audio, meshimport, pg2, pg2campaign, pg2config, pg2manager, p
                    pg2roster, pg2save, pg2server)
 from nbapg import pg2gameplay as gp
 from ui_audio import AudioTab
+from ui_import import ImportTab, ToPG2
 from ui_models import ModelsTab
 from ui_values import CHANGED, QUIET, Item, ValuesPage, ValuesPanel
 
@@ -72,9 +73,11 @@ class PG2View(ttk.Frame):
             "PG2 has no tournament list to edit; its campaign is Season mode. A season you "
             "have already started may keep its old settings. Each team's strength and "
             "gift players are on the Teams tab.")
+        self.imports = ImportTab(self.notebook, ToPG2(self))
         self.pages = {"Home": self.home, "Textures": self.textures, "Audio": self.audio,
                       "Models": self.models, "Roster": self.roster, "Teams": self.teams,
-                      "Gameplay": self.gameplay, "Season": self.season}
+                      "Gameplay": self.gameplay, "Season": self.season,
+                      "Import from PG1": self.imports}
         for text, page in self.pages.items():
             self.notebook.add(page, text=f"  {text}  ")
         self.value_pages = [self.sliders, *self.cameras, self.rules, self.physics,
@@ -125,7 +128,8 @@ class PG2View(ttk.Frame):
 
     def reload(self) -> None:
         """Show the store again after undo, a pack, a profile or a restore."""
-        for page in (*self.value_pages, self.roster, self.teams, self.textures):
+        for page in (*self.value_pages, self.roster, self.teams, self.textures,
+                     self.imports):
             page.invalidate()
         for tab in (self.audio, self.models):
             if tab.loaded:

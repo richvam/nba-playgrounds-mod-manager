@@ -252,8 +252,9 @@ travel as the PNG, model or WAV you imported; everything else travels as a
 recipe the other PC rebuilds from its own copy of the game - player edits,
 signature animations, added players (donor, name, team, slot and stats),
 CPU sliders, campaign edits, rules and camera. An added player is skipped if
-his slot is taken on the other PC. A PG2-imported player is rebuilt from the
-other PC's own NBA Playgrounds 2 install, and skipped where there is none.
+his slot is taken on the other PC. Players, clothes and moves from PG2 are
+rebuilt from the other PC's own NBA Playgrounds 2 install, and skipped where
+there is none. PG2's packs (`.pg2mod`) do carry what was imported from PG1.
 Sounds applied before this version did not keep their WAV, so they cannot be
 exported; re-import them once to include them.
 
@@ -273,39 +274,13 @@ has already played, because the game crashes at the title screen when a
 played player is missing. Profiles live in
 `%LOCALAPPDATA%\NBAPlaygroundsModManager\profiles`, with each file stored once.
 
-### Batch PG2 import
-
-> **Switched off for now (2026-11-14).** PG2 import is hidden while the
-> imports are curated: kits, numbers, skin tone and card art still come out
-> wrong for some players. The code is kept; set `PG2_IMPORT = True` in
-> `nbapg/features.py` to bring the tab back. Players you already imported stay
-> installed, and mod packs skip PG2 players until it returns.
-
-
-On the **PG2 Import** tab, Ctrl- or Shift-click several players and press
-**Import all selected...** to bring them in one run: each gets the PG1 head
-closest to his skin tone, his own PG2 head and face when PG2 ships one (name
-and stats only when it does not), his PG2 stats, and the usual kit - the same
-defaults as a single import - and the pak is built once at the end. Each adds
-roughly 15 MB to the mod pak.
-
-**Jersey numbers.** PG2 stores no number in a player's data, only in his
-shirt artwork, so `nbapg/pg2_numbers.py` lists the number each PG2-only player
-wore for the team PG2 dresses him in (125 of 128; the three influencer players
-are left out). Both imports use it: the batch fills it in automatically, and
-the single import pre-fills its number box. The number is painted onto the
-borrowed team-mate kit; kits whose numbers cannot be read reliably (some older
-templates, such as the early-80s 76ers) are skipped in favour of one that
-re-letters cleanly, so a player can end up in a newer-style kit of his team.
-Kits are only borrowed from players you have not edited. Checked in game
-(2026-11-13): Kevin Garnett in Minnesota #21, Moses Malone in Phila #2.
+### Unlocking new players
 
 New players start locked. To unlock them, start the game and press **Q (Check
 Add-ons)** on the main menu: the game adds every new player to your save
 itself ("Additional content has been refreshed"). Checked in game
-(2026-11-13): after that, PG2 Moses Malone was in the 76ers list, could be
-picked, and played an Exhibition match with his own PG2 head and ratings
-(his card picture is still the donor's - see B4).
+(2026-11-13): after that, an added Moses Malone was in the 76ers list, could be
+picked, and played an Exhibition match.
 
 **Unlock all players is switched off.** In the same test, a save with players
 unlocked by this app opened on the game's licence screen, as if it could not be
@@ -455,36 +430,60 @@ Simulation. **Save mode file...** writes the selected mode to a `.pgmode` file
 the sliders or camera as they are. Game time and target score are picked in
 the game's own Match Options.
 
-### PG2 Import
+### Players, clothes and moves from the other game
 
-> **Switched off for now (2026-11-14).** PG2 import is hidden while the
-> imports are curated: kits, numbers, skin tone and card art still come out
-> wrong for some players. The code is kept; set `PG2_IMPORT = True` in
-> `nbapg/features.py` to bring the tab back. Players you already imported stay
-> installed, and mod packs skip PG2 players until it returns.
+> **Requires both games installed on the same PC.** Everything is read from your
+> own copies; neither game's shipped files are changed.
 
+**Import from PG2** (on the PG1 side) and **Import from PG1** (on the PG2 side)
+bring things across so that they look as they do in the game they come from.
+Every import is staged, undone, packed and restored like any other edit.
 
-> **Requires your own copy of NBA Playgrounds 2** (Steam), installed on the same
-> PC. The mod manager ships no PG2 content: everything is read from your PG2
-> install at import time, and that install is only ever read, never changed.
-> Without PG2 the tab stays empty; the rest of the app works as normal. If PG2
-> isn't found automatically, point the tab at its folder.
+**Players.** Pick one, or several, and choose each time:
 
-The **PG2 Import** tab lists PG2's players (130-odd are not in PG1: Michael
-Jordan, Kareem, Doncic, Zion...) and adds one to the PG1 roster as a new player:
+- *Add as a new player*, with their name, team and ratings, or
+- *Replace how someone looks*. They keep their name, ratings and moves.
+  **Give their own look back** undoes it.
 
-- **Name, ratings and stats**: PG2's 0-100 card values become PG1's 0-10 card
-  and 0-100 gameplay ratings, plus height, weight, season stats and build.
-- **His own head**: PG2's actual head geometry, written into a head file of his
-  own. The tab suggests the PG1 head with the closest skin tone as the base.
-- **His own face and skin**: PG2's face is baked into textures and a material
-  that belong only to him, so no other player is changed.
-- **His own jersey**: the kit of a PG1 player on his PG2 team, re-lettered with
-  his name and any number you choose (e.g. JORDAN 23), again on his own material.
-- **Signature animations** (optional): borrow any star's dunk or jump-shot set.
+Head, face, body, skin, uniform, shoes and card pictures come over. Pictures of
+the front, back and face are drawn before you commit. All 351 PG1 players can go
+to PG2, and every PG2 player to PG1 except one, HipHopGamer, whose head PG2 does
+not ship.
 
-Michael Jordan imported this way (head, face, Bulls #23 jersey) has been played
-in matches. Card art is not ported; the new player shows the donor's card.
+**Clothes** (PG2 to PG1). PG2's 496 shirts, jackets, trousers, shorts, shoes and
+outfits - with the hats, glasses, bags and full heads that belong to an outfit -
+go on any PG1 player. What a piece does not cover stays on.
+
+**Moves.** Dunks, alley-oops, jump shots, layups, passes, dribbles, rebounds and
+blocks, shown as a moving stick figure. Choose each time:
+
+- *Give it to the players picked here*, with how often it shows: now and then,
+  often or nearly always (about 25, 50 or 90 percent of the times it could), or
+- *Everyone does it, in place of another move*.
+
+The motion itself is copied, not re-made, so a move plays exactly as it did in
+its own game. It still only shows where that game allows it: Rick Barry's
+underhand shot, for one, needs him to face the basket from 2 to 5 m.
+
+What does not come over:
+
+- Loose cloth such as capes and scarves moves with the body; its own swing stays
+  in the other game.
+- One PG2 pass (`BT01_Pass_T_LB_CB_01`), stored in a way this app does not read.
+- A few sounds and effects that only one of the games has.
+- Balls, hoops and courts.
+
+Alternate-team entries (Shaq in Miami, for example) keep their own look when the
+main player is given another one. Each imported player adds roughly 10 to 25 MB to the
+mod pak.
+
+Checked in game (2026-12-22). In PG1: PG2's LeBron James, an added Kevin Garnett,
+Stephen Curry in a jacket and trousers, LeBron in a costume with hat, glasses and
+backpack, and Shaq as a robot, through whole matches; everyone shooting Kareem's
+sky hook, which only PG2 has. In PG2: PG1's LeBron and Curry in the menu and on
+court; everyone shooting a one-handed leaning shot that only PG1 has. In both,
+a move given to chosen players. Dunks, dribbles and passes go through the same
+steps but were not each singled out in game.
 
 ### Signature animations
 
@@ -508,9 +507,10 @@ everything takes the edits out again.
 - **Roster and Teams**: names, team, ratings, height, movement, XP, added
   players, team names.
 - **Textures, Audio, Models**: browse, export and replace, as for PG1. Only
-  static models can be replaced, not heads or bodies.
+  static models can be replaced from a file, not heads or bodies.
 - **Gameplay**: sliders, both cameras, rules, ball physics, loading tips.
 - **Season**: team strength, gift players and season rules.
+- **Import from PG1**: players and moves (see above).
 
 **Use it offline.** The mod pak also changes files the online modes use.
 
@@ -907,7 +907,8 @@ and so on — are separate assets that inherit from the base player
 (`050_Shaquille_O_Neal`). Anything they do not override comes from that base
 player, so **editing the base player also changes every one of their alternate
 entries**. The editor names the base player in the panel and greys out the
-inherited fields.
+inherited fields. An imported look is the exception: it stays on the player it
+was given to, and their alternate entries keep their own.
 
 ### Why some fields are read-only
 
@@ -1323,6 +1324,18 @@ Checks that mods survive a restart, that a deleted override pak is rebuilt,
 that mods are recovered when the mod list is lost but the built files remain,
 and that a corrupt or newer-format mod list never destroys anything.
 
+```bash
+python tests/test_crossgame.py
+python tests/test_crossmanagers.py
+python tests/test_ui_import.py
+```
+
+Need both games. The first converts looks, clothes and moves both ways and checks
+that each reads back, moves the same and is the size of a person. The second
+installs them with both mod managers and checks undo, removal, mod packs and that
+alternate-team entries are left alone. The third drives the two Import tabs in
+the real window. All write only to a temporary folder.
+
 **These suites will not run against an install that already has mods** — they
 stop and say so, rather than clearing your work to get a clean slate.
 `test_recovery` goes further and runs entirely on its own: it redirects
@@ -1386,8 +1399,8 @@ diagnose. Worth knowing if mods behave oddly.
   references alone; they wire the player into the rest of the game and are not
   roster data. Adding a player is the one exception — a new roster entry needs
   an index and a UID of its own, and it inherits its donor's meshes.
-- Heads, builds and outfits can be chosen from everything the game ships but
-  not imported. They are skeletal meshes, whose skin weights are bound to a
+- Heads, builds and outfits can be chosen from everything the game ships, or
+  brought over from PG2, but not imported from a model file. They are skeletal meshes, whose skin weights are bound to a
   specific bone list that a model file cannot supply — the same reason the
   Models tab cannot import over a player mesh.
 - An added player who is not given their own textures shares the donor's, so
@@ -1416,7 +1429,8 @@ diagnose. Worth knowing if mods behave oddly.
 - Normal maps (`_N`, BC5) store only X and Y. Exports show the two stored
   channels; imports use the red and green channels of your image.
 - Only static meshes can be replaced. Skeletal meshes — every player, every
-  member of the crowd — can be viewed and exported but not imported over: their
+  member of the crowd — can be viewed and exported but not imported over from a
+  file: their
   vertices carry skin weights against a specific bone list that a model file
   cannot supply.
 - A cloth-simulated surface is stored twice: the copy the simulation drives,

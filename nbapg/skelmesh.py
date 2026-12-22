@@ -312,7 +312,9 @@ def replace_lod0(skel: SkelMesh, sections: list[NewSection]) -> SkelMesh:
     from . import meshbuild
 
     lod = skel.lods[0]
-    if lod.stride != 8 + 8 + 12 + 4 * lod.vb_num_uvs or lod.vb_full_uvs or lod.vb_extra_influences:
+    # Written with four influences; a donor stored with eight only loses the spare four.
+    stride = 8 + 8 + 12 + 4 * lod.vb_num_uvs
+    if lod.vb_full_uvs or lod.stride != stride + (8 if lod.vb_extra_influences else 0):
         raise SkelError(f"unsupported donor vertex layout (stride {lod.stride})")
     if len(sections) != len(lod.sections):
         raise SkelError("one new section per donor section is required")
@@ -332,7 +334,7 @@ def replace_lod0(skel: SkelMesh, sections: list[NewSection]) -> SkelMesh:
         lb = np.vectorize(lambda b: local.get(int(b), 0), otypes=[np.uint8])(s.bones)
         lb = np.where(s.weights > 0, lb, 0).astype(np.uint8)
         used_bones.update(bone_set)
-        v = np.zeros((n, lod.stride), np.uint8)
+        v = np.zeros((n, stride), np.uint8)
         v[:, 0:4] = _pack_unit(s.tangents, 128)
         sign = np.where(np.asarray(s.tangent_sign) < 0, 0, 255).astype(np.uint8)
         v[:, 4:8] = _pack_unit(s.normals, sign)
@@ -375,7 +377,7 @@ def replace_lod0(skel: SkelMesh, sections: list[NewSection]) -> SkelMesh:
         total, total, np.array(sorted(req), np.uint16),
         np.zeros(0, np.int32), lod.max_import_vertex if len(lod.import_map) == 0 else 0,
         lod.num_tex_coords, lod.vb_strip, lod.vb_num_uvs, 0, 0,
-        lod.vb_extension, lod.vb_origin, lod.stride, allv,
+        lod.vb_extension, lod.vb_origin, stride, allv,
         None if lod.colors is None else (lod.colors[0], 4, b"\xff" * (4 * total)),
         4 if wide else 2, meshbuild._adjacency(alli, wide).ravel())
     if len(lod.import_map):

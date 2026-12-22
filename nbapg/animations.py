@@ -313,6 +313,13 @@ def copy_sets(target: bytes, sources: dict[str, bytes], order: list[str] | None 
     lacks is inserted where `order` (the property order of `_Default`, which
     declares them all) puts it, falling back on the source's own order.
     """
+    return copy_properties(target, {property_for(a): s for a, s in sources.items()},
+                           order, asset)
+
+
+def copy_properties(target: bytes, sources: dict[str, bytes], order: list[str] | None = None,
+                    asset: str = "") -> bytes:
+    """`copy_sets` for any top-level properties: {property name: source blueprint}."""
     player = roster.parse_player(target, asset)
     if player is None:
         raise AnimationError("the target is not a player parameters blueprint")
@@ -322,8 +329,7 @@ def copy_sets(target: bytes, sources: dict[str, bytes], order: list[str] | None 
     entries: list[tuple[str, bytes]] = [
         (p.name, player.blob[p.tag_at:p.value_at + p.size]) for p in player.properties]
 
-    for action, source in sources.items():
-        prop_name = property_for(action)
+    for prop_name, source in sources.items():
         src_player = roster.parse_player(source)
         if src_player is None:
             raise AnimationError("a source is not a player parameters blueprint")
