@@ -156,7 +156,8 @@ class _Fixup:
 # finding offsets inside payloads
 # --------------------------------------------------------------------------
 
-_SHADER_NAME = re.compile(r"^[FT][A-Z][A-Za-z0-9_]*$")
+# Shader classes are C++ names, some with a prefix ("ExposureScale...").
+_SHADER_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_<>:, ]*$")
 _SCAN_CHUNK = 1 << 22
 _TEXTURE_CLASSES = ("Texture2D", "TextureCube", "LightMapTexture2D", "ShadowMapTexture2D",
                     "VolumeTexture")
@@ -254,12 +255,14 @@ def _shader_chains(pkg: "Package", blob: bytes, base: int, width: int) -> list[_
         if at < 12:
             continue
         name, number = struct.unpack_from("<ii", blob, at - 8)
-        if number == 0 and 0 <= name < len(names) and _SHADER_NAME.match(names[name].text):
+        if number == 0 and 0 <= name < len(names) \
+                and _SHADER_NAME.match(names[name].text) \
+                and not names[name].text.endswith("Parameters"):   # uniform buffer names
             ends[at - 8] = value - base
     out: list[_Fixup] = []
-    done: set[int] = set()
+    covered = 0                       # runs never nest
     for start in sorted(ends):
-        if start in done:
+        if start < covered:
             continue
         count = struct.unpack_from("<i", blob, start - 4)[0]
         if not 0 < count <= 65536:
@@ -269,7 +272,7 @@ def _shader_chains(pkg: "Package", blob: bytes, base: int, width: int) -> list[_
             chain.append(at)
             at = ends[at]
         if len(chain) == count:
-            done.update(chain)
+            covered = at
             out += [_Fixup(q + 8, "local", ends[q], width) for q in chain]
     return out
 
@@ -609,6 +612,20 @@ class Package:
             kept.append(_Fixup(at, f.kind, target, f.width))
         self._fixups[export] = kept
         self._payloads[export] = blob[:start] + bytes(data) + blob[end:]
+
+    def overwrite(self, export: int, patches: list[tuple[int, bytes]]) -> None:
+        """Overwrite bytes in place, size unchanged: [(position, data)].
+
+        Cheap for bulk payloads. The patches must not touch stored offsets.
+        """
+        if not patches:
+            return
+        blob = bytearray(self._payloads[export])
+        for at, data in patches:
+            if at < 0 or at + len(data) > len(blob):
+                raise PackageError("patch outside the payload")
+            blob[at:at + len(data)] = data
+        self._payloads[export] = bytes(blob)
 
     def replace_payload(self, export: int, data: bytes) -> None:
         """Swap a whole payload for an edited copy of it, of any size.
