@@ -323,6 +323,7 @@ class ModManager:
         self.staged_dir = self.data_dir / "staged"
         self.pending: set[str] = set()
         self.saved_pos = 0
+        self.saved_files: dict[str, str] | None = None   # what the last Save wrote
         self.history = None
         if staging:
             self.staged_dir.mkdir(parents=True, exist_ok=True)
@@ -342,13 +343,14 @@ class ModManager:
             self.history = restorepoints.EditHistory(
                 self.data_dir / "history", self.data_dir / "mods",
                 self.config_target(), lambda: self._staged_save_path)
+            self._adopt_config()
             if self.history.capture("Opened the app"):
                 if len(self.history.entries) > 1:
                     # The store moved outside the app, or an unsaved session
                     # was left behind: treat that as unsaved.
-                    self.pending |= {"pak", "config", "save"}
+                    self.pending |= self._parts_not_saved()
                 else:
-                    self.saved_pos = self.history.pos
+                    self._mark_saved()
                 self._save_pending()
         else:
             self.checkpoint("State when the app started")
@@ -369,16 +371,64 @@ class ModManager:
         if not self.staging:
             return real
         staged = self._staged_config_path
-        if not staged.exists():
+        if "config" in self.pending and staged.exists():
+            return staged
+        # No rule waits for Save, so the real file is the right one: the game
+        # or the user may have changed it since the copy was made.
+        data = real.read_bytes() if real.is_file() else b""
+        if not staged.exists() or staged.read_bytes() != data:
             staged.parent.mkdir(parents=True, exist_ok=True)
-            staged.write_bytes(real.read_bytes() if real.is_file() else b"")
+            staged.write_bytes(data)
+            self._adopt_config()
         return staged
+
+    def _adopt_config(self) -> None:
+        """Take a Game.ini changed outside the app into the undo list.
+
+        It is not an edit made here, so undoing one must not put the older
+        file back.
+        """
+        if self.history is None or "config" in self.pending \
+                or not 0 <= self.history.pos < len(self.history.entries):
+            return
+        now = self.history.points._put(self._staged_config_path)
+        key = restorepoints.CONFIG
+        was = self.history.entries[self.history.pos]["files"].get(key)
+        if was == now:
+            return
+        for files in [e["files"] for e in self.history.entries] + [self.saved_files or {}]:
+            if files.get(key) == was:
+                files[key] = now
+        self.history._save()
+        self._save_pending()
+
+    def _mark_saved(self) -> None:
+        """What is staged now is what the game has."""
+        self.saved_pos = self.history.pos if self.history else 0
+        self.saved_files = self.history.points.snapshot() if self.history else None
+
+    def _parts_not_saved(self) -> set[str]:
+        """The parts that differ from the last Save.
+
+        Only these may be written: the staged save is a copy from the last
+        time it was edited, so writing it without need undoes later play.
+        """
+        entries = self.history.entries
+        saved = self.saved_files
+        if saved is None:                       # stored by an older version
+            if not 0 <= self.saved_pos < len(entries):
+                return {"pak"}
+            saved = entries[self.saved_pos]["files"]
+        now = entries[self.history.pos]["files"]
+        names = {restorepoints.CONFIG: "config", restorepoints.SAVE: "save"}
+        return {names.get(k, "pak") for k in set(now) | set(saved) if now.get(k) != saved.get(k)}
 
     def _load_pending(self) -> None:
         try:
             blob = json.loads((self.staged_dir / "pending.json").read_text(encoding="utf-8"))
             self.pending = set(blob.get("pending", []))
             self.saved_pos = int(blob.get("saved_pos", 0))
+            self.saved_files = blob.get("saved_files")
         except (OSError, ValueError):
             self.pending, self.saved_pos = set(), 0
 
@@ -387,7 +437,8 @@ class ModManager:
             return
         path = self.staged_dir / "pending.json"
         path.write_text(json.dumps({"pending": sorted(self.pending),
-                                    "saved_pos": self.saved_pos}), encoding="utf-8")
+                                    "saved_pos": self.saved_pos,
+                                    "saved_files": self.saved_files}), encoding="utf-8")
 
     @property
     def unsaved(self) -> bool:
@@ -426,7 +477,7 @@ class ModManager:
                 os.replace(tmp, target)
                 done.append("save file")
         self.pending.clear()
-        self.saved_pos = self.history.pos if self.history else 0
+        self._mark_saved()
         self._save_pending()
         self.checkpoint("Saved: " + (", ".join(done) or "no changes"))
         return done
@@ -445,8 +496,7 @@ class ModManager:
         self._save_pending()
 
     def _after_history_move(self) -> None:
-        self.pending = ({"pak", "config", "save"}
-                        if self.history.pos != self.saved_pos else set())
+        self.pending = self._parts_not_saved()
         self._save_pending()
 
     def undo(self) -> str:
@@ -497,7 +547,7 @@ class ModManager:
             self.history.points.config_path = self.config_target()
             self.history.capture(label)
             self.pending.clear()
-            self.saved_pos = self.history.pos
+            self._mark_saved()
             self._save_pending()
 
     # ------------------------------------------------- played-player guard

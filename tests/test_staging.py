@@ -141,6 +141,43 @@ def main() -> int:
         check("a lost pak is really rebuilt on opening",
               test_pak.is_file() and mm.verify_mod_pak()[0] and not mm.unsaved,
               f"{test_pak.is_file()} {mm.pending} {mm.startup_notes}")
+
+        print("\nplaying between two Saves")
+        def play(xp):
+            """The game writes its save, and somebody edits Game.ini."""
+            game = savegame.load(save)
+            game.set_experience(uid, xp)
+            game.write(path=save)
+            game_ini.write_text(f"[Mine]\nPlayed={xp}\n", encoding="utf-8")
+            return save.read_bytes(), game_ini.read_bytes()
+
+        def kept(now):
+            return (save.read_bytes(), game_ini.read_bytes()) == now
+        mm.close()
+        now = play(2100)
+        script = modmanager.ModManager(root, pak_name=TEST_PAK, save_path=save)
+        script.edit_player(gordon, {"DNK": 5}); script.close()
+        mm = open_mm()
+        check("a mod changed outside the app leaves only the pak unsaved",
+              mm.pending == {"pak"}, str(mm.pending))
+        check("saving keeps the newer save and Game.ini",
+              mm.commit() == ["mod pak"] and kept(now))
+        mm.edit_player(gordon, {"DNK": 6}); mm.commit(); mm.close()
+        now = play(2200)
+        mm = open_mm()
+        check("playing is not an unsaved edit", not mm.unsaved, str(mm.pending))
+        now = play(2300)                    # with the app open this time
+        mm.undo(); mm.close(); mm = open_mm()
+        check("undoing a player edit leaves only the pak unsaved",
+              mm.pending == {"pak"}, str(mm.pending))
+        check("saving the undo keeps the newer save and Game.ini",
+              mm.commit() == ["mod pak"] and kept(now))
+        now = play(2400)
+        mm.apply_rules({"FarPointValue": "5"}); mm.commit()
+        text = game_ini.read_text(encoding="utf-8")
+        check("a new rule is added to the newer Game.ini",
+              "Played=2400" in text and "FarPointValue=5" in text
+              and save.read_bytes() == now[0], text)
     finally:
         try:
             mm.staging = False
