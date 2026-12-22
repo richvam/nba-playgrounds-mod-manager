@@ -25,7 +25,10 @@ import subprocess
 import time
 import zipfile
 from collections import Counter
+from contextlib import contextmanager
 from pathlib import Path
+
+from PIL import Image
 
 from . import (gamepath, pg2, pg2audio, pg2campaign, pg2config, pg2mesh, pg2pkg,
                pg2roster, pg2save, pg2tex, pg2tips)
@@ -160,9 +163,24 @@ class PG2Manager:
 
     def _edited(self, label: str) -> bool:
         if self._merging:
-            return False                # install_pack records one step at the end
+            return False                # `grouped` records one step at the end
         self._write_store()
         return self.history.capture(label)
+
+    @contextmanager
+    def grouped(self, label: str):
+        """Several edits as one undo step. If one fails, none of them is kept."""
+        before = self.history.points.snapshot()
+        self._merging = True
+        try:
+            yield
+        except BaseException:
+            self.history.points.put_back(before)
+            self._load()
+            raise
+        finally:
+            self._merging = False
+        self._edited(label)
 
     def _current(self) -> dict:
         return self.history.entries[self.history.pos]["files"]
@@ -468,13 +486,21 @@ class PG2Manager:
 
     def replace_textures(self, images: dict[str, object]) -> int:
         """{content path: PIL image or file}. Each is resized to the shipped size."""
-        for path, image in images.items():
-            built = pg2tex.replace(*self._shipped(path), image)
-            files = {e: b for e, b in zip(EXTENSIONS, built) if b}
-            self._put_files(path, "texture", files,
-                            Path(image).name if isinstance(image, (str, Path)) else "image")
-        if images:
-            self._edited("Texture" if len(images) == 1 else f"{len(images)} textures")
+        if not images:
+            return 0
+        with self.grouped("Texture" if len(images) == 1 else f"{len(images)} textures"):
+            for path, image in images.items():
+                source = "image"
+                if isinstance(image, (str, Path)):
+                    source = Path(image).name
+                    try:
+                        with Image.open(image) as opened:
+                            image = opened.convert("RGBA")
+                    except OSError as exc:
+                        raise PG2ManagerError(f"{source} is not an image: {exc}") from exc
+                built = pg2tex.replace(*self._shipped(path), image)
+                self._put_files(path, "texture",
+                                {e: b for e, b in zip(EXTENSIONS, built) if b}, source)
         return len(images)
 
     def replace_sound(self, path: str, wav) -> dict:
@@ -661,21 +687,12 @@ class PG2Manager:
     def install_pack(self, path) -> int:
         """Lay a pack over the current edits. Nothing is kept if it fails."""
         pack = self.read_pack(path)
-        before = self.history.points.snapshot()
         try:
-            self._merging = True
-            try:
+            with self.grouped(f"Mod pack {pack.get('name', '')}".strip()):
                 self._merge(pack, path)
                 self.build()
-            finally:
-                self._merging = False
-            self._edited(f"Mod pack {pack.get('name', '')}".strip())
-        except BaseException as exc:
-            self.history.points.put_back(before)
-            self._load()
-            if isinstance(exc, (KeyError, TypeError, AttributeError)):
-                raise PG2ManagerError(f"the pack is damaged: {exc!r}") from exc
-            raise
+        except (KeyError, TypeError, AttributeError) as exc:
+            raise PG2ManagerError(f"the pack is damaged: {exc!r}") from exc
         return sum(self.counts().values())
 
     def _merge(self, pack: dict, path) -> None:

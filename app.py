@@ -32,7 +32,7 @@ except ImportError as _exc:  # pragma: no cover - startup guard
         'or just double-click "Run Mod Manager.bat".')
     raise SystemExit(1)
 
-from nbapg import APP_NAME, __version__, catalog, gamepath, modmanager
+from nbapg import APP_NAME, __version__, catalog, gamepath, modmanager, pg2, pg2manager
 from ui_audio import AudioTab
 from ui_campaign import CampaignTab
 from ui_camera import CameraPage
@@ -44,6 +44,7 @@ from ui_home import HomeTab
 from ui_teams import TeamsTab
 from ui_models import ModelsTab
 from ui_pg2 import PG2Tab
+from ui_pg2game import PG2View
 from ui_roster import RosterTab
 from ui_sliders import SlidersTab
 
@@ -160,12 +161,22 @@ class App(tk.Tk):
         root = ttk.Frame(self, padding=8)
         root.pack(fill="both", expand=True)
 
+        # --- which game: each has its own tabs, mods, undo list and profiles
+        self.game = tk.StringVar(value="pg1")
+        switch = ttk.Frame(root)
+        switch.pack(fill="x", pady=(0, 6))
+        ttk.Label(switch, text="Game:", font=("Segoe UI", 10, "bold")).pack(side="left")
+        for value, text in (("pg1", "NBA Playgrounds"), ("pg2", "NBA 2K Playgrounds 2")):
+            ttk.Radiobutton(switch, text=text, value=value, variable=self.game,
+                            command=self._switch_game).pack(side="left", padx=(10, 0))
+
         # --- game path bar
         bar = ttk.LabelFrame(root, text="Game folder", padding=6)
         bar.pack(fill="x")
         self.path_var = tk.StringVar(value="Detecting...")
         ttk.Label(bar, textvariable=self.path_var, foreground="#333").pack(side="left", padx=(2, 8))
-        ttk.Button(bar, text="Re-scan textures", command=self._rescan).pack(side="right")
+        self.rescan_btn = ttk.Button(bar, text="Re-scan textures", command=self._rescan)
+        self.rescan_btn.pack(side="right")
         ttk.Button(bar, text="Auto-detect", command=self._autodetect).pack(side="right", padx=4)
         ttk.Button(bar, text="Choose folder...", command=self._choose_folder).pack(side="right")
 
@@ -339,12 +350,15 @@ class App(tk.Tk):
         actions.columnconfigure(1, weight=1)
 
         # --- status bar
-        status = ttk.Frame(root)
+        status = self.status_bar = ttk.Frame(root)
         status.pack(fill="x", pady=(8, 0))
         self.status_var = tk.StringVar(value="Starting...")
         ttk.Label(status, textvariable=self.status_var, anchor="w").pack(side="left")
         self.progress = ttk.Progressbar(status, mode="determinate", length=220)
         self.progress.pack(side="right")
+
+        # Built last: it shares the worker, the status bar and the progress bar.
+        self.pg2_view = PG2View(root, self)
 
         self.bind("<Control-f>", lambda e: search.focus_set())
         self._set_actions_enabled(False)
@@ -367,6 +381,60 @@ class App(tk.Tk):
     # --- interface used by the tab modules
     set_status = _status
     report_error = _error
+
+    # ------------------------------------------------------- the two games
+
+    @property
+    def on_pg2(self) -> bool:
+        return self.game.get() == "pg2"
+
+    def active_manager(self):
+        """The manager of the game on screen: what Save, Undo and Profiles act on."""
+        return self.pg2_view.manager if self.on_pg2 else self.manager
+
+    def _game_running(self) -> bool:
+        return pg2manager.game_running() if self.on_pg2 else gamepath.game_running()
+
+    def _reload_game(self, root) -> None:
+        if self.on_pg2:
+            self.pg2_view.reload()
+            self._refresh_profiles()
+        else:
+            self._open_game(root)
+
+    def _switch_game(self) -> None:
+        if self._busy_history:          # a Save or Undo is still running: stay put
+            self.game.set("pg1" if self.on_pg2 else "pg2")
+            return
+        self.audio_tab._stop()
+        self.pg2_view.audio._stop()
+        if self.on_pg2:
+            self.notebook.pack_forget()
+            self.pg2_view.pack(fill="both", expand=True, pady=(8, 0), before=self.status_bar)
+            self.rescan_btn.state(["disabled"])
+            if self.pg2_view.manager is None:
+                self.path_var.set("Detecting...")
+                self.pg2_view.open()
+            else:
+                self.pg2_opened()
+                self.pg2_view.load()
+        else:
+            self.pg2_view.pack_forget()
+            self.notebook.pack(fill="both", expand=True, pady=(8, 0), before=self.status_bar)
+            self.rescan_btn.state(["!disabled"])
+            self.path_var.set(str(self.manager.game_root) if self.manager else "Not found")
+            self._on_tab_changed()
+        self._refresh_profiles()
+
+    def pg2_opened(self) -> None:
+        if self.on_pg2:
+            self.path_var.set(str(self.pg2_view.manager.game_root))
+            self._refresh_profiles()
+
+    def pg2_not_found(self) -> None:
+        if self.on_pg2:
+            self.path_var.set("Not found")
+            self._status("NBA 2K Playgrounds 2 was not found. Use Choose folder.")
 
     def _on_tab_changed(self, _event=None) -> None:
         tab = self.notebook.tab(self.notebook.select(), "text").strip()
@@ -484,6 +552,14 @@ class App(tk.Tk):
         messagebox.showinfo(f"{APP_NAME} - mods restored", "\n\n".join(lines))
 
     def _choose_folder(self) -> None:
+        if self.on_pg2:
+            chosen = filedialog.askdirectory(title="Select the NBA 2K Playgrounds 2 folder")
+            if chosen and pg2.normalise_pg2_root(chosen) is None:
+                messagebox.showerror(APP_NAME, "That folder does not look like an NBA 2K "
+                                               "Playgrounds 2 install.")
+            elif chosen:
+                self.pg2_view.open(chosen)
+            return
         chosen = filedialog.askdirectory(title="Select the NBA Playgrounds folder")
         if not chosen:
             return
@@ -499,6 +575,10 @@ class App(tk.Tk):
 
     def _autodetect(self) -> None:
         self._status("Detecting...")
+        if self.on_pg2:
+            self.worker.submit(pg2.detect_pg2_root, lambda found: self.pg2_view.open(found)
+                               if found else self.pg2_not_found(), self._error)
+            return
         self.worker.submit(gamepath.detect_game_root, self._on_root_found, self._error)
 
     # --------------------------------------------------------------- index
@@ -954,7 +1034,7 @@ class App(tk.Tk):
         return "break"
 
     def _refresh_savebar(self) -> None:
-        m = self.manager
+        m = self.active_manager()
         if m is not None and getattr(m, "staging", False) and m.history is not None:
             parts = {"pak": "mods", "config": "rules/camera", "save": "save file"}
             if m.pending:
@@ -980,7 +1060,7 @@ class App(tk.Tk):
         self.after(500, self._refresh_savebar)
 
     def _refresh_profiles(self) -> None:
-        m = self.manager
+        m = self.active_manager()
         if m is None:
             return
         try:
@@ -991,7 +1071,7 @@ class App(tk.Tk):
         self.profile_var.set(active if active in names else "")
 
     def _switch_profile(self) -> None:
-        m = self.manager
+        m = self.active_manager()
         name = self.profile_var.get()
         if m is None or not name or name == m.profiles.active():
             return
@@ -999,7 +1079,7 @@ class App(tk.Tk):
             messagebox.showinfo(APP_NAME, "Save or discard your changes before switching profile.")
             self._refresh_profiles()
             return
-        if gamepath.game_running():
+        if self._game_running():
             messagebox.showwarning(APP_NAME, "Close the game first.")
             self._refresh_profiles()
             return
@@ -1019,7 +1099,7 @@ class App(tk.Tk):
 
         def done(_):
             self._busy_history = False
-            self._open_game(root)
+            self._reload_game(root)
             self._status(f"Profile {name} is active.")
 
         def failed(exc, detail=""):
@@ -1030,7 +1110,7 @@ class App(tk.Tk):
         self.worker.submit(lambda: m.switch_profile(name), done, failed)
 
     def _profile_menu(self) -> None:
-        m = self.manager
+        m = self.active_manager()
         if m is None:
             return
         menu = tk.Menu(self, tearoff=False)
@@ -1048,7 +1128,7 @@ class App(tk.Tk):
 
     def _save_profile(self, name: str | None = None) -> None:
         from tkinter import simpledialog
-        m = self.manager
+        m = self.active_manager()
         if m is None:
             return
         if m.pending:
@@ -1080,7 +1160,7 @@ class App(tk.Tk):
         if not new or new.strip() == name:
             return
         try:
-            self.manager.profiles.rename(name, new)
+            self.active_manager().profiles.rename(name, new)
         except Exception as exc:
             self._error(exc)
             return
@@ -1090,14 +1170,14 @@ class App(tk.Tk):
         if not messagebox.askyesno(APP_NAME, f"Delete profile \"{name}\"?\n\nThe game's "
                                              "current mods are not changed."):
             return
-        self.manager.profiles.delete(name)
+        self.active_manager().profiles.delete(name)
         self._refresh_profiles()
 
     def save_all(self) -> None:
-        m = self.manager
+        m = self.active_manager()
         if m is None or not m.pending or self._busy_history:
             return
-        if gamepath.game_running():
+        if self._game_running():
             messagebox.showwarning(APP_NAME, "Close the game first - it reads mods at startup "
                                    "and holds the pak open.")
             return
@@ -1107,7 +1187,7 @@ class App(tk.Tk):
         def done(parts):
             self._busy_history = False
             self._status("Saved: " + (", ".join(parts) or "nothing to write") + ".")
-            self.home_tab.load()
+            (self.pg2_view.reload if self.on_pg2 else self.home_tab.load)()
 
         def failed(exc, detail=""):
             self._busy_history = False
@@ -1116,7 +1196,7 @@ class App(tk.Tk):
         self.worker.submit(m.commit, done, failed)
 
     def _history_step(self, step: str) -> None:
-        m = self.manager
+        m = self.active_manager()
         if m is None or self._busy_history or m.history is None:
             return
         if (step == "undo" and not m.history.can_undo()) or \
@@ -1128,7 +1208,7 @@ class App(tk.Tk):
         def done(label):
             self._busy_history = False
             verb = "Undid" if step == "undo" else "Redid"
-            self._open_game(root)
+            self._reload_game(root)
             self._status(f"{verb}: {label}. Reloading...")
 
         def failed(exc, detail=""):
@@ -1144,7 +1224,7 @@ class App(tk.Tk):
         self._history_step("redo")
 
     def discard_all(self) -> None:
-        m = self.manager
+        m = self.active_manager()
         if m is None or not m.pending or self._busy_history:
             return
         if not messagebox.askyesno(APP_NAME, "Throw away every change since the last Save?"):
@@ -1154,22 +1234,29 @@ class App(tk.Tk):
 
         def done(_):
             self._busy_history = False
-            self._open_game(root)
+            self._reload_game(root)
             self._status("Changes discarded.")
 
-        self.worker.submit(m.discard, done, self._error)
+        def failed(exc, detail=""):
+            self._busy_history = False
+            self._error(exc, detail)
+
+        self.worker.submit(m.discard, done, failed)
 
     def _on_close(self) -> None:
-        m = self.manager
-        if m is not None and getattr(m, "pending", None):
+        games = (("NBA Playgrounds", self.manager, gamepath.game_running),
+                 ("NBA 2K Playgrounds 2", self.pg2_view.manager, pg2manager.game_running))
+        for name, m, running in games:
+            if m is None or not getattr(m, "pending", None):
+                continue
             answer = messagebox.askyesnocancel(
-                APP_NAME, "Save your changes to the game before closing?\n\n"
+                APP_NAME, f"Save your {name} changes to the game before closing?\n\n"
                           "Yes saves, No throws them away, Cancel keeps the app open.")
             if answer is None:
                 return
             try:
                 if answer:
-                    if gamepath.game_running():
+                    if running():
                         messagebox.showwarning(APP_NAME, "Close the game first, then save.")
                         return
                     m.commit()
@@ -1178,15 +1265,17 @@ class App(tk.Tk):
             except Exception as exc:
                 messagebox.showerror(APP_NAME, f"Could not finish:\n{exc}")
                 return
-        try:
-            self.audio_tab.shutdown()
-        except Exception:
-            pass
-        if self.manager is not None:
+        for tab in (self.audio_tab, self.pg2_view.audio):
             try:
-                self.manager.close()
+                tab.shutdown()
             except Exception:
                 pass
+        for _, m, _running in games:
+            if m is not None:
+                try:
+                    m.close()
+                except Exception:
+                    pass
         self.destroy()
 
 
