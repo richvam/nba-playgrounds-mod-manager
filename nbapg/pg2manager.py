@@ -302,7 +302,9 @@ class PG2Manager:
             self._write_pak(files)
             done.append("mods" if files else "mod pak removed")
         if ini or self.ini_path.is_file():
-            pg2config.write_user_ini(ini, self.ini_path)
+            note = self.data / "written_ini.json"
+            pg2config.write_user_ini(ini, self.ini_path, _read_json(note, {}))
+            _write_json(note, ini)
             if ini:
                 done.append("Game.ini")
         if self.xp:

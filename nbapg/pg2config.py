@@ -486,14 +486,56 @@ def _split_block(text: str) -> tuple[str, str, str]:
     return before, body, after.removeprefix(_EOL)
 
 
-def merge_ini(data: bytes, values: dict[str, str]) -> bytes:
-    """`data` with our block set to `values`; an empty dict removes the block."""
+def _same_setting(a: str, b: str) -> bool:
+    try:
+        return float(a) == float(b)
+    except ValueError:
+        return a.strip().lower() == b.strip().lower()
+
+
+def _drop_written(text: str, written: dict[str, str]) -> str:
+    """`text` without settings we wrote whose block markers are gone.
+
+    PG2 saves Game.ini again as it runs and drops every comment, so the block
+    turns into plain settings. Only a known key that still holds the value we
+    wrote goes, and its section header if that leaves the section empty.
+    """
+    sections: list[list[str]] = [[]]
+    for line in text.splitlines(keepends=True):
+        if line.lstrip("\ufeff\ufffe").startswith("["):
+            sections.append([])
+        sections[-1].append(line)
+    out = []
+    for lines in sections:
+        header = lines[0].strip().strip("\ufeff\ufffe") if lines else ""
+        kept = []
+        for line in lines:
+            key, _, value = line.partition("=")
+            setting = INI_BY_KEY.get(key.strip())
+            ours = (setting is not None and header == f"[{setting.section}]"
+                    and key.strip() in written and _same_setting(value, written[key.strip()]))
+            if not ours:
+                kept.append(line)
+        if len(kept) < len(lines) and not "".join(kept[1:]).strip():
+            kept = []
+        out += kept
+    return "".join(out)
+
+
+def merge_ini(data: bytes, values: dict[str, str],
+              written: dict[str, str] | None = None) -> bytes:
+    """`data` with our block set to `values`; an empty dict removes the block.
+
+    `written` is what the last block held, in case the game dropped its markers.
+    """
     clean, codec = validate_ini(values), _codec(data)
     try:
         before, _, after = _split_block(data.decode(codec))
     except UnicodeDecodeError as exc:
         raise ConfigError(f"Game.ini is not readable text: {exc}") from exc
     text = before + after
+    if written:
+        text = _drop_written(text, written)
     if clean:
         joined = bool(text) and not text.endswith(("\n", "\ufeff", "\ufffe"))
         lines = [BLOCK_JOINED if joined else BLOCK_BEGIN]
@@ -517,12 +559,16 @@ def user_ini(path: Path | None = None) -> dict[str, str]:
     return {k.strip(): v.strip() for k, v in pairs if k.strip() in INI_BY_KEY}
 
 
-def write_user_ini(values: dict[str, str], path: Path | None = None) -> Path:
-    """Put `values` (only what differs from shipped) into the user's Game.ini."""
+def write_user_ini(values: dict[str, str], path: Path | None = None,
+                   written: dict[str, str] | None = None) -> Path:
+    """Put `values` (only what differs from shipped) into the user's Game.ini.
+
+    `written`: what this app put there last time (see `merge_ini`).
+    """
     target = Path(path) if path else user_config_path()
     try:
         old = target.read_bytes() if target.is_file() else b""
-        new = merge_ini(old, values)
+        new = merge_ini(old, values, written)
         if new == old:
             return target
         if not new:

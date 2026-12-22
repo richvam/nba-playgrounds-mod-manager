@@ -1,7 +1,8 @@
-"""Reading NBA Playgrounds 2 (UE 4.20) content, for porting players into PG1.
+"""Reading NBA Playgrounds 2 (UE 4.20) content.
 
-Everything here is read-only against the PG2 install. Nothing is ever written
-under it; ported art ends up in PG1's own override pak through `modmanager`.
+Used to port players into PG1 and by the PG2 manager. This module only reads:
+ported art ends up in PG1's override pak through `modmanager`, and PG2's own
+mod pak is written by `pg2pkg` for `pg2manager`.
 
 What differs from the PG1 (UE 4.14) code next door:
 
@@ -19,7 +20,7 @@ What differs from the PG1 (UE 4.14) code next door:
 * **Textures.** Platform data is preceded by an FName pixel format and a skip
   offset, and the largest mips live in `.ubulk`.
 
-Only reading is supported; PG2 packages are never rebuilt.
+Only reading is done here; `pg2pkg` rebuilds packages.
 """
 
 from __future__ import annotations

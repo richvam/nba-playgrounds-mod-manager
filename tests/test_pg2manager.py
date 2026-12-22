@@ -178,6 +178,8 @@ def main() -> int:
     m.set_values("ini", {ini_key: "7"})
     m.commit()
     check("Game.ini gets the setting", ini_key in m.ini_path.read_text())
+    kept = [line for line in m.ini_path.read_text().splitlines() if not line.startswith(";")]
+    m.ini_path.write_text("\n".join(kept) + "\n")       # PG2 drops comments when it runs
     m.set_values("ini", {})
     m.commit()
     check("and loses it again", not m.ini_path.exists())

@@ -355,6 +355,19 @@ def test_ini(archive) -> None:
     pg2config.write_user_ini(other)
     pg2config.clear_user_ini()
     check("lines added after the block survive", path.read_bytes().endswith(b"[Later]\r\nx=1\r\n"))
+    # As PG2 leaves the file after a run: saved again, every comment gone.
+    stripped = b"[/Script/NBAPlaygrounds2.NB2GameModeThreePoint]\r\nIntroRoundSeconds=12\r\n"
+    ours = {"IntroRoundSeconds": "12"}
+    merge = pg2config.merge_ini
+    check("our settings go even without their markers",
+          merge(b"[A]\r\nb=1\r\n\r\n" + stripped, {}, ours) == b"[A]\r\nb=1\r\n\r\n")
+    check("and are not doubled by the next Save",
+          merge(stripped, {"IntroRoundSeconds": "9"}, ours).count(b"IntroRoundSeconds") == 1)
+    theirs = stripped.replace(b"=12", b"=20")
+    check("a value we did not write stays", merge(theirs, {}, ours) == theirs)
+    more = stripped + b"Other=1\r\n"
+    check("so does the rest of the section",
+          merge(more, {}, ours) == more.replace(b"IntroRoundSeconds=12\r\n", b""))
     refused("a foreign key is refused",
             lambda: pg2config.write_user_ini({"BalanceVersion": "1"}), pg2config.ConfigError)
 

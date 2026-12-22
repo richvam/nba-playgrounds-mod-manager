@@ -20,6 +20,7 @@ python app.py
 | --- | --- |
 | `app.py` | Entry point and the Textures tab |
 | `ui_audio.py`, `ui_models.py`, `ui_roster.py` | The other three tabs |
+| `ui_pg2game.py`, `ui_values.py` | The NBA 2K Playgrounds 2 tabs, and the settings list they share |
 | `nbapg/` | Everything that is not UI — pak, asset, texture, audio, mesh and roster code |
 | `tests/` | One suite per area, run directly with `python` |
 | `docs/` | Screenshots used by the README |
@@ -37,8 +38,14 @@ Rough map of `nbapg/`:
 - `mesh.py`, `meshbuild.py`, `meshimport.py`, `meshexport.py`, `render3d.py` — geometry
 - `roster.py` — player data
 - `modmanager.py` — the mod store and override-pak lifecycle
-- `pg2.py`, `pg2port.py` — read-only NBA Playgrounds 2 (UE 4.20) paks, packages,
+- `pg2.py`, `pg2port.py` — reading NBA Playgrounds 2 (UE 4.20) paks, packages,
   textures and head meshes, and re-projecting a PG2 face onto a PG1 head
+- `pg2manager.py` — the PG2 store, staging, Save, undo, restore points, profiles, packs
+- `pg2pkg.py` — rebuilding PG2 packages and writing the PG2 mod pak
+- `pg2tex.py`, `pg2audio.py`, `pg2mesh.py`, `pg2media.py` — PG2 textures, sounds, models
+- `pg2roster.py`, `pg2save.py` — PG2 players, teams and the save file
+- `pg2gameplay.py`, `pg2config.py`, `pg2campaign.py`, `pg2tips.py` — PG2 sliders;
+  rules, cameras, physics and `Game.ini`; Season; loading tips
 
 ## Running the tests
 
@@ -54,7 +61,14 @@ python tests/test_models.py
 python tests/test_meshmods.py
 python tests/test_recovery.py
 python tests/test_pg2.py        # also needs NBA Playgrounds 2; writes only to a temp pak
+python tests/test_pg2manager.py # PG2: store, Save, undo, packs, on throwaway files
+python tests/test_ui_pg2.py     # PG2: every tab, through its own buttons
 ```
+
+`test_pg2pkg`, `test_pg2roster`, `test_pg2tex`, `test_pg2audio`, `test_pg2mesh`
+and `test_pg2gameplay` cover the PG2 file formats. Run `test_jersey.py` on its
+own: it checks that nothing was added to the game's Paks folder, and other
+suites put a test pak there for a moment.
 
 They refuse to run against an install that already has mods applied — restore
 first rather than letting a suite clear your work. Set `NBAPG_MOD_PAK_NAME` to
