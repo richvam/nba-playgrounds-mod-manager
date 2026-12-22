@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import struct
 import sys
 import tempfile
 
@@ -90,6 +91,17 @@ def main() -> int:
                       == cloned[b.at:b.at + b.size_on_disk]
                       for a, b in zip(before.mips, after.mips)),
                   f"{len(after.mips)} mips")
+            check(f"{label} inline mips record their new position",
+                  len(cloned) != len(original)
+                  and all(b.bulk_offset == b.at for b in after.mips if not b.streamed)
+                  and any(not b.streamed for b in after.mips))
+            stale = bytearray(cloned)
+            for b in after.mips:
+                if not b.streamed:
+                    struct.pack_into("<q", stale, b.at - 8, b.at - 2)
+            check(f"{label} copied before the fix is repaired",
+                  uasset.restore_offsets(bytes(stale)) == cloned
+                  and uasset.restore_offsets(cloned) is cloned)
             check(f"{label} decodes after the rename",
                   uasset.decode_texture(cloned).size == (before.top_width,
                                                          before.top_height))

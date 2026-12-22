@@ -639,6 +639,11 @@ class ModManager:
             self.startup_notes.append(
                 f"Repaired {healed} material(s) of added players that kept matches "
                 "from loading.")
+        healed = self._heal_cloned_textures()
+        if healed:
+            self.startup_notes.append(
+                f"Repaired {healed} copied texture(s) the game could show in the "
+                "wrong colours.")
 
         if self.staging and "pak" in self.pending:
             # The app closed without saving or discarding. The pak still holds
@@ -3108,6 +3113,27 @@ class ModManager:
                 healed += path == self._mod_file(asset)
         return healed
 
+    def _heal_cloned_textures(self) -> int:
+        """Correct the mip positions in textures copied before 2026-12-22.
+
+        See `uasset.restore_offsets`. Returns how many were repaired.
+        """
+        healed = 0
+        for asset, record in self._mods.items():
+            if record.kind != TEXTURE:
+                continue
+            for path in (self._mod_file(asset), self._added_base_file(asset)):
+                try:
+                    data = path.read_bytes()
+                    fixed = uasset.restore_offsets(data)
+                    if fixed is data:
+                        continue
+                    path.write_bytes(fixed)
+                except (OSError, ValueError, struct.error):
+                    continue
+                healed += path == self._mod_file(asset)
+        return healed
+
     def _material_copied_from(self, data: bytes, record: ModRecord) -> str:
         """The shipped material a full copy was made of, or "".
 
@@ -5149,6 +5175,7 @@ class ModManager:
             return None
 
         self._heal_cloned_materials()       # a mod pack or restore point may be old
+        self._heal_cloned_textures()
         files: dict[str, bytes] = {}
         for asset in self._mods:
             path = self._mod_file(asset)

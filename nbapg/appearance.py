@@ -30,7 +30,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from . import material, roster, upackage
+from . import material, roster, uasset, upackage
 
 BODIES_DIR = "NBAPlaygrounds/Content/Characters/Models/Bodies/Body_Type_01/"
 OUTFITS_DIR = "NBAPlaygrounds/Content/Characters/Models/Outfits/"
@@ -236,13 +236,14 @@ def clone_texture(data: bytes, src_asset: str, dst_asset: str) -> bytes:
 
     The name table shifts, which moves every byte after it, but the mip records
     are re-read from the rebuilt file rather than carried over, so the streamed
-    payloads still land where their offsets say they do.
+    payloads still land where their offsets say they do. Inline mips record an
+    absolute position instead, which has to follow the move.
     """
     package = upackage.read_package(data)
     if len(package.exports) != 1:
         raise AppearanceError(f"{src_asset} is not a single-export asset")
     _rename_self(package, src_asset, dst_asset)
-    return package.to_bytes()
+    return uasset.restore_offsets(package.to_bytes())
 
 
 def clone_material(data: bytes, src_asset: str, dst_asset: str,

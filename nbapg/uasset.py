@@ -295,6 +295,25 @@ def rebuild(data: bytes, tex: Texture, payloads: dict[int, bytes]) -> bytes:
     return bytes(buf)
 
 
+def restore_offsets(data: bytes) -> bytes:
+    """A texture whose inline mips say where they really are in the file.
+
+    Each inline mip records its absolute position, and the game goes back to it
+    for some draws (a card in the player picker, a small mip on court). A package
+    whose name table changed length has moved them all, so a copy under a longer
+    name was read a few bytes off: its colours came out shifted. Anything that is
+    not a texture, or is right already, comes back as it is.
+    """
+    tex = parse_texture(data)
+    wrong = [m for m in tex.mips if not m.streamed and m.bulk_offset != m.at] if tex else []
+    if not wrong:
+        return data
+    buf = bytearray(data)
+    for mip in wrong:
+        struct.pack_into("<q", buf, mip.at - 8, mip.at)
+    return bytes(buf)
+
+
 def replace_texture(data: bytes, img: Image.Image) -> bytes:
     """Full pipeline: parse original, encode the image into it, return new bytes."""
     tex = parse_texture(data)
