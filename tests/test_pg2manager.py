@@ -237,6 +237,40 @@ def main() -> int:
         m.commit()
         check("and takes back only those", path.read_bytes() == before
               and m.clothes_counts() == counts)
+        closet, given = m.closet(), m.clothes_counts()["given"]
+        plain = {k: next(i for i, g in closet.items() if g.item.kind == k and g.level == 1
+                         and not g.only and i not in mine) for k in ("Shirt", "Jacket", "Shoes",
+                                                                     "Outfit")}
+        two = list(m.outfits_worn())[:2]
+        check("dressing changes both", m.dress(two, [plain["Shirt"], plain["Shoes"]]) == 2)
+        check("it waits for Save", "save" in m.pending and path.read_bytes() == before)
+        m.dress(two[:1], [plain["Jacket"]])
+        check("a jacket replaces the shirt, not the shoes",
+              m.outfits_worn()[two[0]] == [plain["Shoes"], plain["Jacket"]])
+        m.commit()
+        worn = pg2save.load(path)
+        check("the save has what they wear, and the pieces are unlocked",
+              worn.digest_ok and not m.outfits
+              and worn.by_id[two[0]].worn == (plain["Shoes"], plain["Jacket"])
+              and worn.by_id[two[1]].worn == (plain["Shirt"], plain["Shoes"])
+              and {plain["Shirt"], plain["Shoes"], plain["Jacket"]} <= set(worn.clothes)
+              and m.clothes_counts()["given"] == given + 3)
+        check("nobody else is touched", all(not c.worn for u, c in worn.by_id.items()
+                                            if u not in two)
+              and worn.experience_map() == after.experience_map())
+        star = next(i for i, g in closet.items() if g.only and not set(g.only) & set(two))
+        poor = next(u for u, xp in m.experience().items() if xp < 600)
+        gold = next(i for i, g in closet.items() if g.level == 3)
+        for label, who, items in (("another star's outfit", two[0], [star]),
+                                  ("a gold piece on a bronze player", poor, [gold]),
+                                  ("two pieces in one place", two[0],
+                                   [plain["Shirt"], plain["Outfit"]]),
+                                  ("a player not owned", "01CH0999", [plain["Shirt"]])):
+            refused(label, lambda: m.dress([who], items), pg2manager.PG2ManagerError)
+        m.dress(two, [])
+        m.set_clothes(False)
+        m.commit()
+        check("back to the uniform gives the old save back", path.read_bytes() == before)
         shirt = next(b for b in pg2clothes.bases(m.archive) if b.kind == "Shorts")
         picture = {"Diffuse": Image.new("RGBA", (256, 256), (200, 20, 30, 255))}
         made = m.add_clothes(shirt.asset, "Red shorts", picture)

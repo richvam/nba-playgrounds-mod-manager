@@ -22,6 +22,7 @@ from ui_audio import AudioTab
 from ui_import import ImportTab, ToPG2
 from ui_models import ModelsTab
 from ui_pg2clothes import PG2Clothes
+from ui_pg2dress import PG2Dress
 from ui_values import CHANGED, QUIET, Item, ValuesPage, ValuesPanel
 
 TITLE = "NBA 2K Playgrounds 2"
@@ -48,6 +49,7 @@ class PG2View(ttk.Frame):
         self.models = PG2Models(self.notebook, shim)
         self.roster = PG2RosterPage(self.notebook, self)
         self.teams = PG2Teams(self.notebook, self)
+        self.dress = PG2Dress(self.notebook, self)
         self.clothes = PG2Clothes(self.notebook, self)
         self.gameplay = ttk.Notebook(self.notebook)
         self.sliders = PG2Sliders(self.gameplay, self)
@@ -79,7 +81,7 @@ class PG2View(ttk.Frame):
         self.imports = ImportTab(self.notebook, ToPG2(self))
         self.pages = {"Home": self.home, "Textures": self.textures, "Audio": self.audio,
                       "Models": self.models, "Roster": self.roster, "Teams": self.teams,
-                      "Clothes": self.clothes,
+                      "Dress players": self.dress, "Clothes": self.clothes,
                       "Gameplay": self.gameplay, "Season": self.season,
                       "Import from PG1": self.imports}
         for text, page in self.pages.items():
@@ -132,8 +134,8 @@ class PG2View(ttk.Frame):
 
     def reload(self) -> None:
         """Show the store again after undo, a pack, a profile or a restore."""
-        for page in (*self.value_pages, self.roster, self.teams, self.textures, self.clothes,
-                     self.imports):
+        for page in (*self.value_pages, self.roster, self.teams, self.textures, self.dress,
+                     self.clothes, self.imports):
             page.invalidate()
         for tab in (self.audio, self.models):
             if tab.loaded:

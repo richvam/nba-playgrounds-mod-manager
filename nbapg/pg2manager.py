@@ -26,11 +26,13 @@ import time
 import zipfile
 from collections import Counter
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 from PIL import Image
 
-from . import (crossmoves, gamepath, pg1look, pg2, pg2audio, pg2campaign, pg2clothes, pg2config, pg2dress,
+from . import (crossmoves, gamepath, pg1look, pg2, pg2audio, pg2campaign, pg2closet, pg2clothes,
+               pg2config, pg2dress,
                pg2look, pg2mesh, pg2pkg, pg2roster, pg2save, pg2tex, pg2tips, realplayer, roster)
 from . import pg2gameplay as gp
 from .restorepoints import EditHistory, Profiles, RestorePoints
@@ -45,6 +47,22 @@ CLOTHES = "clothes"                 # files that belong to an item the user made
 LOOK = "look"                       # files that belong to a player's imported look
 PG1_DEFAULT_DONOR = "Characters/Blueprints/Parameters/003_Anfernee_Hardaway"
 DICT_SECTIONS = ("sliders", "rules", "physics", "season", "season_teams", "tips", "ini")
+
+
+LEVELS = {"Silver": 2, "Gold": 3}
+
+
+@dataclass
+class Garment:
+    """A piece in the closet, and the game's own rules about who may wear it."""
+    item: pg2look.Item
+    name: str
+    only: tuple[str, ...] = ()      # player uids, when it is made for one star
+    level: int = 1                  # card rank needed: 1 bronze, 2 silver, 3 gold
+
+    @property
+    def takes(self) -> set[int]:
+        return pg2closet.TAKES[self.item.kind]
 
 
 class PG2ManagerError(RuntimeError):
@@ -125,6 +143,7 @@ class PG2Manager:
         self._game_moves: crossmoves.Game | None = None
         self._merging = False
         self._clothes_index: dict[str, str] | None = None
+        self._items: dict[str, Garment] | None = None
         self._load()
         self.history.capture("Opened")
 
@@ -148,6 +167,9 @@ class PG2Manager:
         # What Save does with the clothes: "on" gives them all, "off" takes back
         # those given earlier, "" leaves them alone.
         self.clothes: str = str(state.get("clothes") or "")
+        # {player uid: item ids he wears from the next Save on}
+        self.outfits: dict[str, list[str]] = {u: list(v) for u, v in
+                                              state.get("outfits", {}).items()}
         self.roster = pg2roster.PG2Roster(self.archive, state.get("roster"))
         self.files: dict[str, dict] = _read_json(self.store / "files.json", {})
         # {player: {"label", "slots" (blueprint property: asset), "paths", "recipe"}}
@@ -163,6 +185,7 @@ class PG2Manager:
         for key, value in (("camera", cameras), ("roster", roster), ("xp", self.xp),
                            ("real_player", self.real_player),
                            ("unlock", self.unlock), ("clothes", self.clothes),
+                           ("outfits", self.outfits),
                            ("looks", self.looks), ("moves", self.moves.rows),
                            ("made_clothes", [r.to_dict() for r in self.made_clothes]),
                            ("slider_options", self.slider_options if self.values["sliders"]
@@ -206,9 +229,10 @@ class PG2Manager:
 
     @property
     def pending(self) -> set[str]:
-        """What Save would write: "pak", and "save" when XP or unlocks wait."""
+        """What Save would write: "pak", and "save" when XP, unlocks or outfits wait."""
         out = {"pak"} if self._current() != self._base else set()
-        return out | ({"save"} if self.xp or self.unlock or self.clothes else set())
+        return out | ({"save"} if self.xp or self.unlock or self.clothes or self.outfits
+                      else set())
 
     # ------------------------------------------------------------- undo etc.
 
@@ -335,7 +359,7 @@ class PG2Manager:
         path = self.save_path()
         save = pg2save.load(path) if path and Path(path).is_file() else None
         forgotten = self._forget_removed(save)
-        if (self.xp or self.unlock or self.clothes) and save is None:
+        if (self.xp or self.unlock or self.clothes or self.outfits) and save is None:
             raise PG2ManagerError("There is no PG2 save to put XP, players or clothes in: "
                                   "start the game once.")
         unlocked = save.unlock(self._earnable()) if self.unlock else 0
@@ -361,13 +385,15 @@ class PG2Manager:
         elif self.clothes == "off":
             save.lock_clothes(given)
             given = []
+        if self.outfits:
+            given = self._put_on(save, given)
         files = self.build()
         ini = pg2config.validate_ini(self.values["ini"])
         done, note = [], self.data / "written_ini.json"
 
         # The save goes first: a save without a player the pak still has is
         # harmless, the other way round could stop the game from starting.
-        if self.xp or self.unlock or self.clothes or forgotten or worn_out:
+        if self.xp or self.unlock or self.clothes or self.outfits or forgotten or worn_out:
             for uid, value in self.xp.items():
                 save.set_experience(uid, value)
             if save.dirty:
@@ -375,11 +401,11 @@ class PG2Manager:
                 _write_json(made_note, sorted(ever | made))
                 done.append(f"save file ({unlocked} players unlocked)" if unlocked
                             else "save file")
-            if self.clothes:
+            if self.clothes or self.outfits:
                 _write_json(self.data / "clothes_given.json", given)
             if forgotten:
                 done.append(f"{', '.join(forgotten)} taken out of the save")
-            self.xp, self.unlock, self.clothes = {}, False, ""
+            self.xp, self.unlock, self.clothes, self.outfits = {}, False, "", {}
         if files or self.pak_path.exists():
             self._write_pak(files)
             done.append("mods" if files else "mod pak removed")
@@ -434,6 +460,7 @@ class PG2Manager:
                     "XP edit": len(self.xp), "player unlock": int(self.unlock),
                     "Real Player %": int(self.real_player),
                     "clothes unlock": int(bool(self.clothes)),
+                    "outfit": len(self.outfits),
                     "camera setting": sum(len(v) for v in self.camera.values())})
         names = {"sliders": "slider", "rules": "rule", "physics": "physics setting",
                  "season": "season setting", "season_teams": "season team",
@@ -473,6 +500,7 @@ class PG2Manager:
         self.values = {k: {} for k in DICT_SECTIONS}
         self.camera = {c: {} for c in pg2config.CAMERAS}
         self.slider_options, self.xp, self.unlock, self.clothes = {}, {}, False, ""
+        self.outfits = {}
         self.real_player = False
         edits = {a: r for a, r in self.roster.edits.items() if a in added}
         self.roster = pg2roster.PG2Roster(self.archive, {"added": added, "players": edits})
@@ -958,6 +986,133 @@ class PG2Manager:
             self.clothes = want
             self._edited("Unlock clothes" if on else "Only clothes you earned")
 
+    # ------------------------------------------------------------- what players wear
+
+    def closet(self) -> dict[str, Garment]:
+        """{item id: garment} of everything a player can wear, own clothes too."""
+        if self._items is None:
+            self._items = {}
+            for asset in pg2look.item_assets(self.archive):
+                blueprint = pg2look.Blueprint(self.archive, asset)
+                uid = str(blueprint.get("ItemID") or "")
+                if uid in self._closet():
+                    item = pg2look.read_item(self.archive, asset)
+                    self._items[uid] = Garment(
+                        item, pg2look.item_name(item),
+                        tuple(map(str, blueprint.get("ExclusiveCharacterIDs") or ())),
+                        LEVELS.get(str(blueprint.get("CharacterLevelRequired")).rsplit("::", 1)[-1], 1))
+        out = dict(self._items)
+        if self.made_clothes:
+            room = self._room()
+            for r in self.made_clothes:
+                out[r.item_id] = Garment(pg2look.read_item(room, r.asset),
+                                         f"{r.kind}: {r.name} (yours)")
+        return out
+
+    def outfits_worn(self) -> dict[str, list[str]]:
+        """{player uid: item ids} for every owned player, waiting edits included."""
+        path = self.save_path()
+        if not path or not Path(path).is_file():
+            return {}
+        out = {c.character_id: list(c.worn) for c in pg2save.load(path).characters}
+        if self.unlock:
+            out.update({uid: [] for uid, _, _ in self._earnable() if uid not in out})
+        return {**out, **{u: list(v) for u, v in self.outfits.items() if u in out}}
+
+    @staticmethod
+    def with_clothes(worn: list[str], items: list[str], closet: dict) -> list[str]:
+        """`worn` with `items` put on, in place of what covers the same parts."""
+        def takes(uid):
+            return closet[uid].takes if uid in closet else set()
+        taken: set[int] = set()
+        for i in items:
+            if takes(i) & taken:
+                raise PG2ManagerError(f"{closet[i].name} goes where another chosen piece "
+                                      "already is.")
+            taken |= takes(i)
+        new = set().union(*map(takes, items))
+        return [i for i in worn if i not in items and not takes(i) & new] + list(items)
+
+    def _by_uid(self) -> dict[str, pg2roster.PlayerEntry]:
+        return {p.uid: p for p in self.roster.players()}
+
+    def cannot_wear(self, uid: str, items: list[str], closet: dict, xp: dict) -> str:
+        """Why the game would not let this player wear these, or ""."""
+        player = self._by_uid().get(uid)
+        for piece in (closet[i] for i in items):
+            if piece.only and uid not in piece.only:
+                return f"{piece.name} is made for one player only."
+            silver, gold = self.rank_xp(player.rarity if player else "Common")
+            have = xp.get(uid, 0)
+            if have < {2: silver, 3: gold}.get(piece.level, 0):
+                rank = pg2save.LEVEL_NAMES[piece.level - 1]
+                return (f"{piece.name} needs a {rank.lower()} player, and "
+                        f"{player.name if player else uid} is not there yet.")
+        return ""
+
+    def dress(self, uids: list[str], items: list[str]) -> int:
+        """Put clothes on owned players at the next Save. No items: their uniform.
+
+        Pieces still locked are unlocked with it. Returns how many players change.
+        """
+        now, closet = self.outfits_worn(), self.closet() if items else {}
+        if not now:
+            raise PG2ManagerError("There is no PG2 save yet: start the game once.")
+        unknown = [i for i in items if i not in closet]
+        if unknown:
+            raise PG2ManagerError(f"no such clothing: {', '.join(unknown)}")
+        saved = {c.character_id: list(c.worn) for c in pg2save.load(self.save_path()).characters}
+        xp = self.experience()
+        for uid in uids:
+            if uid not in now:
+                raise PG2ManagerError("Only players you own can be dressed.")
+            why = self.cannot_wear(uid, items, closet, xp)
+            if why:
+                raise PG2ManagerError(why)
+        changed = 0
+        for uid in uids:
+            wear = self.with_clothes(now[uid], items, closet) if items else []
+            if wear == now[uid]:
+                continue
+            changed += 1
+            self.outfits.pop(uid, None)
+            if wear != saved.get(uid, []):
+                self.outfits[uid] = wear
+        if changed:
+            self._edited("Dress players" if items else "Back to the uniform")
+        return changed
+
+    def _put_on(self, save: pg2save.PG2Save, given: list[str]) -> list[str]:
+        """Dress players in the save; returns the clothes this app has given."""
+        free = {**self._closet(), **dict(pg2clothes.owned(self.made_clothes))}
+        # A piece of the user's own may have been removed since.
+        outfits = {u: [i for i in v if i in free or i in save.clothes]
+                   for u, v in self.outfits.items()}
+        locked = {i for v in outfits.values() for i in v} - set(save.clothes)
+        save.unlock_clothes([(i, free[i]) for i in sorted(locked)])
+        save.dress(outfits)
+        return sorted({*given, *(locked & set(self._closet()))})
+
+    def _room(self, asset: str = "") -> pg2clothes.Wardrobe:
+        """The game's files with the staged ones in front, `asset`'s blueprint too."""
+        files = {a + e: self._file(a, e).read_bytes() for a, row in self.files.items()
+                 for e in row["exts"]}
+        if asset in self.looks or asset in self.roster.added or asset in self.roster.edits:
+            parts = self.roster.read(asset)
+            if asset in self.looks:
+                parts = pg2dress.wear(self.archive, parts, self.looks[asset]["slots"])
+            files[asset + ".uasset"], files[asset + ".uexp"] = parts
+        return pg2clothes.Wardrobe(self.archive, files)
+
+    def dressed(self, asset: str, items: list[str]):
+        """(look, painter) of a player in these clothes, for a picture."""
+        room, closet = self._room(asset), self.closet() if items else {}
+        look = pg2look.player_look(room, asset)
+        chosen = [closet[i].item for i in items if i in closet]
+        if chosen:
+            look = pg2closet.wear(room, look, look, chosen)[0]
+        return look, pg2look.Painter(room, 512)
+
     # ------------------------------------------------------------- the user's own clothes
 
     def add_clothes(self, base: str, name: str, images: dict, away_images: dict | None = None):
@@ -998,6 +1153,7 @@ class PG2Manager:
         state.pop("xp", None)
         state.pop("unlock", None)
         state.pop("clothes", None)
+        state.pop("outfits", None)
         if not state and not self.files:
             raise PG2ManagerError("There are no PG2 edits to export.")
         path = Path(path)

@@ -604,13 +604,40 @@ everything takes the edits out again.
 
 - **Roster and Teams**: names, team, ratings, height, movement, XP, added
   players, team names. **Max out every player** takes everyone in your save to
-  gold; your own profile level is left alone.
+  gold; your own profile level is left alone. The rank above it, diamond, comes
+  from finishing a player's challenges in the game.
 - **Textures, Audio, Models**: browse, export and replace, as for PG1. Only
   static models can be replaced from a file, not heads or bodies.
 - **Gameplay**: sliders, both cameras, rules, ball physics, loading tips.
 - **Season**: team strength, gift players and season rules.
+- **Dress players**: put any clothes in the closet on one player or many, with a
+  picture first (see below).
 - **Clothes**: make your own beside the 496 the game has (see below).
 - **Import from PG1**: players and moves (see above).
+
+### Dress players
+
+Pick players you own and up to one piece each for the chest, legs and feet, or an
+outfit, which is all three. The picture shows the first player in it, over what
+they already wear. **Put on** stages it, **Back to the uniform** takes everything
+off, and Save writes it to your save file after a backup. It is the list the
+game's own Customize screen keeps, so you can go on changing clothes there.
+
+Who can wear what follows the game's own rules. Any player you own can wear 416 of
+the 496 pieces. Another 61 need a silver or gold player, which **Max out every
+player** takes care of. The last 19 are outfits made for one star each (Anthony
+Davis, Dirk Nowitzki, Stephen Curry and others), and the app puts them on nobody
+else: they are shaped for that star's build, so on another one hats float and arms
+do not line up. Opening them up to players of the same build has not been tried.
+On the PG1 side, Import from PG2 does not hold these rules, so look at the picture
+before putting one of the 19 on someone.
+
+A piece you had not unlocked is unlocked with it; unticking
+**Unlock all clothing** takes it back, off whoever wears it.
+
+Checked in game (2026-12-26): players dressed this way wear it in Cards Collection,
+on the player select screen and through an Exhibition match, on the computer's team
+too, and the game writes the same list when you dress someone there.
 
 ### Your own clothes
 

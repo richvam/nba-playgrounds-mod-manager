@@ -262,6 +262,36 @@ def main() -> int:
         h.settle()
         check("a second press has nothing to do", "already gold" in h.status, h.status)
 
+    if save.is_file():
+        print("dress players")
+        h.go("Dress players")
+        d = v.dress
+        uid = d.players_all[0][0]
+        shirt, other = [i for i, g in d.closet.items() if g.item.kind == "Shirt"
+                        and g.level == 1][:2]
+        check("players and clothes are listed", len(d.players_all) > 20
+              and len(d.items_all) > 400, h.status)
+        d.players.pick(uid)
+        h.settle()
+        check("he is drawn in what he wears", d._photo is not None and "uniform" in d.now["text"])
+        d.kind.set("Shirt")
+        d.fill()
+        check("the closet can be narrowed", len(d.items.shown) == 86, len(d.items.shown))
+        d._photo = None
+        d.items.pick(shirt)
+        h.settle()
+        check("and in what is picked", d._photo is not None and str(d.view["image"]))
+        d.put_on()
+        h.settle(6)
+        check("Put on", m.outfits == {uid: [shirt]} and d.names[shirt] in d.now["text"], h.status)
+        d.items.pick(shirt, other)
+        h.settle()
+        check("a clash is said, not drawn", "already is" in d.view["text"], d.view["text"])
+        d.items.pick()
+        d.take_off()
+        h.settle(6)
+        check("Back to the uniform", not m.outfits, h.status)
+
     print("clothes")
     h.go("Clothes")
     c = v.clothes

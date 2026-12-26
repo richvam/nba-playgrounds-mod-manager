@@ -16,6 +16,7 @@ challenge bonuses to the blueprint's base values.
 
 `Data.UnlockedVanityItems` has one NB2UnlockedVanityItem per owned piece of
 clothing: `VanityItemID` and `FromBloodlines`. `unlock_clothes` adds to it.
+`VanityItemsConfigured` lists the `VanityItemID`s a player wears; `dress` sets it.
 
 An owned player's `Experience` is patched in place.
 `unlock` adds players, each marked with the free content he belongs to, exactly
@@ -55,6 +56,8 @@ class Character:
     bloodlines: tuple
     challenges: tuple
     offset: int                # of the XP int32, in the whole file
+    worn: tuple = ()           # item IDs of the clothes put on him in the closet
+    worn_at: tuple = ()        # (count's place, first item, end, sizes' places)
 
 
 def is_free(bloodline: str) -> bool:
@@ -193,16 +196,19 @@ class PG2Save:
                 # What he wears: one string per item, counted in front.
                 worn, r = f["VanityItemsConfigured"], f["VanityItemsConfigured"] + 4
                 worn_size_at = next(t[5] for t in tags if t[0] == "VanityItemsConfigured")
+                wears = []
                 for _ in range(struct.unpack_from("<i", d, worn)[0]):
                     item_id, used = text(d, r)
                     self._mentions.append((item_id, r, r + used, worn,
                                            (*self._lists[name][2], worn_size_at)))
                     r += used
+                    wears.append(item_id)
                 self.characters.append(Character(
                     text(d, f["CharacterID"])[0], text(d, f["CharacterName"])[0],
                     struct.unpack_from("<i", d, f["Experience"])[0],
                     strings(f["FromBloodlines"]), strings(f["ChallengesCompleted"]),
-                    f["Experience"]))
+                    f["Experience"], tuple(wears),
+                    (worn, worn + 4, r, (*self._lists[name][2], worn_size_at))))
             if q != p + size:
                 raise SaveError(f"the {name} list does not end where it should")
 
@@ -253,6 +259,34 @@ class PG2Save:
         gone = set(item_ids) & set(self.clothes)
         self._cut([m[1:] for m in self._mentions if m[0] in gone])
         return len(gone)
+
+    def dress(self, outfits: dict[str, list[str]]) -> int:
+        """Set what owned players wear: `{character id: item ids}`, empty for their
+        uniform. Returns how many changed. The items have to be owned."""
+        todo = [(self.by_id[uid], tuple(items)) for uid, items in outfits.items()
+                if uid in self.by_id and self.by_id[uid].worn != tuple(items)]
+        if not todo:
+            return 0
+        if not self.digest_ok:
+            raise SaveError("the save was already damaged when it was opened")
+        missing = {i for _, items in todo for i in items} - set(self.clothes)
+        if missing:
+            raise SaveError(f"clothes that are not in the closet: {', '.join(sorted(missing))}")
+        data = bytearray(self.data)
+        # From the end, so the places still to be changed do not move.
+        for who, items in sorted(todo, key=lambda t: -t[0].worn_at[0]):
+            count_at, start, end, sizes = who.worn_at
+            block = b"".join(map(savegame._fstring_bytes, items))
+            struct.pack_into("<i", data, count_at, len(items))
+            for at in sizes:
+                struct.pack_into("<q", data, at, struct.unpack_from("<q", data, at)[0]
+                                 + len(block) - (end - start))
+            data[start:end] = block
+        struct.pack_into("<i", data, 20, len(data) - HEADER)
+        self.data = data
+        self._parse(bytes(data))
+        self.dirty = True
+        return len(todo)
 
     def _naming(self, ids: set[str]) -> tuple[list[tuple], list[tuple]]:
         """Where the save names these players: entries to cut, and names to swap.
