@@ -18,7 +18,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from nbapg import audio, playback
 
-import ui_theme
+from ui import theme as ui_theme
 
 APPLIED = "✓"
 QUEUED = "•"

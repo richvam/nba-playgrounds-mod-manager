@@ -88,7 +88,7 @@ def main() -> int:
         return 2
     window.withdraw()
 
-    from ui_campaign import CampaignTab
+    from ui.campaign import CampaignTab
 
     app = FakeApp(mm)
     tab = CampaignTab(window, app)
@@ -115,7 +115,7 @@ def main() -> int:
 
         # Every dropdown must offer only what the writer would accept.
         print("\ndropdowns")
-        import ui_campaign
+        from ui import campaign as ui_campaign
         for name, enum, title in ui_campaign.ROUND_FIELDS + ui_campaign.TOURNAMENT_FIELDS:
             offered = list(getattr(tab, f"box_{name}").cget("values"))
             literals = [campaign.short(v) for v in tab.enums[enum]]

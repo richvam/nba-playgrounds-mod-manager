@@ -10,8 +10,8 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from nbapg import lookview, pg2look, pg2manager, pg2save
-from ui_import import Page, Picker, Side, _labelled, _stem
-from ui_values import QUIET
+from ui.importer import Page, Picker, Side, _labelled, _stem
+from ui.values import QUIET
 
 TITLE = "Dress players"
 UNIFORM = "the uniform"

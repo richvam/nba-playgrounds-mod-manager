@@ -16,7 +16,7 @@ from tkinter import messagebox, ttk
 
 from nbapg import gameconfig
 
-import ui_theme
+from ui import theme as ui_theme
 
 CHANGED_COLOUR = ui_theme.CHANGED
 QUIET_COLOUR = ui_theme.QUIET

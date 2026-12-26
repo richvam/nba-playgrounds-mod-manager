@@ -24,8 +24,8 @@ from PIL import Image, ImageTk
 
 from nbapg import mesh, meshexport, meshimport, meshindex, render3d
 
-from ui_courts import CourtFilter
-import ui_theme
+from ui.courts import CourtFilter
+from ui import theme as ui_theme
 
 CHECK = "✓"
 

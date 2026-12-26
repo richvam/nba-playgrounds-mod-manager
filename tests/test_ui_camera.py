@@ -58,7 +58,7 @@ def main() -> int:
         return 2
     window.withdraw()
 
-    import ui_camera
+    from ui import camera as ui_camera
 
     app = FakeApp(mm)
     page = ui_camera.CameraPage(window, app)

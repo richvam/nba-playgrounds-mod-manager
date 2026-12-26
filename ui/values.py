@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import tkinter as tk
 from dataclasses import dataclass
-import ui_theme
+from ui import theme as ui_theme
 from tkinter import ttk
 
 CHANGED = ui_theme.CHANGED

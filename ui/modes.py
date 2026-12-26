@@ -14,7 +14,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from nbapg import modes
 
-import ui_theme
+from ui import theme as ui_theme
 
 QUIET_COLOUR = ui_theme.QUIET
 FILE_TYPES = [("Game mode", "*" + modes.FILE_SUFFIX), ("All files", "*.*")]

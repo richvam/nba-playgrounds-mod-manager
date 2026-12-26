@@ -23,7 +23,7 @@ from PIL import Image, ImageTk
 
 from nbapg import appearance, modmanager, pg2, pg2port
 
-import ui_theme
+from ui import theme as ui_theme
 
 QUIET_COLOUR = ui_theme.QUIET
 WARN_COLOUR = ui_theme.CHANGED

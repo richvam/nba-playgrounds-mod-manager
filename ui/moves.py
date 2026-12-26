@@ -18,7 +18,7 @@ import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import messagebox, ttk
 
-import ui_theme
+from ui import theme as ui_theme
 
 QUIET_COLOUR = ui_theme.QUIET
 

@@ -14,7 +14,7 @@ from tkinter import messagebox, ttk
 from PIL import ImageTk
 
 from nbapg import crossmoves, gamepath, lookview, pg1look, pg2, pg2closet, pg2clothes, pg2look
-from ui_values import CHANGED, QUIET
+from ui.values import CHANGED, QUIET
 
 TITLE = "Import"
 NEW, REPLACE = "new", "replace"

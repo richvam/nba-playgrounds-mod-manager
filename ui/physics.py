@@ -14,7 +14,7 @@ from tkinter import messagebox, ttk
 
 from nbapg import gameconfig
 
-import ui_theme
+from ui import theme as ui_theme
 
 CHANGED = ui_theme.CHANGED
 QUIET = ui_theme.QUIET

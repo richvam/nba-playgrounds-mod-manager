@@ -12,7 +12,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from nbapg import modpack
 
-import ui_theme
+from ui import theme as ui_theme
 
 FILE_TYPES = [("Mod pack", "*" + modpack.FILE_SUFFIX), ("All files", "*.*")]
 

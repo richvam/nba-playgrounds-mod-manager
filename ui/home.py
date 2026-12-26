@@ -14,10 +14,10 @@ from tkinter import messagebox, ttk
 
 from nbapg import __version__, gamepath, plugins, updates
 
-import ui_packs
-import ui_progress
-import ui_theme
-from ui_roster import ScrollableFrame
+from ui import packs as ui_packs
+from ui import progress as ui_progress
+from ui import theme as ui_theme
+from ui.roster import ScrollableFrame
 
 OK_COLOUR = ui_theme.GOOD
 BAD_COLOUR = ui_theme.BAD

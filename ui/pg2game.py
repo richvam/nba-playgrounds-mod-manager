@@ -17,14 +17,14 @@ from PIL import ImageTk
 from nbapg import (audio, meshimport, pg2, pg2campaign, pg2config, pg2manager, pg2mesh,
                    pg2roster, pg2save, pg2server)
 from nbapg import pg2gameplay as gp
-import ui_progress
-import ui_theme
-from ui_audio import AudioTab
-from ui_import import ImportTab, ToPG2
-from ui_models import ModelsTab
-from ui_pg2clothes import PG2Clothes
-from ui_pg2dress import PG2Dress
-from ui_values import CHANGED, QUIET, Item, ValuesPage, ValuesPanel
+from ui import progress as ui_progress
+from ui import theme as ui_theme
+from ui.audio import AudioTab
+from ui.importer import ImportTab, ToPG2
+from ui.models import ModelsTab
+from ui.pg2clothes import PG2Clothes
+from ui.pg2dress import PG2Dress
+from ui.values import CHANGED, QUIET, Item, ValuesPage, ValuesPanel
 
 TITLE = "NBA 2K Playgrounds 2"
 CHECK = "✓"

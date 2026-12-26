@@ -14,9 +14,9 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from nbapg import roster
-from ui_order import OrderBox
+from ui.order import OrderBox
 
-import ui_theme
+from ui import theme as ui_theme
 
 QUIET = ui_theme.QUIET
 # Placeholders the game may treat specially (no team, the old default); not

@@ -19,11 +19,14 @@ python app.py
 | Path | What lives there |
 | --- | --- |
 | `app.py` | Entry point and the Textures tab |
-| `ui_audio.py`, `ui_models.py`, `ui_roster.py` | The other three tabs |
-| `ui_pg2game.py`, `ui_values.py` | The NBA 2K Playgrounds 2 tabs, and the settings list they share |
+| `ui/audio.py`, `ui/models.py`, `ui/roster.py` | The other three tabs |
+| `ui/` | The rest of the window: one module per tab, and what they share |
+| `ui/pg2game.py`, `ui/values.py` | The NBA 2K Playgrounds 2 tabs, and the settings list they share |
 | `nbapg/` | Everything that is not UI — pak, asset, texture, audio, mesh and roster code |
 | `tests/` | One suite per area, run directly with `python` |
-| `docs/` | Screenshots used by the README |
+| `packaging/`, `tools/` | The installer, and the scripts that build a release and the plugins |
+| `plugins/` | Programs that run inside the game, in C |
+| `docs/` | Screenshots, the roadmap and the list of players only one game has |
 
 The `nbapg` package has no dependency on the UI. Keep it that way: format and
 container knowledge goes in `nbapg`, and the tab modules stay thin.

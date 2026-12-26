@@ -21,8 +21,8 @@ from tkinter import messagebox, ttk
 
 from nbapg import gameconfig
 
-from ui_roster import ScrollableFrame
-import ui_theme
+from ui.roster import ScrollableFrame
+from ui import theme as ui_theme
 
 CHANGED_COLOUR = ui_theme.CHANGED
 QUIET_COLOUR = ui_theme.QUIET

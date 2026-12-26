@@ -15,7 +15,7 @@ os.environ["LOCALAPPDATA"] = _STORE          # must happen before nbapg is impor
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import ui_roster  # noqa: E402
+from ui import roster as ui_roster  # noqa: E402
 from nbapg import campaign, gamepath, modmanager, realplayer, roster, sliders, unlockpacks, upackage, upak  # noqa: E402
 
 TEST_PAK = "NBAPlaygrounds-WindowsNoEditor_ZZZUnlockTest_P.pak"

@@ -13,7 +13,7 @@ from tkinter import ttk
 
 from nbapg import tips as tips_mod
 
-import ui_theme
+from ui import theme as ui_theme
 
 CHANGED = ui_theme.CHANGED
 QUIET = ui_theme.QUIET

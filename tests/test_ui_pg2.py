@@ -34,8 +34,8 @@ ROOT = pg2.resolve_pg2_root()
 os.environ["LOCALAPPDATA"] = str(_TMP / "local")
 
 import app as app_module  # noqa: E402
-import ui_pg2game  # noqa: E402
-import ui_progress  # noqa: E402
+from ui import pg2game as ui_pg2game  # noqa: E402
+from ui import progress as ui_progress  # noqa: E402
 
 FAILURES: list[str] = []
 SAID: list[str] = []

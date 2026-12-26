@@ -17,8 +17,8 @@ from PIL import Image, ImageTk
 
 from nbapg import animations, appearance, roster, rosteradd, savegame
 
-import ui_theme
-from ui_card import CardEditor
+from ui import theme as ui_theme
+from ui.card import CardEditor
 
 CHECK = "✓"
 ADDED = "+"
@@ -1356,7 +1356,7 @@ class RosterTab(ttk.Frame):
             return manager.animation_moves(entry.asset, action), manager.move_pool(action)
 
         def done(result):
-            from ui_moves import MovesDialog
+            from ui.moves import MovesDialog
             moves, pool = result
             dialog = MovesDialog(self.winfo_toplevel(), entry.name, action, moves, pool)
             self.wait_window(dialog)
@@ -1814,7 +1814,7 @@ class RosterTab(ttk.Frame):
     def _rating_tools(self):
         if self.app.manager is None:
             return
-        from ui_ratings import RatingsWindow
+        from ui.ratings import RatingsWindow
         RatingsWindow(self.winfo_toplevel(), self.app,
                       on_change=lambda: self._reload_players())
 

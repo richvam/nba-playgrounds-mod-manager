@@ -20,7 +20,7 @@ os.environ["LOCALAPPDATA"] = _STORE          # must happen before nbapg is impor
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from nbapg import gamepath, modmanager, modpack, rosteradd, teamorder  # noqa: E402
-from ui_order import OrderBox  # noqa: E402
+from ui.order import OrderBox  # noqa: E402
 
 TEST_PAK = "NBAPlaygrounds-WindowsNoEditor_ZZZOrderTest_P.pak"
 CONTENT = modmanager.DEFAULT_CONTENT_ASSET

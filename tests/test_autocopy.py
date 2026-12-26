@@ -26,7 +26,7 @@ from pg2_save_copy import copy_save  # noqa: E402
 
 ROOT = pg2.resolve_pg2_root()
 os.environ["LOCALAPPDATA"] = str(_TMP / "local")
-import ui_progress  # noqa: E402
+from ui import progress as ui_progress  # noqa: E402
 
 FAILURES: list[str] = []
 DAY = 86400

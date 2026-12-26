@@ -13,7 +13,7 @@ from tkinter import messagebox, ttk
 
 from nbapg import ratings
 
-import ui_theme
+from ui import theme as ui_theme
 
 QUIET = ui_theme.QUIET
 CHANGED = ui_theme.CHANGED

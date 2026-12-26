@@ -10,7 +10,7 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk
 
-import ui_theme
+from ui import theme as ui_theme
 
 QUIET = ui_theme.QUIET
 CHANGED = ui_theme.CHANGED

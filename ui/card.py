@@ -22,7 +22,7 @@ from PIL import ImageTk
 
 from nbapg import card, roster
 
-import ui_theme
+from ui import theme as ui_theme
 
 
 class CardEditor(ttk.Frame):

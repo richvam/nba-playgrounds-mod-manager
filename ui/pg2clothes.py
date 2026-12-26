@@ -9,7 +9,7 @@ from tkinter import colorchooser, filedialog, messagebox, ttk
 from PIL import Image, ImageTk
 
 from nbapg import pg2clothes, pg2tex
-from ui_values import QUIET
+from ui.values import QUIET
 
 IMAGE_TYPES = [("Images", "*.png *.tga *.bmp *.jpg *.jpeg"), ("All files", "*.*")]
 HOME, AWAY = "home", "away"

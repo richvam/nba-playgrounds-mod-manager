@@ -81,7 +81,7 @@ challenge value, a resizing challenge description and the Crazy Event. Enum
 literals are checked against the package's own name table, so a value the exe
 does not define cannot be written. The manager holds the edits (not the built
 bytes) in `mods/campaign.json` and exposes `campaign()`, `shipped_campaign()`,
-`apply_campaign()` and `restore_campaign()`. `ui_campaign.py` is the tab -
+`apply_campaign()` and `restore_campaign()`. `ui/campaign.py` is the tab -
 tournaments, rounds, the round editor, restore per tournament or whole, and
 bracket files - with `tests/test_ui_campaign.py` driving it against the real
 install. Still to do: the deferred items below, and an in-game test of a
@@ -104,7 +104,7 @@ stacking. `modmanager` already treats `NBDefaultContent` as a single override
 that several features contribute to; campaign edits become one more
 contributor.
 
-`ui_campaign.py` — left: 13 tournaments; middle: the 4 rounds; right: the
+`ui/campaign.py` — left: 13 tournaments; middle: the 4 rounds; right: the
 round editor with two opponent pickers (search across the roster, same widget
 as *Copy from player…*), dropdowns for AI level / rarity / length / challenge
 type, a number for the target, and the description text. A "Mod" tick per
@@ -160,7 +160,7 @@ class (`NBCameraThreePoint`: `StaticLocation`, `StaticRotation`, `FieldOfView=50
 
 ### Built 2026-09-01
 
-`ui_camera.py` is the Camera page, on the Gameplay tab beside the sliders,
+`ui/camera.py` is the Camera page, on the Gameplay tab beside the sliders,
 with `tests/test_ui_camera.py` driving it. Broadcast and Arcade are in and
 work; Drive has now been seen in game (2026-09-05) and retuned from the
 footage - see "About Drive" below. Every key is
@@ -723,9 +723,9 @@ the game: its colours, type and street-court feel.
 
 | # | Step | Plan | Unknowns |
 |---|---|---|---|
-| J1 | **Theme** — *built 2026-11-26 (`ui_theme.py`): dark asphalt, the game's orange tabs/accents, court-blue selection, rows sized to the font; every tab's colours come from one palette; Home > Classic look switches back on next start* | One theme module: dark asphalt background, the game's accent colours, larger tab bar, styled buttons, tables and sliders. Applied through `ttk` styles so the tab modules barely change | How far `ttk` can be pushed; if not far enough, a themed widget library is a new dependency to weigh |
+| J1 | **Theme** — *built 2026-11-26 (`ui/theme.py`): dark asphalt, the game's orange tabs/accents, court-blue selection, rows sized to the font; every tab's colours come from one palette; Home > Classic look switches back on next start* | One theme module: dark asphalt background, the game's accent colours, larger tab bar, styled buttons, tables and sliders. Applied through `ttk` styles so the tab modules barely change | How far `ttk` can be pushed; if not far enough, a themed widget library is a new dependency to weigh |
 | J2 | **Game art at runtime** — *built 2026-11-26: player card on the Roster tab, arena card on the Campaign tab, read from the user's paks (mods included), thumbnails cached in memory. 2026-11-27: team logos in the Teams list and both opponents' cards in the bracket editor* | Team logos beside team names, player card art in the roster and bracket editors, court cards in the campaign tab - read from the user's own paks through the texture code, so no game art ships with the app | Load time; cache thumbnails |
-| J3 | **Layout pass** — *2026-11-27: Home opens with a game-style menu of big tiles, one per editor; the player's card heads the Roster editor (J2); one Save/undo bar already serves every tab (E). 2026-11-27: the player editor is now the game's card (nbapg/card.py, ui_card.py): card art, rarity badge, rank ball and the select screen's panel, laid out from the game's own screen, every value editable in place; added players without their own art show the game's Cards_empty silhouette* | Home tab as a game-style main menu; player editor laid out like a player card; consistent Save / undo bar from section E on every tab | Best done together with E, since both touch every tab |
+| J3 | **Layout pass** — *2026-11-27: Home opens with a game-style menu of big tiles, one per editor; the player's card heads the Roster editor (J2); one Save/undo bar already serves every tab (E). 2026-11-27: the player editor is now the game's card (nbapg/card.py, ui/card.py): card art, rarity badge, rank ball and the select screen's panel, laid out from the game's own screen, every value editable in place; added players without their own art show the game's Cards_empty silhouette* | Home tab as a game-style main menu; player editor laid out like a player card; consistent Save / undo bar from section E on every tab | Best done together with E, since both touch every tab |
 | J4 | **Light touches** — *app icon built 2026-11-26: a basketball drawn with PIL at start-up (no image or game art ships). 2026-11-27: splash card at start-up, and optional menu sounds (the game's Pass_01/Accept_01 from the user's paks, off by default). Font done 2026-11-27: the game's UI font is TT Squares Black Italic (commercial); Chakra Petch Bold Italic (OFL, Google Fonts) is bundled in assets/fonts and registered privately for tabs, headings and the Home menu* | App icon, splash, optional menu sounds from the user's install | **Data check**: the game's UI font is inside the paks and cannot be bundled; pick a free look-alike |
 
 Fits the order alongside A3 Home tab: the theme (J1) first, since everything

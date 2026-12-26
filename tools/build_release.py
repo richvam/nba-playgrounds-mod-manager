@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from nbapg import APP_NAME, __version__  # noqa: E402
-from ui_theme import ball_image  # noqa: E402
+from ui.theme import ball_image  # noqa: E402
 
 BUILD, DIST = ROOT / "build", ROOT / "dist"
 FOLDER = DIST / APP_NAME

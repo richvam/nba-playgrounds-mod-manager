@@ -9,7 +9,7 @@ from tkinter import filedialog, messagebox, ttk
 from nbapg import autocopy, gamepath, pg2, pg2manager, pg2save, progressfile
 from nbapg.restorepoints import RestorePoints
 
-import ui_theme
+from ui import theme as ui_theme
 
 FILE_TYPES = [("Progress file", "*" + progressfile.SUFFIX), ("All files", "*.*")]
 

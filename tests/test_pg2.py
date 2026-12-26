@@ -515,7 +515,7 @@ def ui_check(mm, pg2_root, check) -> None:
         return
     window.withdraw()
     from nbapg import pg2
-    import ui_pg2
+    from ui import pg2 as ui_pg2
     app = _App(mm)
     try:
         pg2.remember_pg2_root(pg2_root)            # sandboxed config
