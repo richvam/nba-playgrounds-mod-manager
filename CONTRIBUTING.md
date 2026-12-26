@@ -26,7 +26,7 @@ python app.py
 | `tests/` | One suite per area, run directly with `python` |
 | `packaging/`, `tools/` | The installer, and the scripts that build a release and the plugins |
 | `plugins/` | Programs that run inside the game, in C |
-| `docs/` | Screenshots, the roadmap and the list of players only one game has |
+| `docs/` | The full guide, screenshots, the roadmap and the list of players only one game has |
 
 The `nbapg` package has no dependency on the UI. Keep it that way: format and
 container knowledge goes in `nbapg`, and the tab modules stay thin.
