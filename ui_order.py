@@ -10,8 +10,10 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk
 
-QUIET = "#888"
-CHANGED = "#a06000"
+import ui_theme
+
+QUIET = ui_theme.QUIET
+CHANGED = ui_theme.CHANGED
 
 
 class OrderBox(ttk.LabelFrame):

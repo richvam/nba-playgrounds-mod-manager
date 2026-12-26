@@ -95,7 +95,7 @@ original is instant and needs no backup.
 
 ### Gameplay sliders
 
-- **178 sliders across 14 categories**, covering every gameplay number the game
+- **259 sliders across 18 categories**, covering every gameplay number the game
   keeps in its data: CPU shot selection and shot success, on-fire behaviour,
   passing and dribbling, blocks and steals, pushes and elbows, rebounding,
   defensive positioning, tempo and strategy, plus the global movement, block and
@@ -151,9 +151,23 @@ game (2026-12-21): New York's reward set to 5 packs, all legendary, gave 5 gold
 packs after the final. Three held only legends; in the first two the game put
 the new add-on rookies first.
 
+#### Reorder tournaments
+
+**Swap with...** on the Campaign tab trades the selected tournament's arena
+and all four rounds (opponents, CPU level, rarity, match length, challenge)
+with another tournament's - in effect, moving it to the other's place in the
+campaign. What each position unlocks (its Crazy Event, ball and prize pack)
+stays where it is, so the reward curve is unchanged, and so does your
+progress in the save. The game's tournament list itself is never reordered:
+the map and the save both index it by a fixed C++ enum. Swapping the same two
+again puts them back. Checked in game (2026-11-26): with New York and Las
+Vegas swapped, the first tournament's marker on the map read "Las Vegas",
+opened on Las Vegas's opponents in every round and kept its own 4/4 progress;
+its preview picture stayed New York's.
+
 #### Tournament progress in your save
 
-**Tournament progress...** on the Campaign tab lists each tournament's state
+**Progress...** on the Campaign tab lists each tournament's state
 from your save - challenges done (the map's "2/4"), finished, rounds played -
 and can **Reset** tournaments (playable from the first round again, rewards
 winnable again) or **Complete** them (every round won with its challenge).
@@ -440,6 +454,11 @@ Three groups on **Gameplay > Sliders** tune progression, layered into
   (2026-11-12): with the thresholds lowered, bronze players showed as gold.
 - **Card Packs**: silver and gold pack prices and pack-content counts. The PC
   menus have no coin store, so these are unconfirmed.
+- **Card Packs - Level-up Rewards**: the pack your profile gets on each level-up,
+  in the game's four tiers (levels 1-10, 11-24, 25-49 and 50): how many packs,
+  gold or silver, how many new cards of each rarity are guaranteed, the chance
+  of each rarity per card, and the at-least-one-epic/legendary chances and how
+  fast they grow. Tournament prize packs are on the Campaign tab.
 
 Choosing a CPU difficulty preset now changes only the CPU sliders; event,
 progression and pack values stay as you set them.
@@ -527,6 +546,28 @@ court; everyone shooting a one-handed leaning shot that only PG1 has. In both,
 a move given to chosen players. Dunks, dribbles and passes go through the same
 steps but were not each singled out in game.
 
+### The player card
+
+The Roster tab shows the selected player's card the way the game's character
+select screen does:
+
+- **What's drawn:** his card art, the Epic or Legend badge, the bronze,
+  silver or gold rank ball, and the tilted white panel with his name,
+  "Weight / Height" and the eight card stats in the game's two columns.
+- **Value colours:** as in the game, red for 1-3, orange for 4-6 and green
+  for 7-10.
+- **Editing:** click any value on the card (a stat, the name, weight or
+  height) to change it in place, or scroll the mouse wheel over a stat to step
+  it. The card and the attribute form underneath share their values, so Save,
+  Reset and undo work as before.
+- **Inherited values:** a value the player inherits rather than stores can't
+  be changed, here or on the form.
+- **Custom players:** a player you added who has no card art of his own shows
+  the game's blank silhouette card instead of his donor's.
+
+The art, badges and balls are the game's own images, read from your install.
+The panel is drawn by the app, as the game draws it.
+
 ### Signature animations
 
 About 40 PG1 stars have their own dunks, jump shots, dribbles, passes, finger
@@ -537,6 +578,21 @@ A set adds the star's move to the ordinary ones, so it does not show every
 time. Rick Barry's underhand shot, for example, is drawn only when facing the
 basket from about 2 to 5 m, and then roughly one time in three. Checked in game
 (2026-12-21): Bob Pettit, given Barry's set, shot underhand.
+
+**Pick moves...** beside it builds one action's set move by move. The left list
+is the player's set now; the right list is every distinct move in the game,
+with when it is picked (direction, side of the hoop, distance band) and who
+plays it. Add moves, remove them, switch them on or off, reorder them and set
+their weight (how often one is picked among the moves that fit a situation).
+Each move is copied whole, with all its conditions; only its on/off flag and
+weight can be changed. The stock set already carries about 45 signature
+moves switched off - Pippen's and Shaq's dunks, Nowitzki's and
+Bird's jumpers, Iverson's and Maravich's dribbles, Magic's passes and more are
+in every player's set - so switching one on is all it takes to share it. **Shipped set**
+puts the player back. Picked sets travel in mod packs. Checked in game
+(2026-11-26): Al Horford with a picked 67-move dunk set (ten stock moves
+removed, Pippen's dunk switched on at weight 100) loaded and played an
+Exhibition match. Which dunk the game then chose was not watched for.
 
 ## NBA 2K Playgrounds 2
 
@@ -613,6 +669,69 @@ opponent, a player you own stands in.
 - Optional, for the PG2 tabs: NBA 2K Playgrounds 2 installed (your own copy; no
   PG2 files are included with this app)
 
+## Game plugins
+
+The Home tab's **Game plugins** box switches on small programs that run inside
+the game, for changes the data files can't make. Turning the first one on
+installs a loader beside the game's exe: `XAPOFX1_5.dll`, named after a DLL
+the game loads, which passes the game's own calls on to the real one in
+Windows. **Restore everything** takes the loader and every plugin out again.
+An `XAPOFX1_5.dll` that another tool put there is never touched.
+
+Two camera plugins ship with the app. Only one can be on at a time:
+
+- **Behind-the-ball camera:** a 2K-style view from behind the ball handler,
+  aimed at the hoop. It swings round with him as he moves along the arc, but
+  never more than 50 degrees off straight down the court, so it stays out of
+  the stands.
+- **Smart side camera:** the broadcast side view. It pans up to 20 degrees
+  toward the play so the hoop stays in shot, and tightens as the ball handler
+  nears the rim.
+
+NBA Playgrounds is played half-court: both teams attack one hoop and check the
+ball after a change of possession. So the camera never needs to turn round,
+and both plugins aim at that one hoop. They steer the game's own camera by
+feeding it targets each frame, and it eases toward them itself. **Checked in
+game (2026-11-27):** both modes held up through Exhibition matches.
+
+- **Plugins are code.** Turn on only ones you trust.
+- **Mod packs:** a pack can name plugins that ship with this app, but never
+  carries one and never turns one on.
+- **Offline only.** Don't use plugins in online matches.
+- **Checked in game (2026-11-27):** the loader started with the game, found
+  the engine's name table and object list within seconds, and loaded the
+  example plugin. That plugin read the match camera class and where its
+  settings live in memory.
+
+Writing a plugin: see [plugins/README.md](plugins/README.md).
+
+## The look
+
+The Home tab opens like the game does, with a menu of big buttons - Roster,
+Teams, Campaign, Gameplay, Textures, Models, Audio - above what is installed,
+Play and the restore points.
+
+The app wears the game's colours: dark asphalt, orange for the selected tab
+and the Play button, court blue for selections, and tables sized to your
+display. Every tab draws its highlight colours (edited, quiet, warning) from
+one palette, so they stay readable. Tabs, headings and the Home menu use
+Chakra Petch Bold Italic, a free look-alike for the game's own squared, heavy
+italic lettering (TT Squares, a commercial font that can't be shipped). It's
+bundled under the SIL Open Font License (`assets/fonts/OFL.txt`) and loaded
+for the app only; nothing is installed in Windows. Prefer plain Windows? Tick **Classic look**
+on the Home tab; it takes effect the next time the app starts.
+
+A small splash card shows while the app starts. Tick **Menu sounds** on the
+Home tab to hear the game's own interface clicks when you switch tabs or pick
+a menu tile; they are read from your install (a replaced sound plays
+replaced) and are off unless you turn them on.
+
+Game art from your own install shows where it helps: the selected player's
+card beside his details on the Roster tab (your repainted card, if you made
+one), each team's logo in the Teams list, and on the Campaign tab the two
+opponents' cards and the arena card of the round you are editing. Nothing from the
+game is bundled with the app; it is read from your paks when shown.
+
 ## Running it
 
 Double-click **`Run Mod Manager.bat`**. It installs the Python packages it needs
@@ -647,6 +766,22 @@ will get the best results by keeping the dimensions shown in the Details panel.
 Name your PNGs after the textures (`Cards_102_Kyrie_Irving.png`), put them in a
 folder, and use **Import folder…**. Anything that does not match a texture name
 is skipped and reported.
+
+### Reskin a whole court
+
+The **Court** filter on the Textures and Models tabs narrows either list to one
+of the 13 courts: the textures and meshes that court is built from, worked out
+from the court's own maps (so New York's list finds its Rucker Park floor in a
+folder that is not named after it), plus its arena card and reward art.
+Anything every court shares, such as the hoop and the ball, is left out. The
+first use after installing or updating the game takes about twenty seconds;
+after that it is instant.
+
+To reskin a court: pick it, click the list and press **Ctrl+A**, **Export
+selected...** to a folder, repaint what you like, then put just the files you
+changed in a folder of their own and **Import folder...** it - every PNG
+imported becomes a mod, so unchanged ones are best left out. Meshes work the same way with
+**Export listed...** on the Models tab. A finished court travels as a mod pack.
 
 ## How to replace a sound
 
@@ -994,7 +1129,7 @@ player whose height is locked, edit the base player they inherit from.
 Open the **Gameplay** tab.
 
 1. Pick a **difficulty preset** — Rookie, Pro, All-Star, Superstar or Hall of
-   Fame — and press **Load preset**. That fills all 178 sliders with a coherent
+   Fame — and press **Load preset**. That fills all 259 sliders with a coherent
    starting point. All-Star is the game's stock tuning.
 2. Choose a category on the left, or type in **Find** to search every category
    at once, and drag a slider or type an exact number next to it.

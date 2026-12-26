@@ -22,9 +22,10 @@ from tkinter import messagebox, ttk
 from nbapg import gameconfig
 
 from ui_roster import ScrollableFrame
+import ui_theme
 
-CHANGED_COLOUR = "#a06000"
-QUIET_COLOUR = "#888"
+CHANGED_COLOUR = ui_theme.CHANGED
+QUIET_COLOUR = ui_theme.QUIET
 
 
 class CameraRow:

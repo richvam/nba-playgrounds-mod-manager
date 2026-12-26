@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import tkinter as tk
 from dataclasses import dataclass
+import ui_theme
 from tkinter import ttk
 
-CHANGED = "#a06000"
-QUIET = "#888"
+CHANGED = ui_theme.CHANGED
+QUIET = ui_theme.QUIET
 
 
 @dataclass(frozen=True)

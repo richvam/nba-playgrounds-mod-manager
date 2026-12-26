@@ -194,6 +194,79 @@ def main() -> int:
         mm.copy_animation_set(BIRD, None, ["Shoot"])
         check("resetting restores the shipped Bird", not mm.is_modded(BIRD))
 
+        print("\nindividual moves")
+        default = mm.read_original(DEFAULT)
+        for action in animations.ACTIONS:
+            moves = animations.list_moves(default, action)
+            rebuilt = animations.build_set(default, action,
+                                           [(default, m.index, None, None) for m in moves])
+            if rebuilt != default:
+                check(f"{action}: all of _Default's moves rebuild it byte for byte", False)
+                break
+        else:
+            check("every action: all of _Default's moves rebuild it byte for byte", True)
+        stock_sig = [m for m in animations.list_moves(default, "Dunk")
+                     if m.montage == "BT01_Dunk_Pippen"]
+        own_sig = [m for m in animations.list_moves(pippen, "Dunk")
+                   if m.montage == "BT01_Dunk_Pippen"]
+        check("Pippen's dunk ships in the stock set switched off, and on in his",
+              stock_sig and all(m.disabled for m in stock_sig)
+              and own_sig and not any(m.disabled for m in own_sig)
+              and {m.key for m in stock_sig} == {m.key for m in own_sig})
+        pool = mm.move_pool("Dunk")
+        sig = next(p for p in pool if p["label"].startswith("Dunk_Pippen"))
+        check("the move pool lists each move once, crediting who plays it",
+              len(pool) >= 77 and pool[0]["stock"] and not sig["stock"]
+              and "Scottie Pippen" in sig["owners"]
+              and len({(p["from"], p["index"]) for p in pool}) == len(pool),
+              f"{len(pool)} moves, Pippen's dunk: {sig['owners']}")
+        picks = [{"from": DEFAULT, "index": 0}, {"from": DEFAULT, "index": 1, "disabled": True},
+                 {"from": DEFAULT, "index": 2, "weight": 9}, {"from": sig["from"], "index": sig["index"], "disabled": False}]
+        mm.set_animation_moves(BIRD, "Dunk", picks)
+        bird_moves = animations.list_moves(mm.read_effective(BIRD), "Dunk", BIRD)
+        check("Bird plays exactly the picked dunks",
+              [m.montage for m in bird_moves] == ["BT01_Dunk_01", "BT01_Dunk_01", "BT01_Dunk_02",
+                                                  "BT01_Dunk_Pippen"],
+              str([m.montage for m in bird_moves]))
+        check("with the switched-off and reweighted ones as set",
+              [m.disabled for m in bird_moves] == [False, True, False, False]
+              and bird_moves[2].weight == 9)
+        check("the rest of Bird is byte-identical", own_bytes(mm.read_effective(BIRD))
+              == own_bytes(bird))
+        check("the montage package of the signature dunk resolves", not [
+            p for p in animations.package_paths(animations.montages(mm.read_effective(BIRD), "Dunk"))
+            if not mm.resolve_asset(animations.asset_of_package(p))])
+        stored = mm.mod_record(BIRD).animations["Dunk"]
+        check("stored as picks, only what differs", stored[1] == {"from": DEFAULT, "index": 1,
+                                                                "disabled": True}
+              and stored[0] == {"from": DEFAULT, "index": 0})
+        listed = mm.animation_moves(BIRD, "Dunk")
+        check("the editor reads the set back with labels and flags",
+              [m["disabled"] for m in listed] == [False, True, False, False]
+              and listed[3]["label"].startswith("Dunk_Pippen") and listed[2]["weight"] == 9)
+        mm.edit_player(BIRD, {"DNK": 4})
+        check("a stat edit rebuilds the picked set", [m.montage for m in animations.list_moves(
+            mm.read_effective(BIRD), "Dunk", BIRD)][-1] == "BT01_Dunk_Pippen")
+        mm.edit_player(BIRD, {})
+        check("stock Bird's shot set comes back as its own moves",
+              [m["from"] for m in mm.animation_moves(BIRD, "Shoot")][:1] == [BIRD])
+        mm.set_animation_moves(BIRD, "Dunk", [{"from": DEFAULT, "index": i}
+                                              for i in range(len(animations.list_moves(default, "Dunk")))])
+        check("picking exactly the shipped set is no edit", not mm.is_modded(BIRD))
+        mm.set_animation_moves(asset, "Pass", [{"from": DEFAULT, "index": 0},
+                                               {"from": DEFAULT, "index": 1}])
+        check("an added player takes a picked set too",
+              len(animations.list_moves(mm.read_effective(asset), "Pass", asset)) == 2
+              and len(animations.list_moves(mm.read_original(asset), "Pass", asset)) == 2)
+        mm.set_animation_moves(asset, "Pass", None)
+        check("and drops it again", "Pass" not in animations.overridden_actions(
+            mm.read_effective(asset)))
+        try:
+            mm.set_animation_moves(BIRD, "Dunk", [{"from": DEFAULT, "index": 999}])
+            check("a move that does not exist is refused", False)
+        except modmanager.ModManagerError:
+            check("a move that does not exist is refused", True)
+
         print("\nerrors")
         try:
             mm.copy_animation_set(asset, HARDAWAY, ["Dunk"], apply=False)

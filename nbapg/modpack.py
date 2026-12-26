@@ -51,15 +51,19 @@ SLIDERS, CAMPAIGN, RULES, CAMERA = "sliders", "campaign", "rules", "camera"
 TEAM, TIPS, PHYSICS = "team", "tips", "physics"
 MOVE = "move"
 LINE_UP = "team_order"
+# A pack can name game plugins it wants, never carry or switch one on: plugins
+# are programs, so the receiver turns them on themselves, and only plugins
+# this app ships can be named at all.
+PLUGIN = "plugin"
 ORDER = (ADDED, PG2, TEAM, PLAYER, LINE_UP, TEXTURE, MODEL, AUDIO, SLIDERS, CAMPAIGN, TIPS, RULES,
-         PHYSICS, CAMERA, MOVE)
+         PHYSICS, CAMERA, MOVE, PLUGIN)
 KIND_TITLES = {
     MOVE: "PG2 move", LINE_UP: "Player order",
     "tips": "Loading tips",
     "physics": "Physics",
     TEXTURE: "Texture", MODEL: "Model", AUDIO: "Sound", PLAYER: "Player edit",
     ADDED: "Added player", PG2: "PG2 player", TEAM: "Team name", SLIDERS: "CPU sliders",
-    CAMPAIGN: "Campaign", RULES: "Match rules", CAMERA: "Camera",
+    CAMPAIGN: "Campaign", RULES: "Match rules", CAMERA: "Camera", PLUGIN: "Game plugin",
 }
 
 
@@ -204,6 +208,11 @@ def collect(mm) -> tuple[Pack, dict[str, Path]]:
     if camera:
         pack.entries.append(Entry("camera", CAMERA, f"{len(camera)} setting(s)",
                                   {"values": camera}))
+    from . import plugins
+    shipped = {p.name for p in plugins.available()}
+    for name in plugins.enabled(mm.game_root):
+        if name in shipped:
+            pack.entries.append(Entry(f"plugin:{name}", PLUGIN, name, {"plugin": name}))
     return pack, files
 
 
@@ -321,6 +330,17 @@ def preview(mm, pack: Pack) -> list[tuple[Entry, str, bool]]:
             rows.append((e, "replaces your physics" if mm.user_physics() else "new", True))
         elif e.kind == CAMERA:
             rows.append((e, "replaces your camera" if mm.user_camera() else "new", True))
+        elif e.kind == PLUGIN:
+            from . import plugins
+            name = str(e.data.get("plugin", ""))
+            if name in plugins.enabled(mm.game_root):
+                rows.append((e, "asks for a game plugin you already have on", False))
+            elif any(p.name == name for p in plugins.available()):
+                rows.append((e, "asks for a game plugin (a program that runs in the game) - "
+                                "not turned on; do that yourself on the Home tab", False))
+            else:
+                rows.append((e, "asks for a game plugin this app does not have - skipped",
+                             False))
     return rows
 
 
@@ -340,6 +360,16 @@ class Conflict:
     same: bool = False        # the pack's version equals yours: nothing to do
 
 
+def _show(value):
+    """A value as a conflict line shows it: a picked move set by its size, a
+    player blueprint by its file name."""
+    if isinstance(value, list):
+        return f"{len(value)} picked moves"
+    if isinstance(value, str) and value.endswith(".uasset"):
+        return value.rsplit("/", 1)[-1].removesuffix(".uasset")
+    return value
+
+
 def _dict_diff(mine: dict, theirs: dict, labels: dict | None = None) -> list[str]:
     labels = labels or {}
     out = []
@@ -347,11 +377,11 @@ def _dict_diff(mine: dict, theirs: dict, labels: dict | None = None) -> list[str
         a, b = mine.get(key), theirs.get(key)
         name = labels.get(key, key)
         if key not in theirs:
-            out.append(f"{name}: yours {a} (the pack does not set it)")
+            out.append(f"{name}: yours {_show(a)} (the pack does not set it)")
         elif key not in mine:
-            out.append(f"{name}: pack sets {b}")
+            out.append(f"{name}: pack sets {_show(b)}")
         elif a != b:
-            out.append(f"{name}: yours {a}, pack {b}")
+            out.append(f"{name}: yours {_show(a)}, pack {_show(b)}")
     return out
 
 

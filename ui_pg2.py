@@ -23,8 +23,10 @@ from PIL import Image, ImageTk
 
 from nbapg import appearance, modmanager, pg2, pg2port
 
-QUIET_COLOUR = "#888"
-WARN_COLOUR = "#a06000"
+import ui_theme
+
+QUIET_COLOUR = ui_theme.QUIET
+WARN_COLOUR = ui_theme.CHANGED
 PREVIEW = 220
 AUTO_OUTFIT = "Auto (a team-mate's kit)"
 NO_ANIMATIONS = "Stock (no signature moves)"

@@ -26,8 +26,8 @@ from typing import Callable
 
 from PIL import Image, ImageDraw
 
-from . import (animations, appearance, audio, campaign, catalog, crossmoves, gameconfig,
-               gamepath, material, mesh, meshbuild,
+from . import (animations, appearance, audio, campaign, catalog, courts, crossmoves,
+               gameconfig, gamepath, material, mesh, meshbuild, plugins,
                meshexport, meshimport, meshindex, render3d, roster, rosteradd,
                realplayer, restorepoints, savegame, sliders, teamorder, uasset, unlockpacks,
                upackage, upak)
@@ -299,6 +299,10 @@ class ModManager:
         self._lowercase_assets: dict[str, str] | None = None
         self._mesh_cache: tuple[tuple[str, bool], mesh.MeshAsset] | None = None
         self._anim_index: dict[str, list[str]] | None = None
+        self._move_cache: dict | None = None
+        self._courts: dict[str, frozenset[str]] | None = None
+        self._thumbs: dict | None = None
+        self._card_ui: tuple | None = None
         self._save: savegame.SaveFile | None = None
         self._sliders: dict[str, float] = {}
         self._campaign: dict[str, dict] = {}
@@ -1983,17 +1987,141 @@ class ModManager:
         player = roster.parse_player(self.read_original(DEFAULT_PLAYER_ASSET))
         return [p.name for p in player.properties] if player is not None else []
 
-    def _graft_animations(self, data: bytes, asset: str, sets: dict[str, str]) -> bytes:
-        """Copy each action's array from its source player into `data`."""
+    def _graft_animations(self, data: bytes, asset: str, sets: dict) -> bytes:
+        """Give `data` each action's set.
+
+        A set is either a source player's asset (his whole array is copied) or
+        a list of picked moves, `{"from": asset, "index": n, "disabled":
+        bool|None, "weight": int|None}`, built into a new array.
+        """
         sources = {}
+        picked = {}
         for action, source in sets.items():
+            if isinstance(source, list):
+                picked[action] = source
+                continue
             sources[action] = self.read_original(source)
             self._check_montages(sources[action], action, source)
+        order = self._default_property_order()
         try:
-            return animations.copy_sets(data, sources, self._default_property_order(),
-                                        asset)
-        except animations.AnimationError as exc:
-            raise ModManagerError(str(exc)) from exc
+            if sources:
+                data = animations.copy_sets(data, sources, order, asset)
+            for action, moves in picked.items():
+                cache: dict[str, bytes] = {}
+                picks = []
+                for move in moves:
+                    src = str(move.get("from") or DEFAULT_PLAYER_ASSET)
+                    if src not in cache:
+                        cache[src] = self.read_original(src)
+                        self._check_montages(cache[src], action, src)
+                    picks.append((cache[src], int(move["index"]), move.get("disabled"),
+                                  move.get("weight")))
+                data = animations.build_set(data, action, picks, order, asset)
+            return data
+        except (animations.AnimationError, KeyError, TypeError, ValueError) as exc:
+            raise ModManagerError(f"could not build the animation set: {exc}") from exc
+
+    def animation_moves(self, asset: str, action: str) -> list[dict]:
+        """The moves `asset` plays for `action` now, as move-set entries.
+
+        Each entry is a pick (`from`, `index`, `disabled`, `weight`) plus the
+        move's `label`, so the editor can show it and hand the list straight
+        back to `set_animation_moves`.
+        """
+        current = self.player_animations(asset).get(action)
+        record = self._mods.get(asset)
+        stored = record.animations.get(action) if record is not None else None
+        if isinstance(stored, list):
+            out = []
+            for move in stored:
+                src = move.get("from") or DEFAULT_PLAYER_ASSET
+                info = self._move_info(src, action, int(move["index"]))
+                out.append({**move, "from": src, "label": info.label if info else "?",
+                            "situation": info.situation if info else "",
+                            "disabled": move.get("disabled") if move.get("disabled") is not None
+                            else (info.disabled if info else False),
+                            "weight": move.get("weight") if move.get("weight") is not None
+                            else (info.weight if info else None)})
+            return out
+        src = (current if current and current != "own"
+               else asset if current == "own" else DEFAULT_PLAYER_ASSET)
+        return [{"from": src, "index": m.index, "disabled": m.disabled, "weight": m.weight,
+                 "label": m.label, "situation": m.situation}
+                for m in self._moves_of(src, action)]
+
+    def _moves_of(self, asset: str, action: str) -> list:
+        key = (asset, action)
+        if self._move_cache is None:
+            self._move_cache = {}
+        if key not in self._move_cache:
+            try:
+                self._move_cache[key] = animations.list_moves(self.read_original(asset),
+                                                              action, asset)
+            except animations.AnimationError:
+                self._move_cache[key] = []
+        return self._move_cache[key]
+
+    def _move_info(self, asset: str, action: str, index: int):
+        moves = self._moves_of(asset, action)
+        return moves[index] if 0 <= index < len(moves) else None
+
+    def move_pool(self, action: str) -> list[dict]:
+        """Every distinct move for `action` in the shipped game, stock first.
+
+        Each is a pick (`from`, `index`) with its `label`, whether the stock
+        set has it switched off, and `owners`: the players whose own set plays
+        it when the stock set does not ("" entries never appear). A move
+        several sets share is listed once.
+        """
+        by_key: dict[str, dict] = {}
+        out = []
+        owners = [(DEFAULT_PLAYER_ASSET, "")] + [
+            (e.asset, e.name) for e in self.animation_sources(action)]
+        for asset, owner in owners:
+            for move in self._moves_of(asset, action):
+                entry = by_key.get(move.key)
+                if entry is None:
+                    entry = by_key[move.key] = {
+                        "from": asset, "index": move.index, "label": move.label,
+                        "situation": move.situation,
+                        "stock": not owner and not move.disabled, "owners": [],
+                        "weight": move.weight}
+                    out.append(entry)
+                if owner and not move.disabled and not entry["stock"] \
+                        and owner not in entry["owners"]:
+                    entry["owners"].append(owner)
+        return out
+
+    def set_animation_moves(self, target_asset: str, action: str, moves: list[dict] | None,
+                            apply: bool = True) -> ModRecord | None:
+        """Give `target_asset` a move-by-move set for `action` (None: his shipped set)."""
+        if action not in animations.ACTIONS:
+            raise ModManagerError(f"unknown animation action {action}")
+        clean = None
+        if moves is not None:
+            if not moves:
+                raise ModManagerError("a move set needs at least one move")
+            clean = []
+            for move in moves:
+                src = str(move.get("from") or DEFAULT_PLAYER_ASSET)
+                index = int(move["index"])
+                info = self._move_info(src, action, index)
+                if info is None:
+                    raise ModManagerError(f"{src.rsplit('/', 1)[-1]} has no {action} move {index}")
+                entry = {"from": src, "index": index}
+                if move.get("disabled") is not None and bool(move["disabled"]) != info.disabled:
+                    entry["disabled"] = bool(move["disabled"])
+                if move.get("weight") is not None and info.weight is not None \
+                        and int(move["weight"]) != info.weight:
+                    entry["weight"] = max(0, int(move["weight"]))
+                clean.append(entry)
+            # Exactly the set he ships with is no edit at all.
+            own = action in animations.overridden_actions(self.read_original(target_asset))
+            shipped = target_asset if own else DEFAULT_PLAYER_ASSET
+            if clean == [{"from": shipped, "index": i}
+                         for i in range(len(self._moves_of(shipped, action)))]:
+                clean = None
+        return self._store_animation_sets(target_asset, {action: clean}, apply)
 
     def _check_montages(self, data: bytes, action: str, source: str) -> None:
         """Refuse a set that names a montage the paks do not have (case-blind)."""
@@ -2027,14 +2155,19 @@ class ModManager:
     def player_animations(self, asset: str) -> dict[str, str]:
         """action -> where the player's set comes from.
 
-        The source player's asset for a copied set, "own" for a set his
-        shipped blueprint stores itself, "" for the stock `_Default` set.
+        The source player's asset for a copied set, "picked" for a set built
+        move by move, "own" for a set his shipped blueprint stores itself, ""
+        for the stock `_Default` set.
         """
         record = self._mods.get(asset)
         copied = dict(record.animations) if record is not None else {}
         own = set(animations.overridden_actions(self.read_original(asset)))
-        return {action: copied.get(action) or ("own" if action in own else "")
-                for action in animations.ACTIONS}
+        out = {}
+        for action in animations.ACTIONS:
+            value = copied.get(action)
+            out[action] = ("picked" if isinstance(value, list) else value) \
+                or ("own" if action in own else "")
+        return out
 
     def copy_animation_set(self, target_asset: str, source_asset: str | None,
                            actions: list[str], apply: bool = True) -> ModRecord | None:
@@ -2055,22 +2188,32 @@ class ModManager:
                 if action not in have:
                     raise ModManagerError(
                         f"{source_asset.rsplit('/', 1)[-1]} has no {action} set of his own")
+        return self._store_animation_sets(
+            target_asset, {a: (source_asset or None) for a in actions}, apply)
+
+    def _store_animation_sets(self, target_asset: str, changes: dict,
+                              apply: bool = True) -> ModRecord | None:
+        """Record `changes` (action -> source asset, move list, or None for the
+        shipped set) on the player and rebuild his blueprint."""
         existing = self._mods.get(target_asset)
         sets = dict(existing.animations) if existing is not None else {}
-        for action in actions:
-            if source_asset:
-                sets[action] = source_asset
+        for action, value in changes.items():
+            if value:
+                sets[action] = value
             else:
                 sets.pop(action, None)
+        put = {a: v for a, v in changes.items() if v}
+        drop = [a for a, v in changes.items() if not v]
 
         if existing is not None and existing.is_added:
             # Part of who the added player is: baseline and current file both,
             # as with his jersey, so reverting his attributes keeps them.
             def regraft(data: bytes) -> bytes:
-                if source_asset:
-                    return self._graft_animations(
-                        data, target_asset, {a: source_asset for a in actions})
-                return animations.remove_sets(data, actions, target_asset)
+                if drop:
+                    data = animations.remove_sets(data, drop, target_asset)
+                if put:
+                    data = self._graft_animations(data, target_asset, put)
+                return data
             current = regraft(self.read_effective(target_asset))
             base = regraft(self.read_original(target_asset))
             self._added_base_file(target_asset).write_bytes(base)
@@ -5125,6 +5268,125 @@ class ModManager:
         """Every StaticMesh and SkeletalMesh in the game, sorted by name."""
         return meshindex.get_index(self.pak_paths, self.archive, progress, force)
 
+    def _thumbnail(self, texture: str, size: tuple[int, int]) -> Image.Image | None:
+        """A texture shrunk to fit `size`, as the game will show it (mods included)."""
+        if not texture:
+            return None
+        key = (texture, self.is_modded(texture), size)
+        if self._thumbs is None:
+            self._thumbs = {}
+        if key not in self._thumbs:
+            try:
+                img = self.load_image(texture).convert("RGBA")
+                img.thumbnail(size, Image.LANCZOS)
+            except Exception:
+                img = None
+            self._thumbs[key] = img
+        return self._thumbs[key]
+
+    def player_card(self, asset: str, size: tuple[int, int] = (150, 210)) -> Image.Image | None:
+        """The player's card art from the game's own paks, or None."""
+        try:
+            player = roster.parse_player(self.read_effective(asset), asset)
+        except Exception:
+            return None
+        path = player.get(roster.LOBBY_ICON) if player is not None else None
+        if not path:
+            return None
+        texture = self.resolve_asset(animations.asset_of_package(str(path).split(".", 1)[0]))
+        return self._thumbnail(texture, size)
+
+    CARD_UI = "NBAPlaygrounds/Content/UI/Textures/"
+    CARD_SILHOUETTE = CARD_UI + "Character_Cards/Cards_empty.uasset"
+
+    def card_parts(self, asset: str):
+        """What `card.render` needs for this player: his card art, the rank
+        balls and the rarity badges - all the game's own images.
+
+        An added player without card art of his own (he still points at his
+        donor's) gets the game's blank silhouette card, `Cards_empty`, so the
+        editor never shows him as someone else.
+        """
+        from . import card as card_mod
+        if self._card_ui is None:
+            def first_frame(name: str):
+                # The select screen animates the badge from a 10x10 sheet;
+                # its first frame is the resting badge.
+                sheet = self.load_image(self.CARD_UI + name)
+                return sheet.crop((0, 0, sheet.width // 10, sheet.height // 10))
+            try:
+                balls = tuple(self.load_image(f"{self.CARD_UI}Char_{c}Ball.uasset")
+                              for c in ("Bronze", "Silver", "Gold"))
+                badges = {"Epic": first_frame("Epic_Icon_Amim.uasset"),
+                          "Legendary": first_frame("Legend_Icon_Amim.uasset")}
+            except (ModManagerError, KeyError, ValueError):
+                balls, badges = (None, None, None), {}
+            self._card_ui = (balls, badges)
+        balls, badges = self._card_ui
+        texture = ""
+        try:
+            player = roster.parse_player(self.read_effective(asset), asset)
+            path = player.get(roster.LOBBY_ICON) if player is not None else None
+            if path:
+                texture = self.resolve_asset(
+                    animations.asset_of_package(str(path).split(".", 1)[0]))
+        except Exception:
+            texture = ""
+        record = self._mods.get(asset)
+        if record is not None and record.is_added:
+            own = self._mods.get(texture)
+            if own is None or not own.is_added_art:
+                texture = ""
+        try:
+            art = self.load_image(texture or self.CARD_SILHOUETTE)
+        except Exception:
+            art = self.load_image(self.CARD_SILHOUETTE)
+        return card_mod.CardParts(art, balls, badges)
+
+    def player_rarity(self, asset: str) -> str:
+        """"Common", "Rare", "Epic" or "Legendary" (or "")."""
+        try:
+            player = roster.parse_player(self.read_effective(asset), asset)
+            value = player.get(roster.RARITY) if player is not None else ""
+        except Exception:
+            return ""
+        return str(value or "").split("::")[-1].removeprefix("PR_")
+
+    def team_icon(self, team: str, size: tuple[int, int] = (32, 32)) -> Image.Image | None:
+        """A team's small logo (the plain one, not its highlighted twin), or None."""
+        try:
+            logos = self.team_logos(team)
+        except Exception:
+            return None
+        plain = [a for a in logos if "/TeamLogo/" in a and not a.endswith("_ON.uasset")]
+        return self._thumbnail(plain[0], size) if plain else None
+
+    def arena_card(self, arena_class: str, size: tuple[int, int] = (240, 150)
+                   ) -> Image.Image | None:
+        """The card art of an arena (`Arena_Tokyo_C`), or None."""
+        stem = arena_class.removesuffix("_C").removeprefix("Arena_")
+        for court in courts.COURTS:
+            stems = court.cards + (court.folder,)
+            if any(stem.startswith(s) or s.startswith(stem) for s in stems):
+                for s in (stem,) + court.cards:
+                    for folder in courts.ARENA_ART:
+                        texture = self.resolve_asset(f"{folder}Arena_{s}.uasset")
+                        if texture:
+                            return self._thumbnail(texture, size)
+        return None
+
+    def court_assets(self, progress: Callable[[int, int], None] | None = None
+                     ) -> dict[str, frozenset[str]]:
+        """court name -> the shipped assets that make it look like itself.
+
+        Read from each court's maps (see `courts`), cached on disk; the first
+        call after a game update takes about twenty seconds.
+        """
+        if self._courts is None:
+            index = courts.get_index(self.pak_paths, self.archive, progress)
+            self._courts = {name: frozenset(assets) for name, assets in index.items()}
+        return self._courts
+
     def resolve_asset(self, asset: str) -> str:
         """Match a package path to a pak entry, ignoring case.
 
@@ -5522,9 +5784,18 @@ class ModManager:
         self._level_xp = None
         self._save_state()
         self.rebuild_mod_pak()
+        # Plugins live beside the game's exe, outside any pak. A manager pointed
+        # at a test pak (the test suites) must not take out the user's.
+        plugins_removed = False
+        if self._pak_name is None:
+            try:
+                plugins_removed = plugins.remove_all(self.game_root)
+            except plugins.PluginError as exc:
+                raise ModManagerError(str(exc)) from exc
         return {"mods": removed, "kept": len(keep),
                 "rules": self.restore_rules(),
-                "camera": self.restore_user_camera()}
+                "camera": self.restore_user_camera(),
+                "plugins": plugins_removed}
 
     def verify_mod_pak(self) -> tuple[bool, str]:
         """Check the installed override pak matches the current mod set."""

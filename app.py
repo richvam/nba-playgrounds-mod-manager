@@ -33,6 +33,9 @@ except ImportError as _exc:  # pragma: no cover - startup guard
     raise SystemExit(1)
 
 from nbapg import APP_NAME, __version__, catalog, gamepath, modmanager, pg2, pg2manager
+from ui_courts import CourtFilter
+import ui_theme
+from ui_sounds import MenuSounds
 from ui_audio import AudioTab
 from ui_campaign import CampaignTab
 from ui_camera import CameraPage
@@ -146,15 +149,18 @@ class App(tk.Tk):
         self._preview_ref: ImageTk.PhotoImage | None = None
         self._current: catalog.TextureEntry | None = None
 
-        try:
-            ttk.Style().theme_use("vista")
-        except tk.TclError:
-            pass
+        ui_theme.apply(self)
+        ui_theme.set_icon(self)
+        # A splash while the window is built; the main window shows once it is.
+        self.withdraw()
+        splash = ui_theme.Splash(self, APP_NAME, __version__)
 
         self.worker = Worker(self)
+        self.sounds = MenuSounds(self)
         self._build_ui()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(100, self._startup)
+        self.after(700, lambda: (splash.close(), self.deiconify()))
 
     # ------------------------------------------------------------------ UI
 
@@ -175,7 +181,7 @@ class App(tk.Tk):
         bar = ttk.LabelFrame(root, text="Game folder", padding=6)
         bar.pack(fill="x")
         self.path_var = tk.StringVar(value="Detecting...")
-        ttk.Label(bar, textvariable=self.path_var, foreground="#333").pack(side="left", padx=(2, 8))
+        ttk.Label(bar, textvariable=self.path_var).pack(side="left", padx=(2, 8))
         self.rescan_btn = ttk.Button(bar, text="Re-scan textures", command=self._rescan)
         self.rescan_btn.pack(side="right")
         ttk.Button(bar, text="Auto-detect", command=self._autodetect).pack(side="right", padx=4)
@@ -196,7 +202,7 @@ class App(tk.Tk):
         self.discard_btn.pack(side="left", padx=(6, 0))
         self.unsaved_var = tk.StringVar(value="")
         self.unsaved_label = ttk.Label(savebar, textvariable=self.unsaved_var,
-                                       foreground="#a06000")
+                                       foreground=ui_theme.CHANGED)
         self.unsaved_label.pack(side="left", padx=10)
 
         # Profiles: named setups, switched from here.
@@ -293,6 +299,8 @@ class App(tk.Tk):
         self.format_box.pack(side="left", padx=(4, 10))
         self.format_box.bind("<<ComboboxSelected>>", lambda e: self._apply_filter())
 
+        self.court_filter = CourtFilter(filters, self, self._apply_filter)
+
         self.modded_only = tk.BooleanVar(value=False)
         ttk.Checkbutton(filters, text="Modded only", variable=self.modded_only,
                         command=self._apply_filter).pack(side="left")
@@ -309,8 +317,11 @@ class App(tk.Tk):
         self.tree.configure(yscrollcommand=vsb.set)
         self.tree.pack(side="left", fill="both", expand=True)
         vsb.pack(side="right", fill="y")
-        self.tree.tag_configure("modded", foreground="#0a7d28")
+        self.tree.tag_configure("modded", foreground=ui_theme.GOOD)
         self.tree.bind("<<TreeviewSelect>>", self._on_select)
+        # Select every row shown - a whole court, say - for Export selected.
+        self.tree.bind("<Control-a>", lambda e: (
+            self.tree.selection_set(self.tree.get_children()), "break")[1])
 
         # --- right: preview + actions
         right = ttk.Frame(body, width=410)
@@ -330,7 +341,7 @@ class App(tk.Tk):
 
         preview_box = ttk.LabelFrame(right, text="Preview", padding=6)
         preview_box.pack(side="top", fill="both", expand=True)
-        self.canvas = tk.Canvas(preview_box, background="#2b2b2b",
+        self.canvas = tk.Canvas(preview_box, background=ui_theme.PREVIEW,
                                 width=PREVIEW_MIN, height=240, highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
         self.canvas.bind("<Configure>", lambda e: self._render_preview())
@@ -442,6 +453,7 @@ class App(tk.Tk):
 
     def _on_tab_changed(self, _event=None) -> None:
         tab = self.notebook.tab(self.notebook.select(), "text").strip()
+        self.sounds.play("move")
         if tab == "Home":
             self.home_tab.load()
         if self.manager is None:
@@ -658,6 +670,8 @@ class App(tk.Tk):
             if term and term not in entry.name.lower() and term not in entry.asset.lower():
                 continue
             if modded_only and not is_modded(entry.asset):
+                continue
+            if not self.court_filter.allows(entry.asset):
                 continue
             rows.append(entry)
 

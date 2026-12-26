@@ -17,6 +17,9 @@ from PIL import Image, ImageTk
 
 from nbapg import animations, appearance, roster, rosteradd, savegame
 
+import ui_theme
+from ui_card import CardEditor
+
 CHECK = "✓"
 ADDED = "+"
 SAME_AS_DONOR = "Same as the donor"
@@ -81,7 +84,7 @@ class FieldRow:
         self.spin = ttk.Spinbox(parent, textvariable=self.var, width=10,
                                 from_=spec.minimum, to=spec.maximum, increment=increment)
         self.spin.grid(row=row, column=1, sticky="w", pady=1)
-        self.note = ttk.Label(parent, text="", foreground="#888")
+        self.note = ttk.Label(parent, text="", foreground=ui_theme.QUIET)
         self.note.grid(row=row, column=2, sticky="w", padx=(8, 2))
 
     def load(self, resolved: roster.ResolvedField):
@@ -90,14 +93,14 @@ class FieldRow:
         self.var.set(self._format(resolved.value))
         if resolved.stored:
             self.spin.configure(state="normal")
-            self.note.configure(text=self.spec.note, foreground="#888")
+            self.note.configure(text=self.spec.note, foreground=ui_theme.QUIET)
         else:
             self.spin.configure(state="disabled")
             if resolved.source == roster.ENGINE_DEFAULT:
                 text = "not stored - class default"
             else:
                 text = f"inherited from {resolved.source.rsplit('/', 1)[-1].removesuffix('.uasset')}"
-            self.note.configure(text=text, foreground="#a06000")
+            self.note.configure(text=text, foreground=ui_theme.CHANGED)
 
     def _format(self, value) -> str:
         if value is None:
@@ -155,7 +158,7 @@ class IdentityRow:
             self.var = tk.StringVar()
             self.entry = ttk.Entry(parent, textvariable=self.var, width=26)
             self.entry.grid(row=row, column=1, columnspan=2, sticky="w", pady=2)
-        self.note = ttk.Label(parent, text="", foreground="#a06000")
+        self.note = ttk.Label(parent, text="", foreground=ui_theme.CHANGED)
         self.note.grid(row=row + 1, column=1, columnspan=2, sticky="w", padx=2)
 
     @property
@@ -307,7 +310,7 @@ class AddPlayerDialog(tk.Toplevel):
                                     state="disabled", values=self.cut_labels)
         self.cut_box.grid(row=2, column=0, columnspan=2, sticky="ew", padx=(22, 0))
         self.cut_box.bind("<<ComboboxSelected>>", lambda e: self._cut_picked())
-        self.cut_note = ttk.Label(body, text="", foreground="#666", wraplength=330,
+        self.cut_note = ttk.Label(body, text="", foreground=ui_theme.QUIET, wraplength=330,
                                   justify="left")
         self.cut_note.grid(row=3, column=0, columnspan=2, sticky="w", padx=(22, 0),
                            pady=(2, 8))
@@ -396,7 +399,7 @@ class AddPlayerDialog(tk.Toplevel):
                         text="Give this player their own textures").grid(
             row=row, column=0, columnspan=2, sticky="w", pady=(6, 0))
         row += 1
-        ttk.Label(body, wraplength=340, foreground="#666", justify="left",
+        ttk.Label(body, wraplength=340, foreground=ui_theme.QUIET, justify="left",
                   text=("Copies the donor's skin, jerseys, shoes and card art into "
                         "this player's own folder, where the Textures tab can "
                         "repaint them without touching the donor. Adds about "
@@ -410,7 +413,7 @@ class AddPlayerDialog(tk.Toplevel):
         ttk.Entry(body, textvariable=self.jersey_number, width=4).grid(
             row=row, column=1, sticky="w", pady=(6, 0))
         row += 1
-        ttk.Label(body, wraplength=340, foreground="#666", justify="left",
+        ttk.Label(body, wraplength=340, foreground=ui_theme.QUIET, justify="left",
                   text=("Optional. Re-letters the team kit with this player's surname "
                         "and number, as a jersey of his own (a small material of his "
                         "own over the donor's; not yet tried in game).")).grid(
@@ -427,13 +430,13 @@ class AddPlayerDialog(tk.Toplevel):
         # ----------------------------------------------------------- preview
         ttk.Label(side, text="Preview", font=("", 9, "bold")).pack(anchor="w")
         self.canvas = tk.Canvas(side, width=self.PREVIEW[0], height=self.PREVIEW[1],
-                                highlightthickness=1, highlightbackground="#555",
-                                background="#22242a")
+                                highlightthickness=1, highlightbackground=ui_theme.QUIET,
+                                background=ui_theme.PREVIEW)
         self.canvas.pack(pady=(4, 4))
-        self.preview_note = ttk.Label(side, text="", foreground="#666",
+        self.preview_note = ttk.Label(side, text="", foreground=ui_theme.QUIET,
                                       wraplength=self.PREVIEW[0], justify="left")
         self.preview_note.pack(anchor="w")
-        ttk.Label(side, foreground="#666", wraplength=self.PREVIEW[0], justify="left",
+        ttk.Label(side, foreground=ui_theme.QUIET, wraplength=self.PREVIEW[0], justify="left",
                   text=("Heads, builds and outfits are the game's own. New geometry "
                         "cannot be imported: a skeletal mesh carries skin weights "
                         "against its skeleton, which a model file has no way to "
@@ -676,7 +679,7 @@ class ApplyAllDialog(tk.Toplevel):
         ttk.Radiobutton(scope, text=f"all {total} players",
                         variable=self.scope, value="all").pack(anchor="w")
 
-        ttk.Label(body, foreground="#666", wraplength=380, justify="left",
+        ttk.Label(body, foreground=ui_theme.QUIET, wraplength=380, justify="left",
                   text="Players whose asset does not store the attribute are skipped; "
                        "edit the base player they inherit from instead."
                   ).grid(row=3, column=0, columnspan=2, sticky="w", pady=(10, 0))
@@ -755,7 +758,7 @@ class SetAllXPDialog(tk.Toplevel):
                         variable=self.scope, value="filtered").pack(anchor="w")
         row += 1
 
-        ttk.Label(body, foreground="#666", wraplength=380, justify="left",
+        ttk.Label(body, foreground=ui_theme.QUIET, wraplength=380, justify="left",
                   text="This writes your save file. The save it replaces is copied "
                        "to the app's savegames folder first, and the game must be "
                        "closed - it rewrites the save when it exits."
@@ -855,8 +858,8 @@ class RosterTab(ttk.Frame):
         self.tree.configure(yscrollcommand=vsb.set)
         self.tree.pack(side="left", fill="both", expand=True)
         vsb.pack(side="right", fill="y")
-        self.tree.tag_configure("modded", foreground="#0a7d28")
-        self.tree.tag_configure("added", foreground="#0a5ba8")
+        self.tree.tag_configure("modded", foreground=ui_theme.GOOD)
+        self.tree.tag_configure("added", foreground=ui_theme.ADDED)
         self.tree.bind("<<TreeviewSelect>>", lambda e: self._on_select())
 
         right = ttk.Frame(self, width=430)
@@ -917,7 +920,7 @@ class RosterTab(ttk.Frame):
         self.btn_save_pick.pack(side="right")
         self.save_path_var = tk.StringVar(value="-")
         self.save_path_label = ttk.Label(picker, textvariable=self.save_path_var,
-                                         foreground="#444", anchor="w")
+                                         foreground=ui_theme.QUIET, anchor="w")
         self.save_path_label.pack(side="left", fill="x", expand=True, padx=(6, 6))
 
         line = ttk.Frame(xp_box)
@@ -935,7 +938,7 @@ class RosterTab(ttk.Frame):
         self.level_box.pack(side="left", padx=6)
         self.level_box.bind("<<ComboboxSelected>>", lambda e: self._level_picked())
 
-        self.xp_note = ttk.Label(xp_box, text="", foreground="#666", wraplength=396,
+        self.xp_note = ttk.Label(xp_box, text="", foreground=ui_theme.QUIET, wraplength=396,
                                  justify="left")
         self.xp_note.pack(fill="x", pady=(4, 0))
 
@@ -986,7 +989,10 @@ class RosterTab(ttk.Frame):
         self.btn_anim_apply = ttk.Button(anim_line, text="Apply", width=7,
                                          command=self._apply_animations)
         self.btn_anim_apply.pack(side="left", padx=(4, 0))
-        self.anim_note = ttk.Label(anim_box, text="", foreground="#666", wraplength=396,
+        self.btn_anim_pick = ttk.Button(anim_line, text="Pick moves...",
+                                        command=self._pick_moves)
+        self.btn_anim_pick.pack(side="left", padx=(4, 0))
+        self.anim_note = ttk.Label(anim_box, text="", foreground=ui_theme.QUIET, wraplength=396,
                                    justify="left")
         self.anim_note.pack(fill="x", pady=(4, 0))
         self._anim_sources: dict[str, str] = {}      # combobox text -> player asset
@@ -999,13 +1005,19 @@ class RosterTab(ttk.Frame):
         self._set_enabled(False)
         self._set_roster_tools_enabled(False)
 
+        # The player's card, set out as the game's character select shows it,
+        # between the list and the details; its values edit the form's fields.
+        self.card_editor = CardEditor(self)
+        self.card_editor.pack(side="right", anchor="n", padx=(10, 0))
+        self.card_editor.bind_fields(self.rows, self.identity)
+
     def _build_form(self, parent):
         row = 0
         ttk.Label(parent, text="Player details", font=("", 9, "bold")).grid(
             row=row, column=0, columnspan=3, sticky="w", padx=2)
         row += 1
         ttk.Label(parent, text="Name, team and the trivia shown on the card.",
-                  foreground="#666", wraplength=380).grid(
+                  foreground=ui_theme.QUIET, wraplength=380).grid(
             row=row, column=0, columnspan=3, sticky="w", padx=2, pady=(0, 4))
         row += 1
         for key, label in roster.IDENTITY_FIELDS:
@@ -1025,7 +1037,7 @@ class RosterTab(ttk.Frame):
             ttk.Label(parent, text=title, font=("", 9, "bold")).grid(
                 row=row, column=0, columnspan=3, sticky="w", padx=2)
             row += 1
-            ttk.Label(parent, text=blurb, foreground="#666", wraplength=380).grid(
+            ttk.Label(parent, text=blurb, foreground=ui_theme.QUIET, wraplength=380).grid(
                 row=row, column=0, columnspan=3, sticky="w", padx=2, pady=(0, 4))
             row += 1
             for spec in specs:
@@ -1036,7 +1048,7 @@ class RosterTab(ttk.Frame):
     def _set_enabled(self, enabled: bool):
         state = "normal" if enabled else "disabled"
         for btn in (self.btn_save, self.btn_reset, self.btn_restore, self.btn_copy,
-                    self.btn_anim_apply):
+                    self.btn_anim_apply, self.btn_anim_pick):
             btn.configure(state=state)
         self.anim_action_box.configure(state="readonly" if enabled else "disabled")
         self.anim_source_box.configure(state="readonly" if enabled else "disabled")
@@ -1131,6 +1143,7 @@ class RosterTab(ttk.Frame):
         self.current = None
         self.tree.delete(*self.tree.get_children())
         self.header_var.set("Select a player.")
+        self.card_editor.clear()
         self._set_enabled(False)
         self._set_roster_tools_enabled(False)
 
@@ -1314,7 +1327,9 @@ class RosterTab(ttk.Frame):
             self.anim_source_box.configure(values=list(self._anim_sources))
             now = current.get(action, "")
             label = STOCK_ANIMATIONS
-            if now and now != "own":
+            if now == "picked":
+                note = "Now: a set picked move by move."
+            elif now and now != "own":
                 label = next((k for k, v in self._anim_sources.items() if v == now),
                              STOCK_ANIMATIONS)
                 note = f"Now: copied from {now.rsplit('/', 1)[-1].removesuffix('.uasset')}."
@@ -1326,6 +1341,40 @@ class RosterTab(ttk.Frame):
             self.anim_note.configure(
                 text=f"{note} {len(sources)} player(s) have their own {action} set. "
                      "The signature move is mixed in with the ordinary ones.")
+
+        self.app.worker.submit(work, done, self.app.report_error)
+
+    def _pick_moves(self):
+        """Open the move-by-move editor for the chosen action."""
+        entry = self.current
+        manager = self.app.manager
+        if entry is None or manager is None:
+            return
+        action = self.anim_action_var.get()
+
+        def work():
+            return manager.animation_moves(entry.asset, action), manager.move_pool(action)
+
+        def done(result):
+            from ui_moves import MovesDialog
+            moves, pool = result
+            dialog = MovesDialog(self.winfo_toplevel(), entry.name, action, moves, pool)
+            self.wait_window(dialog)
+            if dialog.result is None:
+                return
+            chosen = dialog.result or None          # [] means the shipped set
+            name = entry.name
+
+            def save():
+                return manager.set_animation_moves(entry.asset, action, chosen)
+
+            def saved(_record):
+                what = (f"a picked {action} set ({len(chosen)} moves)" if chosen
+                        else f"the shipped {action} set")
+                self._reload_players(f"{name} now uses {what}.")
+                self._show_animations(entry)
+
+            self.app.worker.submit(save, saved, self.app.report_error)
 
         self.app.worker.submit(work, done, self.app.report_error)
 
@@ -1381,6 +1430,26 @@ class RosterTab(ttk.Frame):
         else:
             lines.append("Unmodified.")
         self.header_var.set("\n".join(lines))
+        self._show_card(entry)
+
+    def _show_card(self, entry):
+        """Put the player's card in the card editor."""
+        manager = self.app.manager
+        if manager is None:
+            return
+        xp = self.experience.get(entry.uid) if entry is not None else None
+        rank = (savegame.level_of(xp, self.thresholds) - 1) if xp is not None else None
+
+        def work():
+            return manager.card_parts(entry.asset), manager.player_rarity(entry.asset)
+
+        def done(result):
+            if self.current is not entry:
+                return
+            parts, rarity = result
+            self.card_editor.show(parts, rarity, rank)
+
+        self.app.worker.submit(work, done, lambda *_: None)
 
     # ----------------------------------------------------------------- XP
 
@@ -1402,16 +1471,16 @@ class RosterTab(ttk.Frame):
         self._set_xp_enabled(known)
         if known:
             self.xp_note.configure(
-                text=savegame.describe_level(value, self.thresholds), foreground="#666")
+                text=savegame.describe_level(value, self.thresholds), foreground=ui_theme.QUIET)
         elif not self.experience:
             self.xp_note.configure(text=self.save_note or "No save file loaded.",
-                                   foreground="#a06000")
+                                   foreground=ui_theme.CHANGED)
         elif entry is None:
-            self.xp_note.configure(text=self.save_note, foreground="#666")
+            self.xp_note.configure(text=self.save_note, foreground=ui_theme.QUIET)
         else:
             self.xp_note.configure(
                 text=f"{entry.name} is not in the save file yet - play a game with "
-                     "them once and they will appear here.", foreground="#a06000")
+                     "them once and they will appear here.", foreground=ui_theme.CHANGED)
 
     def _current_xp(self):
         """The XP typed into the box, or None when it is blank or not a number."""
@@ -1432,12 +1501,12 @@ class RosterTab(ttk.Frame):
             if value is None:
                 self.level_var.set("")
                 self.xp_note.configure(text="Enter a whole number of XP.",
-                                       foreground="#a06000")
+                                       foreground=ui_theme.CHANGED)
             else:
                 self.level_var.set(self._level_text(value))
                 self.xp_note.configure(
                     text=savegame.describe_level(value, self.thresholds),
-                    foreground="#666")
+                    foreground=ui_theme.QUIET)
         finally:
             self._syncing_xp = False
 

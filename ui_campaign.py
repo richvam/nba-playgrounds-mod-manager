@@ -25,9 +25,10 @@ from tkinter import filedialog, messagebox, ttk
 from nbapg import campaign
 
 from ui_roster import ScrollableFrame
+import ui_theme
 
-CHANGED_COLOUR = "#a06000"
-QUIET_COLOUR = "#888"
+CHANGED_COLOUR = ui_theme.CHANGED
+QUIET_COLOUR = ui_theme.QUIET
 BRACKET_TYPES = [("Campaign bracket", "*.json"), ("All files", "*.*")]
 
 # The tournament-level and round-level fields the tab edits, as
@@ -75,12 +76,12 @@ class CampaignTab(ttk.Frame):
         top = ttk.LabelFrame(self, text="Campaign", padding=6)
         top.pack(fill="x")
 
-        row1 = ttk.Frame(top)
-        row1.pack(fill="x")
         ttk.Label(
-            row1,
+            top,
             text="Rewrite who you face, how hard they play, and what each round asks of you.",
-            foreground=QUIET_COLOUR).pack(side="left")
+            foreground=QUIET_COLOUR).pack(anchor="w")
+        row1 = ttk.Frame(top)
+        row1.pack(fill="x", pady=(4, 0))
 
         self.btn_apply = ttk.Button(row1, text="Apply to Game", command=self._apply)
         self.btn_apply.pack(side="right")
@@ -90,6 +91,8 @@ class CampaignTab(ttk.Frame):
         self.btn_restore_one = ttk.Button(row1, text="Restore Tournament",
                                           command=self._restore_selected)
         self.btn_restore_one.pack(side="right")
+        self.btn_swap = ttk.Button(row1, text="Swap with...", command=self._swap)
+        self.btn_swap.pack(side="right", padx=(0, 6))
         self.btn_import = ttk.Button(row1, text="Load Bracket...",
                                      command=self._import_bracket)
         self.btn_import.pack(side="right", padx=6)
@@ -99,7 +102,7 @@ class CampaignTab(ttk.Frame):
         self.btn_generate = ttk.Button(row1, text="Generate...",
                                        command=self._generate_bracket)
         self.btn_generate.pack(side="right", padx=6)
-        self.btn_progress = ttk.Button(row1, text="Tournament progress...",
+        self.btn_progress = ttk.Button(row1, text="Progress...",
                                        command=self._progress_window)
         self.btn_progress.pack(side="right")
 
@@ -174,6 +177,16 @@ class CampaignTab(ttk.Frame):
             self.opponent_boxes.append(box)
             self.field_labels[f"opponent{slot}"] = label
             row += 1
+
+        # The two opponents' cards, read from the game's own paks.
+        cards = ttk.Frame(form)
+        cards.grid(row=row, column=1, sticky="w", pady=(4, 2))
+        self.opponent_cards = [ttk.Label(cards) for _ in range(campaign.OPPONENTS_PER_ROUND)]
+        for label in self.opponent_cards:
+            label.pack(side="left", padx=(0, 8))
+        self._opponent_photos: list = [None] * campaign.OPPONENTS_PER_ROUND
+        self._opponents_shown: list[str] = [""] * campaign.OPPONENTS_PER_ROUND
+        row += 1
 
         # --- round rules
         ttk.Label(form, text="Round", font=("Segoe UI", 9, "bold")).grid(
@@ -254,6 +267,13 @@ class CampaignTab(ttk.Frame):
         ttk.Button(packs_row, text="Edit...", command=self._edit_packs).pack(side="left")
         ttk.Label(packs_row, textvariable=self.packs_var, foreground=QUIET_COLOUR).pack(
             side="left", padx=6)
+        row += 1
+
+        # The arena's card, read from the game's own paks.
+        self.arena_card = ttk.Label(form)
+        self.arena_card.grid(row=row, column=1, sticky="w", pady=(6, 2))
+        self._arena_photo = None
+        self._arena_shown = ""
 
     # ------------------------------------------------------------- loading
 
@@ -298,7 +318,7 @@ class CampaignTab(ttk.Frame):
     def _enable(self, on: bool) -> None:
         state = "normal" if on else "disabled"
         for widget in (self.btn_apply, self.btn_restore_all, self.btn_restore_one,
-                       self.btn_export, self.btn_import, self.challenge_box,
+                       self.btn_swap, self.btn_export, self.btn_import, self.challenge_box,
                        self.description_box):
             widget.configure(state=state)
         combo = "readonly" if on else "disabled"
@@ -519,6 +539,7 @@ class CampaignTab(ttk.Frame):
             opponents = self._value_of(tournament, round_, campaign.OPPONENTS_ARRAY)
             for slot, var in enumerate(self.opponent_vars):
                 var.set(self._label_for(opponents[slot]) if slot < len(opponents) else "")
+                self._show_opponent_card(slot, opponents[slot] if slot < len(opponents) else "")
             self._filter_players()
 
             for name, _, _ in ROUND_FIELDS:
@@ -532,6 +553,7 @@ class CampaignTab(ttk.Frame):
                 self.choice_vars[name].set(
                     campaign.short(self._value_of(tournament, None, name)))
             self.arena_var.set(_arena_short(self._value_of(tournament, None, campaign.ARENA)))
+            self._show_arena_card(self._value_of(tournament, None, campaign.ARENA))
             self.packs_var.set(_packs_text({**tournament.packs, **self._tournament_edit(
                 tournament.uid).get(campaign.PACKS, {})}))
         finally:
@@ -578,6 +600,26 @@ class CampaignTab(ttk.Frame):
         chosen = [self.label_to_class.get(var.get(), "") or round_.opponents[i]
                   for i, var in enumerate(self.opponent_vars)]
         self._record(campaign.OPPONENTS_ARRAY, chosen, tournament_level=False)
+        self._show_opponent_card(slot, chosen[slot])
+
+    def _show_opponent_card(self, slot: int, class_name: str) -> None:
+        manager = self.app.manager
+        if manager is None or self._opponents_shown[slot] == class_name:
+            return
+        self._opponents_shown[slot] = class_name
+        stem = class_name.removesuffix("_C")
+        asset = next((p.asset for p in self.players if p.file_name == stem), "")
+
+        def done(img):
+            if self._opponents_shown[slot] != class_name:
+                return
+            from PIL import ImageTk
+            self._opponent_photos[slot] = ImageTk.PhotoImage(img) if img is not None else None
+            self.opponent_cards[slot].configure(image=self._opponent_photos[slot] or "")
+
+        self.app.worker.submit(
+            lambda: manager.player_card(asset, (96, 134)) if asset else None,
+            done, lambda *_: None)
 
     def _on_choice(self, name: str, enum: str, tournament_level: bool) -> None:
         if self.syncing:
@@ -596,6 +638,22 @@ class CampaignTab(ttk.Frame):
                      if _arena_short(a) == short), "")
         if full:
             self._record(campaign.ARENA, full, tournament_level=True)
+            self._show_arena_card(full)
+
+    def _show_arena_card(self, arena: str) -> None:
+        manager = self.app.manager
+        if manager is None or arena == self._arena_shown:
+            return
+        self._arena_shown = arena
+
+        def done(img):
+            if self._arena_shown != arena:
+                return
+            from PIL import ImageTk
+            self._arena_photo = ImageTk.PhotoImage(img) if img is not None else None
+            self.arena_card.configure(image=self._arena_photo or "")
+
+        self.app.worker.submit(lambda: manager.arena_card(arena), done, lambda *_: None)
 
     def _edit_packs(self) -> None:
         tournament = self._tournament()
@@ -659,6 +717,31 @@ class CampaignTab(ttk.Frame):
             self.app.report_error(exc, detail)
 
         self.app.worker.submit(work, done, failed)
+
+    def _swap(self) -> None:
+        """Trade arena and rounds with another tournament - a reorder."""
+        tournament = self._tournament()
+        if not self.loaded or tournament is None:
+            return
+        others = [t for t in self.bracket.tournaments if t.uid != tournament.uid]
+        dialog = SwapDialog(self.winfo_toplevel(), tournament, others)
+        self.wait_window(dialog)
+        if dialog.result is None:
+            return
+        other = dialog.result
+        try:
+            self.edits = campaign.swap_tournaments(self.bracket, self.edits,
+                                                   tournament.uid, other.uid)
+        except campaign.CampaignError as exc:
+            messagebox.showerror("Swap", str(exc))
+            return
+        self._show_round()
+        self._refresh_state()
+        self._refresh_tournament_labels()
+        self._refresh_round_labels()
+        self.app.set_status(
+            f"{tournament.uid} and {other.uid} now play each other's arena and rounds; "
+            "their rewards stay put. Apply to Game to install.")
 
     def _restore_selected(self) -> None:
         tournament = self._tournament()
@@ -836,6 +919,43 @@ class GenerateDialog(tk.Toplevel):
         except ValueError:
             seed = 0
         self.result = (self.theme.get(), seed, self.rising.get())
+        self.destroy()
+
+
+class SwapDialog(tk.Toplevel):
+    """Pick the tournament to trade arena and rounds with."""
+
+    def __init__(self, parent, tournament, others):
+        super().__init__(parent)
+        self.title("Swap tournaments")
+        self.transient(parent)
+        self.result = None
+        self.others = others
+        body = ttk.Frame(self, padding=12)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text=f"Swap {tournament.uid} {tournament.city} with:").pack(anchor="w")
+        ttk.Label(body, wraplength=360, justify="left", foreground=QUIET_COLOUR,
+                  text="The two trade arenas, opponents, difficulty, match length "
+                       "and challenges - in effect, a change of order. What each "
+                       "position unlocks (Crazy Event, ball, prize pack) stays with "
+                       "the position, and so does your progress in the save.").pack(
+            anchor="w", pady=(2, 6))
+        self.listbox = tk.Listbox(body, height=min(13, len(others)), exportselection=False,
+                                  activestyle="none")
+        for t in others:
+            self.listbox.insert("end", f"{t.uid}  {t.city}  ({_arena_short(t.arena)})")
+        self.listbox.pack(fill="both", expand=True)
+        self.listbox.bind("<Double-1>", lambda e: self._ok())
+        buttons = ttk.Frame(body)
+        buttons.pack(fill="x", pady=(10, 0))
+        ttk.Button(buttons, text="Swap", command=self._ok).pack(side="right")
+        ttk.Button(buttons, text="Cancel", command=self.destroy).pack(side="right", padx=6)
+
+    def _ok(self) -> None:
+        selection = self.listbox.curselection()
+        if not selection:
+            return
+        self.result = self.others[selection[0]]
         self.destroy()
 
 

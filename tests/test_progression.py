@@ -29,6 +29,11 @@ def check(name: str, ok: bool, detail: str = "") -> None:
         FAILURES.append(name)
 
 
+def _array_size(data: bytes) -> int:
+    listing = rosteradd.read_roster_list(data)
+    return next(p.size for p in listing.properties if p.name == "CardsPacksConfigLevel")
+
+
 def main() -> int:
     root = gamepath.resolve_game_root()
     if root is None:
@@ -59,6 +64,37 @@ def main() -> int:
               == "Tip kept.")
         check("the roster list survives", listing.count >= 351)
         check("rank thresholds follow", 300 in mm.level_thresholds(), str(mm.level_thresholds()))
+        # ---- level-up packs: fields of one element of an array of structs
+        tier0 = "CardsPacksConfigLevel[0]."
+        check("level-up pack tiers read", stock.get(tier0 + "ProbabilityCommon") == 95
+              and stock.get(tier0 + "GivenPacksAreGold") == 0
+              and stock.get("CardsPacksConfigLevel[3].GivenPacksAreGold") == 1
+              and len([k for k in stock if k.startswith("CardsPacksConfigLevel")]) == 48)
+        shipped = mm.read_original(CONTENT)
+        check("an unchanged set rebuilds nothing",
+              sliders.build_assets(mm.read_original, stock, []) == {})
+        values.update({tier0 + "ProbabilityLegendary": 40, tier0 + "GivenPacksAreGold": 1,
+                       tier0 + "NumPacksGiven": 2})
+        mm.apply_sliders(values, preset="Custom")
+        effective = mm.read_effective(CONTENT)
+        got = sliders.read_globals(lambda a: effective if a == CONTENT else mm.read_original(a))
+        check("level-up pack fields are written", got[tier0 + "ProbabilityLegendary"] == 40
+              and got[tier0 + "GivenPacksAreGold"] == 1 and got[tier0 + "NumPacksGiven"] == 2,
+              str({k: got[tier0 + k] for k in ("ProbabilityLegendary", "GivenPacksAreGold")}))
+        check("other tiers are untouched",
+              got["CardsPacksConfigLevel[1].ProbabilityLegendary"] == 10)
+        check("edited in place: the level-pack array keeps its size",
+              _array_size(effective) == _array_size(shipped))
+        check("tips survive the level-pack rebuild",
+              tips.read_tips(effective)[0] == "Tip kept.")
+        set_path = Path(tempfile.mkdtemp(prefix="nbapg_prog_set_")) / "packs.json"
+        sliders.save_set(set_path, values, name="packs")
+        loaded, _meta = sliders.load_set(set_path)
+        check("a slider set carries the level-pack fields",
+              loaded.get(tier0 + "ProbabilityLegendary") == 40
+              and loaded.get(tier0 + "GivenPacksAreGold") == 1)
+        shutil.rmtree(set_path.parent, ignore_errors=True)
+
         mm.commit()
         mm.restore_sliders()
         check("restoring sliders keeps the tips", mm.tip_edits() == {0: "Tip kept."}

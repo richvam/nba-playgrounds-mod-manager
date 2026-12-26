@@ -18,6 +18,8 @@ from tkinter import filedialog, messagebox, ttk
 
 from nbapg import audio, playback
 
+import ui_theme
+
 APPLIED = "✓"
 QUEUED = "•"
 
@@ -137,7 +139,7 @@ class AudioTab(ttk.Frame):
         self.position = ttk.Progressbar(transport, mode="determinate", maximum=1000)
         self.position.pack(fill="x", pady=(8, 2))
         self.playing_var = tk.StringVar(value="")
-        ttk.Label(transport, textvariable=self.playing_var, foreground="#555").pack(anchor="w")
+        ttk.Label(transport, textvariable=self.playing_var, foreground=ui_theme.QUIET).pack(anchor="w")
 
         tagging = ttk.LabelFrame(parent, text="Language", padding=8)
         tagging.pack(fill="x", pady=(8, 0))
@@ -150,7 +152,7 @@ class AudioTab(ttk.Frame):
         self.tag_box.bind("<<ComboboxSelected>>", self._on_tag)
         ttk.Button(picker, text="Reset", width=7, command=self._reset_tag).pack(
             side="left", padx=6)
-        self.tag_note = ttk.Label(tagging, text="", foreground="#666",
+        self.tag_note = ttk.Label(tagging, text="", foreground=ui_theme.QUIET,
                                   wraplength=300, justify="left")
         self.tag_note.pack(anchor="w", pady=(6, 0))
 
@@ -170,7 +172,7 @@ class AudioTab(ttk.Frame):
         actions.columnconfigure(1, weight=1)
 
         self.queue_var = tk.StringVar(value="")
-        ttk.Label(parent, textvariable=self.queue_var, foreground="#a06000",
+        ttk.Label(parent, textvariable=self.queue_var, foreground=ui_theme.CHANGED,
                   wraplength=300, justify="left").pack(anchor="w", pady=(8, 0))
 
     # ----------------------------------------------------------------- load

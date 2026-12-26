@@ -67,10 +67,10 @@ def main() -> int:
     presets = gameconfig.camera_presets(original)
     arcade = presets[gameconfig.ARCADE]
     check("Broadcast is the shipped set", presets["Broadcast"] == stock)
+    arcade = presets[gameconfig.ARCADE]
     check("Arcade is the devs' NBA JAM block",
           arcade["FieldOfView"] == "35"
-          and arcade["HeightOffset"] == "164"
-          and arcade["SideTeamOffset"] == "100")
+          and arcade == {**stock, **gameconfig.ARCADE_CAMERA})
     check("Arcade keeps the keys it does not change",
           arcade["DistanceToTarget"] == stock["DistanceToTarget"])
 

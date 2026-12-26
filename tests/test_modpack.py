@@ -64,6 +64,10 @@ def main() -> int:
         record = mm.edit_player(player.asset, {field.key: value}, apply=False)
         check("the player edit is recorded", record is not None and record.edits,
               str(record and record.edits))
+        default_bp = "NBAPlaygrounds/Content/Characters/Blueprints/Parameters/_Default.uasset"
+        mm.set_animation_moves(player.asset, "Rebound",
+                               [{"from": default_bp, "index": 0},
+                                {"from": default_bp, "index": 1, "disabled": True}], apply=False)
         mm.apply_rules({"FarPointValue": "4"})
         mm.apply_sliders(mm.slider_presets()["Rookie"], preset="Rookie", apply=False)
         before = {a: (r.kind, dict(r.edits)) for a, r in mm._mods.items()}
@@ -95,6 +99,10 @@ def main() -> int:
         check("the same mods come back", after == before,
               f"{sorted(before)} vs {sorted(after)}")
         check("the rules come back", mm.user_rules() == {"FarPointValue": "4"})
+        check("a picked move set comes back",
+              mm.mod_record(player.asset).animations.get("Rebound")
+              == [{"from": default_bp, "index": 0},
+                  {"from": default_bp, "index": 1, "disabled": True}])
         check("installing is staged, not written", not test_pak.exists() and mm.unsaved)
         check("the install is one undo step",
               mm.history.undo_label() == "Installed pack Test pack", mm.history.undo_label())

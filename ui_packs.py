@@ -12,6 +12,8 @@ from tkinter import filedialog, messagebox, ttk
 
 from nbapg import modpack
 
+import ui_theme
+
 FILE_TYPES = [("Mod pack", "*" + modpack.FILE_SUFFIX), ("All files", "*.*")]
 
 
@@ -93,7 +95,7 @@ def export_dialog(app) -> None:
             "Playgrounds 2 there too.")
     if pack.skipped:
         note += "\n\nLeft out: " + "; ".join(pack.skipped)
-    ttk.Label(body, text=note, wraplength=460, foreground="#666",
+    ttk.Label(body, text=note, wraplength=460, foreground=ui_theme.QUIET,
               justify="left").pack(anchor="w", pady=(8, 0))
 
     def go():
@@ -176,7 +178,7 @@ def install_dialog(app, on_done=None) -> None:
                 detail = c.lines[:6] + ([f"... and {len(c.lines) - 6} more"]
                                         if len(c.lines) > 6 else [])
                 ttk.Label(frame, text="\n".join(detail) or "identical",
-                          foreground="#555", justify="left",
+                          foreground=ui_theme.QUIET, justify="left",
                           wraplength=500).pack(anchor="w")
                 default = modpack.KEEP if c.same or e.id not in usable else modpack.TAKE
                 var = tk.StringVar(value=default)
@@ -192,7 +194,7 @@ def install_dialog(app, on_done=None) -> None:
                         button.state(["disabled"])
                     button.pack(side="left", padx=(0, 10))
 
-        ttk.Label(body, foreground="#666", wraplength=520, justify="left",
+        ttk.Label(body, foreground=ui_theme.QUIET, wraplength=520, justify="left",
                   text="Nothing reaches the game until you press Save, and Undo "
                        "takes the whole install back.").pack(anchor="w", pady=(8, 0))
 

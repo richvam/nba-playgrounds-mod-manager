@@ -26,9 +26,10 @@ from tkinter import filedialog, messagebox, ttk
 from nbapg import sliders
 
 from ui_roster import ScrollableFrame
+import ui_theme
 
-CHANGED_COLOUR = "#a06000"
-QUIET_COLOUR = "#888"
+CHANGED_COLOUR = ui_theme.CHANGED
+QUIET_COLOUR = ui_theme.QUIET
 SET_TYPES = [("Slider set", "*.json"), ("All files", "*.*")]
 
 

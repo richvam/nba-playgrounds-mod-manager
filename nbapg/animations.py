@@ -421,3 +421,230 @@ def compare_sets(a: bytes, b: bytes, action: str) -> str:
     if ma != mb:
         return "non-reference bytes differ"
     return ""
+
+
+# --------------------------------------------------------------------------
+# individual moves
+# --------------------------------------------------------------------------
+#
+# Every element of a `*Variations` array is a self-contained move: its montage
+# and the conditions the game picks it under (distance band, direction, basket
+# side, shot type...), plus a `Weight` and a `Disabled` flag. So a set can be
+# built move by move from any player's elements - copied whole, with names and
+# imports translated exactly as `copy_sets` does for a whole array - and each
+# move switched off or reweighted in place. Nothing about a move is invented:
+# only its on/off flag and its weight can differ from the source.
+
+# The struct-array inner tag: name, type, size, index, struct name, guid, has-guid.
+_INNER_TAG = 8 + 8 + 4 + 4 + 8 + 16 + 1
+_BOOL_AT = 24           # a bool's value byte, after name, type, size and index
+
+
+@dataclass
+class Move:
+    action: str
+    index: int              # position in the array it was read from
+    montage: str            # short montage name, e.g. BT01_Dunk_Pippen
+    description: str
+    disabled: bool
+    weight: int | None      # None when the element leaves it at the default
+    key: str = ""           # identical moves in different players share a key
+    situation: str = ""     # when it is picked: its enum fields and distance band
+
+    @property
+    def label(self) -> str:
+        text = self.montage.removeprefix("BT01_")
+        if self.description and self.description.lower() not in text.lower():
+            text += f" - {self.description}"
+        return text
+
+
+def _elements(player: roster.PlayerAsset, prop: roster.Property
+              ) -> list[tuple[int, int, list[roster.Property]]]:
+    """(start, end, fields) of each element, as offsets in the CDO blob."""
+    blob = player.blob
+    count = struct.unpack_from("<i", blob, prop.value_at)[0]
+    if not 0 <= count <= 4096:
+        raise AnimationError(f"implausible {prop.name} length {count}")
+    out, p = [], prop.value_at + 4 + (_INNER_TAG if count else 0)
+    for _ in range(count):
+        fields = roster.walk_properties(blob, player.names, p)
+        if fields is None:
+            raise AnimationError(f"a {prop.name} element could not be read")
+        end = (fields[-1].value_at + fields[-1].size if fields else p) + 8
+        out.append((p, end, fields))
+        p = end
+    if p != prop.value_at + prop.size:
+        raise AnimationError(f"{prop.name} elements do not fill the property")
+    return out
+
+
+def _array_of(data: bytes, action: str, asset: str = ""):
+    player = roster.parse_player(data, asset)
+    if player is None:
+        raise AnimationError("not a player parameters blueprint")
+    return player, player.by_name.get(property_for(action))
+
+
+def _absolute_slots(player: roster.PlayerAsset, prop: roster.Property) -> Slots:
+    rel = property_slots(player.blob, player.names, prop)
+    return Slots([o + prop.tag_at for o in rel.names],
+                 [o + prop.tag_at for o in rel.objects])
+
+
+def _canonical(player: roster.PlayerAsset, start: int, end: int, slots: Slots,
+               fields: list[roster.Property]) -> str:
+    """An element's identity: its bytes with every reference resolved to text,
+    and its on/off flag and weight blanked, since those are what an editor sets.
+    (`_Default` carries several players' signature moves switched off.)"""
+    raw = bytearray(player.blob[start:end])
+    for f in fields:
+        if f.name == "Disabled" and f.type == "BoolProperty":
+            raw[f.tag_at + _BOOL_AT - start] = 0
+        elif f.name == "Weight" and f.size == 4:
+            raw[f.value_at - start:f.value_at - start + 4] = bytes(4)
+    refs = []
+    for off in slots.names:
+        if start <= off < end:
+            index, number = struct.unpack_from("<ii", player.blob, off)
+            refs.append(f"{player.names[index]}#{number}")
+            raw[off - start:off - start + 8] = bytes(8)
+    for off in slots.objects:
+        if start <= off < end:
+            refs.append(import_path(player.package,
+                                    struct.unpack_from("<i", player.blob, off)[0]))
+            raw[off - start:off - start + 4] = bytes(4)
+    return raw.hex() + "|" + "|".join(refs)
+
+
+# Enum values that say nothing about when a move is picked.
+_QUIET_LITERALS = {"Any", "Undefined", "IsNotValid", "AS_Any", "BP_Any", "SDT_Undefined",
+                   "PointToBasket"}
+
+
+def _situation(player: roster.PlayerAsset, fields: list[roster.Property]) -> str:
+    """A short, readable summary of the conditions a move is picked under."""
+    parts = []
+    by = {f.name: f for f in fields}
+    for f in fields:
+        if f.type == "ByteProperty" and f.size == 8 and f.name != "CineType":
+            literal = (roster.read_value(player.blob, f, player.names) or "").split("::")[-1]
+            if literal and literal not in _QUIET_LITERALS:
+                parts.append(literal.split("_", 1)[-1] if literal[:3].endswith("_") else literal)
+    lo = by.get("DistanceMin")
+    hi = by.get("DistanceMax")
+    if lo and hi:
+        a = roster.read_value(player.blob, lo, player.names)
+        b = roster.read_value(player.blob, hi, player.names)
+        if b:
+            parts.append(f"{a / 100:g}-{b / 100:g} m")
+    return ", ".join(parts)
+
+
+def list_moves(data: bytes, action: str, asset: str = "") -> list[Move]:
+    """The moves of the array `data` stores for `action` ([] if it stores none)."""
+    player, prop = _array_of(data, action, asset)
+    if prop is None:
+        return []
+    slots = _absolute_slots(player, prop)
+    out = []
+    for i, (start, end, fields) in enumerate(_elements(player, prop)):
+        by = {f.name: f for f in fields}
+        montage = ""
+        if "Montage" in by:
+            path = import_path(player.package,
+                               struct.unpack_from("<i", player.blob, by["Montage"].value_at)[0])
+            montage = path.rsplit(".", 1)[-1]
+        desc = (roster.read_value(player.blob, by["Description"], player.names)
+                if "Description" in by else "") or ""
+        weight = (struct.unpack_from("<I", player.blob, by["Weight"].value_at)[0]
+                  if "Weight" in by and by["Weight"].size == 4 else None)
+        disabled = (bool(player.blob[by["Disabled"].tag_at + _BOOL_AT])
+                    if "Disabled" in by else False)
+        out.append(Move(action, i, montage, desc, disabled, weight,
+                        _canonical(player, start, end, slots, fields),
+                        _situation(player, fields)))
+    return out
+
+
+def _translate(src: roster.PlayerAsset, slots: Slots, start: int, end: int,
+               dst: upackage.Package, cache: dict[int, int]) -> bytearray:
+    raw = bytearray(src.blob[start:end])
+    for off in slots.names:
+        if start <= off < end:
+            i, n = struct.unpack_from("<ii", src.blob, off)
+            struct.pack_into("<ii", raw, off - start, dst.add_name(src.names[i]), n)
+    for off in slots.objects:
+        if start <= off < end:
+            i = struct.unpack_from("<i", src.blob, off)[0]
+            struct.pack_into("<i", raw, off - start, _copy_import(src.package, dst, i, cache))
+    return raw
+
+
+def build_set(target: bytes, action: str,
+              picks: list[tuple[bytes, int, bool | None, int | None]],
+              order: list[str] | None = None, asset: str = "") -> bytes:
+    """`target` with its `action` array made of the picked moves, in order.
+
+    Each pick is (source blueprint, element index, disabled, weight); None
+    keeps the source's own flag or weight.
+    """
+    if not picks:
+        raise AnimationError("a move set needs at least one move")
+    prop_name = property_for(action)
+    player = roster.parse_player(target, asset)
+    if player is None:
+        raise AnimationError("the target is not a player parameters blueprint")
+    dst = player.package
+
+    header: tuple[bytearray, bytearray] | None = None
+    elements: list[bytes] = []
+    parsed: dict[int, tuple] = {}
+    for source, index, disabled, weight in picks:
+        if id(source) not in parsed:
+            sp, sprop = _array_of(source, action)
+            if sprop is None:
+                raise AnimationError(f"a source stores no {prop_name}")
+            parsed[id(source)] = (sp, sprop, _absolute_slots(sp, sprop),
+                                  _elements(sp, sprop), {})
+        sp, sprop, slots, elems, cache = parsed[id(source)]
+        if not 0 <= index < len(elems):
+            raise AnimationError(f"there is no {action} move {index}")
+        start, end, fields = elems[index]
+        raw = _translate(sp, slots, start, end, dst, cache)
+        by = {f.name: f for f in fields}
+        if disabled is not None:
+            if "Disabled" not in by:
+                raise AnimationError(f"{action} move {index} has no on/off flag")
+            raw[by["Disabled"].tag_at + _BOOL_AT - start] = 1 if disabled else 0
+        if weight is not None:
+            if "Weight" not in by or by["Weight"].size != 4:
+                raise AnimationError(f"{action} move {index} has no weight")
+            struct.pack_into("<I", raw, by["Weight"].value_at - start, max(0, int(weight)))
+        elements.append(bytes(raw))
+        if header is None:
+            inner_at = sprop.value_at + 4
+            header = (_translate(sp, slots, sprop.tag_at, sprop.value_at, dst, cache),
+                      _translate(sp, slots, inner_at, inner_at + _INNER_TAG, dst, cache))
+
+    outer, inner = header
+    body = b"".join(elements)
+    struct.pack_into("<i", inner, 16, len(body))
+    value = struct.pack("<i", len(elements)) + bytes(inner) + body
+    struct.pack_into("<i", outer, 16, len(value))
+    chunk = bytes(outer) + value
+
+    entries = [(p.name, player.blob[p.tag_at:p.value_at + p.size]) for p in player.properties]
+    existing = [i for i, (n, _) in enumerate(entries) if n == prop_name]
+    if existing:
+        entries[existing[0]] = (prop_name, chunk)
+    else:
+        rank = {n: i for i, n in enumerate(order or [])}
+        at = len(entries)
+        if prop_name in rank:
+            for i, (n, _) in enumerate(entries):
+                if n in rank and rank[n] > rank[prop_name]:
+                    at = i
+                    break
+        entries.insert(at, (prop_name, chunk))
+    return _rebuild(player, [c for _, c in entries])

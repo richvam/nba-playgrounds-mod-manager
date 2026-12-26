@@ -141,8 +141,13 @@ def check_unlock() -> None:
         template = savegame._element_bytes("C388", "Michael Jordan",
                                            savegame.DEFAULT_BLOODLINE)
         if b"Michael Jordan" in data:
+            # The template starts at 0 XP; a played save has moved on since.
+            xp = savegame.SaveFile(data).experience_of("C388") or 0
+            marker = savegame._tag(savegame.EXPERIENCE, "IntProperty", struct.pack("<i", 0))
+            template = template.replace(
+                marker, savegame._tag(savegame.EXPERIENCE, "IntProperty", struct.pack("<i", xp)))
             check("the entry is byte-identical to one the game wrote",
-                  template in data)
+                  template in data, f"XP {xp}")
 
 
 def check_levels() -> None:

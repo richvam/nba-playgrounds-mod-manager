@@ -13,8 +13,10 @@ from tkinter import messagebox, ttk
 
 from nbapg import ratings
 
-QUIET = "#888"
-CHANGED = "#a06000"
+import ui_theme
+
+QUIET = ui_theme.QUIET
+CHANGED = ui_theme.CHANGED
 COLUMNS = ["name", "team", "overall", *ratings.CARD_KEYS, "step"]
 HEADINGS = {"name": "Player", "team": "Team", "overall": "OVR", "step": "Out of step",
             "PT3": "3PT", "PT2": "2PT"}

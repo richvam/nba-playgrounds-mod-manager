@@ -17,6 +17,7 @@ from PIL import ImageTk
 from nbapg import (audio, meshimport, pg2, pg2campaign, pg2config, pg2manager, pg2mesh,
                    pg2roster, pg2save, pg2server)
 from nbapg import pg2gameplay as gp
+import ui_theme
 from ui_audio import AudioTab
 from ui_import import ImportTab, ToPG2
 from ui_models import ModelsTab
@@ -25,7 +26,7 @@ from ui_values import CHANGED, QUIET, Item, ValuesPage, ValuesPanel
 
 TITLE = "NBA 2K Playgrounds 2"
 CHECK = "✓"
-OK_COLOUR, BAD_COLOUR = "#2e7d32", "#c62828"
+OK_COLOUR, BAD_COLOUR = ui_theme.GOOD, ui_theme.BAD
 PACK_TYPES = [("PG2 mod pack", "*" + pg2manager.PACK_SUFFIX)]
 ROSTER_TYPES = [("Roster file", "*.json *.csv"), ("JSON", "*.json"), ("CSV", "*.csv")]
 IMAGE_TYPES = [("Images", "*.png *.tga *.bmp *.jpg *.jpeg"), ("All files", "*.*")]
@@ -364,7 +365,7 @@ class PG2Textures(ttk.Frame):
         self.tree.configure(yscrollcommand=scroll.set)
         self.tree.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
-        self.tree.tag_configure("modded", foreground="#0a7d28")
+        self.tree.tag_configure("modded", foreground=ui_theme.GOOD)
         self.tree.bind("<<TreeviewSelect>>", lambda e: self.show())
         self.sort_key, self.reverse = "name", False
 
@@ -382,7 +383,7 @@ class PG2Textures(ttk.Frame):
         self.details = ttk.Label(right, text="Select a texture.", wraplength=390,
                                  justify="left")
         self.details.pack(side="bottom", fill="x", pady=(8, 0))
-        self.canvas = tk.Canvas(right, background="#2b2b2b", highlightthickness=0)
+        self.canvas = tk.Canvas(right, background=ui_theme.PREVIEW, highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
         self.canvas.bind("<Configure>", lambda e: self.draw())
 
@@ -812,8 +813,8 @@ class PG2RosterPage(ttk.Frame):
         self.tree.configure(yscrollcommand=scroll.set)
         self.tree.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
-        self.tree.tag_configure("modded", foreground="#0a7d28")
-        self.tree.tag_configure("added", foreground="#1a5fb4")
+        self.tree.tag_configure("modded", foreground=ui_theme.GOOD)
+        self.tree.tag_configure("added", foreground=ui_theme.ADDED)
         self.tree.bind("<<TreeviewSelect>>", lambda e: self.show())
         tools = ttk.Frame(left)
         tools.pack(fill="x", pady=(6, 0))
@@ -1221,7 +1222,7 @@ class PG2Teams(ttk.Frame):
             self.tree.heading(col, text=text)
             self.tree.column(col, width=width, stretch=col == "name")
         self.tree.pack(side="left", fill="both", expand=True)
-        self.tree.tag_configure("modded", foreground="#0a7d28")
+        self.tree.tag_configure("modded", foreground=ui_theme.GOOD)
         self.tree.bind("<<TreeviewSelect>>", lambda e: self.show())
         right = ttk.Frame(self)
         right.pack(side="right", fill="both", expand=True, padx=(10, 0))

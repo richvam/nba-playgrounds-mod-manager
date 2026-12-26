@@ -24,6 +24,9 @@ from PIL import Image, ImageTk
 
 from nbapg import mesh, meshexport, meshimport, meshindex, render3d
 
+from ui_courts import CourtFilter
+import ui_theme
+
 CHECK = "✓"
 
 COLUMNS = (
@@ -116,6 +119,8 @@ class ModelsTab(ttk.Frame):
         kind_box.pack(side="left", padx=(4, 12))
         kind_box.bind("<<ComboboxSelected>>", lambda _e: self._apply_filter())
 
+        self.court_filter = CourtFilter(bar, self.app, self._apply_filter)
+
         self.modded_only = tk.BooleanVar(value=False)
         ttk.Checkbutton(bar, text="Modded only", variable=self.modded_only,
                         command=self._apply_filter).pack(side="left")
@@ -139,7 +144,7 @@ class ModelsTab(ttk.Frame):
         # they always get the room they need and the viewport takes whatever is
         # left. Packed the other way round, a short window pushes the import
         # buttons off the bottom edge.
-        self.canvas = tk.Canvas(parent, background="#222428", highlightthickness=0,
+        self.canvas = tk.Canvas(parent, background=ui_theme.PREVIEW, highlightthickness=0,
                                 width=VIEWPORT_MIN, height=VIEWPORT_MIN)
         self.canvas.bind("<Configure>", self._on_resize)
         self.canvas.bind("<ButtonPress-1>", lambda e: self._start_drag("orbit", e))
@@ -185,7 +190,7 @@ class ModelsTab(ttk.Frame):
         ttk.Label(info, textvariable=self.header_var, justify="left",
                   wraplength=460).pack(anchor="w")
         self.detail_var = tk.StringVar(value="")
-        ttk.Label(info, textvariable=self.detail_var, justify="left", foreground="#555",
+        ttk.Label(info, textvariable=self.detail_var, justify="left", foreground=ui_theme.QUIET,
                   wraplength=460).pack(anchor="w", pady=(4, 0))
 
         actions = ttk.Frame(parent)
@@ -275,6 +280,8 @@ class ModelsTab(ttk.Frame):
         if kind != "All" and entry.kind_label != kind:
             return False
         if modded_only and not self.app.manager.is_modded(entry.asset):
+            return False
+        if not self.court_filter.allows(entry.asset):
             return False
         return True
 
