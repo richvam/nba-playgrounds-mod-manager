@@ -33,9 +33,10 @@ from PIL import Image
 
 from . import (crossmoves, gamepath, pg1look, pg2, pg2audio, pg2campaign, pg2closet, pg2clothes,
                pg2config, pg2dress,
-               pg2look, pg2mesh, pg2pkg, pg2roster, pg2save, pg2tex, pg2tips, realplayer, roster)
+               pg2look, pg2mesh, pg2pkg, pg2roster, pg2save, pg2tex, pg2tips, progressfile,
+               realplayer, roster, savegame)
 from . import pg2gameplay as gp
-from .restorepoints import EditHistory, Profiles, RestorePoints
+from .restorepoints import SAVE, EditHistory, Profiles, RestorePoints
 
 GAME_EXE = "NBAPlaygrounds2-Win64-Shipping.exe"
 PACK_FORMAT = "nbapg2-pack"
@@ -49,6 +50,9 @@ PG1_DEFAULT_DONOR = "Characters/Blueprints/Parameters/003_Anfernee_Hardaway"
 DICT_SECTIONS = ("sliders", "rules", "physics", "season", "season_teams", "tips", "ini")
 
 
+# Lists beside the store that say what in the save came from this app.
+SAVE_NOTES = ("added_players.json", "removed_players.json", "made_clothes_given.json",
+              "clothes_given.json")
 LEVELS = {"Silver": 2, "Gold": 3}
 
 
@@ -536,6 +540,81 @@ class PG2Manager:
             blob = self.profiles._read()
             blob["active"] = active
             self.profiles._write_index(blob)
+            raise
+
+    # ------------------------------------------------------------- progress files
+
+    def progress_summary(self, data: bytes | None = None) -> dict:
+        """What a save holds, in a few numbers. Without `data`, the live save."""
+        path = self.save_path()
+        if data is None and not (path and Path(path).is_file()):
+            return {}
+        save = pg2save.PG2Save(Path(path).read_bytes() if data is None else data)
+        if not save.digest_ok:
+            raise PG2ManagerError("The save file is damaged.")
+        return {"players": len(save.characters), "clothes": len(save.clothes),
+                "profile XP": save.user_experience}
+
+    def export_progress(self, path) -> progressfile.ProgressFile:
+        """The save and the mods in one file to keep elsewhere."""
+        if self.pending:
+            raise PG2ManagerError("Save or discard your changes first.")
+        return progressfile.write(path, progressfile.PG2, self.points, self.data,
+                                  self.progress_summary(),
+                                  {n: self.data / n for n in SAVE_NOTES})
+
+    def import_progress(self, pack: progressfile.ProgressFile, with_mods: bool = True) -> None:
+        """Put a progress file's save (and mods) in the game, at once."""
+        progressfile.expect(pack, progressfile.PG2)
+        if self.pending:
+            raise PG2ManagerError("Save or discard your changes first.")
+        self._need_closed_game()
+        self.progress_summary(pack.save)                # raises if it is unreadable
+        notes = {n: json.loads(d) for n, d in pack.notes().items() if n in SAVE_NOTES}
+        if not with_mods:
+            save = pg2save.PG2Save(pack.save)
+            here = {p.uid for p in self.roster.players()}
+            lost = [c.name for c in save.unknown_characters(here)]
+            made = {r.item_id for r in self.made_clothes}
+            lost += [i for i in notes.get("made_clothes_given.json", [])
+                     if i not in made and pg2clothes.in_save(pack.save, i)]
+            if lost:
+                raise PG2ManagerError(
+                    "This save has added players or clothes the game does not have now "
+                    f"({', '.join(lost[:5])}{', ...' if len(lost) > 5 else ''}). Import it "
+                    "together with its mods.")
+        # On a new PC the game may not have made its save yet.
+        target = Path(self.save_path() or pg2save.default_path())
+        existed = target.is_file()
+        if existed:
+            savegame.backup(target, self.data / "save_backups")
+        self.points.capture("Before importing progress")
+        point = progressfile.add_point(pack, self.points, self.data, with_mods)
+        old = {n: (self.data / n).read_bytes() for n in SAVE_NOTES if (self.data / n).is_file()}
+
+        def change():
+            for name, theirs in notes.items():
+                mine = _read_json(self.data / name, type(theirs)())
+                if name == "clothes_given.json":
+                    mine = []                           # about the save being replaced
+                _write_json(self.data / name, {**mine, **theirs} if isinstance(theirs, dict)
+                            else sorted({*mine, *theirs}))
+            if "clothes_given.json" not in notes:
+                (self.data / "clothes_given.json").unlink(missing_ok=True)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            self.points._write(target, point.files[SAVE])
+            self.points.put_back(point.files)
+
+        try:
+            self._restoring(change, point.label)
+        except BaseException:
+            for name in SAVE_NOTES:
+                if name in old:
+                    (self.data / name).write_bytes(old[name])
+                else:
+                    (self.data / name).unlink(missing_ok=True)
+            if not existed:
+                target.unlink(missing_ok=True)
             raise
 
     # ------------------------------------------------------------- textures, audio, models

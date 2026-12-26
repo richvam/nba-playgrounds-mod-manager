@@ -17,6 +17,7 @@ from PIL import ImageTk
 from nbapg import (audio, meshimport, pg2, pg2campaign, pg2config, pg2manager, pg2mesh,
                    pg2roster, pg2save, pg2server)
 from nbapg import pg2gameplay as gp
+import ui_progress
 import ui_theme
 from ui_audio import AudioTab
 from ui_import import ImportTab, ToPG2
@@ -194,6 +195,9 @@ class PG2Home(ttk.Frame):
             box.pack(fill="x", pady=(8, 0))
             self.sections[key] = ttk.Label(box, text="...", wraplength=860, justify="left")
             self.sections[key].pack(anchor="w")
+            if key == "save":
+                ui_progress.buttons(box, self.export_progress, self.import_progress)
+                ui_progress.CopiesPanel(box, "pg2", view.app.copies)
         self.quick = tk.BooleanVar(value=False)
         ttk.Checkbutton(
             self, variable=self.quick, command=self.set_quick,
@@ -312,6 +316,22 @@ class PG2Home(ttk.Frame):
             filetypes=PACK_TYPES)
         if path:
             self.view.run(lambda: m.export_pack(path), "Exported {} edit(s).", reload=False)
+
+    def export_progress(self) -> None:
+        ui_progress.export_dialog(self.view.manager, "pg2", self.view.worker,
+                                  self.view.set_status, self.view.report_error)
+
+    def import_progress(self) -> None:
+        m = self.view.manager
+        if m is None or not self.view.need_closed_game():
+            return
+
+        def done(pack):
+            text = f"Progress from {pack.when} is in place."
+            self.view.reload()
+            self.view.worker.submit(lambda: text, self.view.set_status)
+
+        ui_progress.import_dialog(m, "pg2", self.view.worker, done, self.view.report_error)
 
     def go_back(self) -> None:
         m, picked = self.view.manager, self.tree.selection()

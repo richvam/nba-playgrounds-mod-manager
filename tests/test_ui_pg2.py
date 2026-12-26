@@ -35,6 +35,7 @@ os.environ["LOCALAPPDATA"] = str(_TMP / "local")
 
 import app as app_module  # noqa: E402
 import ui_pg2game  # noqa: E402
+import ui_progress  # noqa: E402
 
 FAILURES: list[str] = []
 SAID: list[str] = []
@@ -56,6 +57,7 @@ def fake_dialogs() -> None:
     for name in ("showinfo", "showwarning", "showerror"):
         setattr(messagebox, name, say(name, "ok"))
     messagebox.askyesno = say("askyesno", True)
+    messagebox.askyesnocancel = say("askyesnocancel", True)
     for name in ("askopenfilename", "asksaveasfilename", "askdirectory"):
         setattr(filedialog, name, lambda **_: FILES.pop(0))
 
@@ -67,6 +69,7 @@ class Host(tk.Tk):
         self.worker = app_module.Worker(self)
         self.progress = ttk.Progressbar(self)
         self.status, self.errors = "", []
+        self.copies = ui_progress.Copies(self)
         self.view = ui_pg2game.PG2View(self, self)
         self.view.pack(fill="both", expand=True)
 
@@ -512,6 +515,16 @@ def main() -> int:
     v.home.go_back()
     h.settle()
     check("Go back to a point", m.counts() == after and not m.pending)
+    kept = m.save_path().read_bytes()
+    FILES.append(str(_TMP / "mine.pgsave"))
+    v.home.export_progress()
+    h.settle()
+    check("Export progress", (_TMP / "mine.pgsave").is_file(), h.status)
+    m.save_path().write_bytes(b"lost")
+    FILES.append(str(_TMP / "mine.pgsave"))
+    v.home.import_progress()
+    h.settle()
+    check("Import progress", m.save_path().read_bytes() == kept and m.counts() == after)
 
     check("no errors on the way", not h.errors, len(h.errors))
     a.shutdown()

@@ -295,6 +295,40 @@ removed, or dropped by switching or going back to a restore point, leaves a
 hidden placeholder in his slot: on no team and in no card pack. Profiles live in
 `%LOCALAPPDATA%\NBAPlaygroundsModManager\profiles`, with each file stored once.
 
+### Export and import your progress
+
+NBA 2K Playgrounds 2 keeps its save on your PC only: there is no Steam Cloud for
+it, so a new PC or a reinstall starts you over. **Home > Export progress...**
+(both games) writes one `.pgsave` file with the save, exactly as the game wrote
+it, and your mods with it. Keep it on another drive or in the cloud, and make a
+new one now and then: it holds your progress up to the moment you made it.
+
+**Import progress...** shows what the file holds beside what the game has now,
+and asks whether to bring the mods back too or only the progress. Install the
+game and this app on the new PC first. The save being replaced is kept as a
+backup and a restore point. A save with added players or clothes the game does
+not have is refused without its mods, because the game can crash on it.
+
+**Copy automatically...** (Home, under the save) does the exporting for you. Pick
+one folder, best on another drive or in a cloud folder such as OneDrive, and both
+games' progress is copied there whenever the save or the mods change. The app has
+to be open for it: it looks when it starts, every minute, after a Save and when
+it closes, and waits while a game is running or edits are not saved. What you
+play while the app is closed is copied the next time you open it.
+
+The newest 10 copies are kept, plus the last one of each of the newest 14 days
+and of every month. Only copies this installation made are ever deleted, so after
+a reinstall your old copies stay. If the folder cannot be reached, the Home tab
+says so and the app keeps trying.
+
+The file is checked in full before anything is written, so a damaged one changes
+nothing. It is a personal backup: it holds built game files, so share a mod pack
+instead. Not in it: graphics settings, "Skip the five-minute Please wait", game
+plugins, profiles, older restore points, and PG2's small
+`NBAPlaygrounds2Config.sav`, which is encrypted and not understood. NBA
+Playgrounds does use Steam Cloud; if Steam reports a conflict after an import,
+keep the files on this PC.
+
 ### Unlocking new players
 
 New players start locked. To unlock them, start the game and press **Q (Check

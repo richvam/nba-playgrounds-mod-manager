@@ -436,9 +436,13 @@ class PG2Save:
         return target
 
 
-def find_save() -> Path | None:
+def default_path() -> Path:
     base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~/AppData/Local")
-    path = Path(base) / SAVE_DIR / SAVE_NAME
+    return Path(base) / SAVE_DIR / SAVE_NAME
+
+
+def find_save() -> Path | None:
+    path = default_path()
     return path if path.is_file() else None
 
 

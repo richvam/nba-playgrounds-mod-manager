@@ -29,7 +29,8 @@ from PIL import Image, ImageDraw
 from . import (animations, appearance, audio, campaign, catalog, courts, crossmoves,
                gameconfig, gamepath, material, mesh, meshbuild, plugins,
                meshexport, meshimport, meshindex, render3d, roster, rosteradd,
-               realplayer, restorepoints, savegame, sliders, teamorder, uasset, unlockpacks,
+               progressfile, realplayer, restorepoints, savegame, sliders, teamorder, uasset,
+               unlockpacks,
                upackage, upak)
 from . import jersey as jersey_art
 from . import tips as tips_mod
@@ -665,6 +666,52 @@ class ModManager:
         self.profiles.load(name)
         self.checkpoint(f"Switched to profile {name}")
         self._after_snapshot_load(f"Switched to profile {name}", keep)
+
+    # ------------------------------------------------------- progress files
+
+    def progress_summary(self, data: bytes | None = None) -> dict:
+        """What a save holds, in a few numbers. Without `data`, the live save."""
+        path = self.save_path
+        if data is None and path is None:
+            return {}
+        save = savegame.SaveFile(path.read_bytes() if data is None else data)
+        gold = self.level_thresholds()[-1]
+        return {"players": len(save),
+                "gold players": sum(xp >= gold for xp in save.experience_map().values()),
+                "tournaments finished": sum(bool(t.get("Finished"))
+                                            for t in save.tournament_progress())}
+
+    def export_progress(self, path: str | os.PathLike) -> progressfile.ProgressFile:
+        """The save, the mods and Game.ini in one file to keep elsewhere."""
+        if self.staging and self.pending:
+            raise ModManagerError("Save or discard your changes first.")
+        return progressfile.write(path, progressfile.PG1, self.restore_points, self.data_dir,
+                                  self.progress_summary())
+
+    def import_progress(self, pack: progressfile.ProgressFile, with_mods: bool = True):
+        """Put a progress file's save (and mods) in the game. Reopen afterwards."""
+        progressfile.expect(pack, progressfile.PG1)
+        if self.staging and self.pending:
+            raise ModManagerError("Save or discard your changes first.")
+        if gamepath.game_running():
+            raise ModManagerError("Close NBA Playgrounds first.")
+        save = savegame.SaveFile(pack.save)             # raises SaveError if unreadable
+        if not with_mods:
+            known = {p.uid for p in self.players()} | {
+                r.added.get("uid") for r in self._mods.values() if r.added}
+            lost = [c.name or c.character_id for c in save.characters
+                    if c.character_id not in known]
+            if lost:
+                raise ModManagerError(
+                    f"This save has added players the game does not have now "
+                    f"({', '.join(lost[:5])}{', ...' if len(lost) > 5 else ''}), and would crash "
+                    "on them. Import it together with its mods.")
+        if self.save_path is not None:
+            savegame.backup(self.save_path, self.save_backups_dir)
+        self.checkpoint("Before importing progress")
+        point = progressfile.add_point(pack, self.restore_points, self.data_dir, with_mods)
+        self.go_back_to(point.id, include_save=True)
+        self._save = None
 
     def describe_points(self, limit: int = 40) -> list[tuple]:
         """(point, summary of what changed since the point before it)."""

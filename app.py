@@ -34,6 +34,7 @@ except ImportError as _exc:  # pragma: no cover - startup guard
 
 from nbapg import APP_NAME, __version__, catalog, gamepath, modmanager, pg2, pg2manager
 from ui_courts import CourtFilter
+import ui_progress
 import ui_theme
 from ui_sounds import MenuSounds
 from ui_audio import AudioTab
@@ -157,9 +158,11 @@ class App(tk.Tk):
 
         self.worker = Worker(self)
         self.sounds = MenuSounds(self)
+        self.copies = ui_progress.Copies(self)
         self._build_ui()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(100, self._startup)
+        self.after(5000, self.copies.start)
         self.after(700, lambda: (splash.close(), self.deiconify()))
 
     # ------------------------------------------------------------------ UI
@@ -553,6 +556,7 @@ class App(tk.Tk):
             if self.notebook.tab(self.notebook.select(), "text").strip() == "Home":
                 self.home_tab.load()
             self._refresh_profiles()
+            self.copies.check()
 
         self.worker.submit(work, done, self._error)
 
@@ -1211,6 +1215,7 @@ class App(tk.Tk):
             self._busy_history = False
             self._status("Saved: " + (", ".join(parts) or "nothing to write") + ".")
             (self.pg2_view.reload if self.on_pg2 else self.home_tab.load)()
+            self.copies.check()
 
         def failed(exc, detail=""):
             self._busy_history = False
@@ -1293,6 +1298,9 @@ class App(tk.Tk):
                 tab.shutdown()
             except Exception:
                 pass
+        # What was just saved or played, before the managers close.
+        self.withdraw()
+        self.copies.run()
         for _, m, _running in games:
             if m is not None:
                 try:

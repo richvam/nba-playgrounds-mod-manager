@@ -15,6 +15,7 @@ from tkinter import messagebox, ttk
 from nbapg import __version__, gamepath, plugins, updates
 
 import ui_packs
+import ui_progress
 import ui_theme
 from ui_roster import ScrollableFrame
 
@@ -85,6 +86,9 @@ class HomeTab(ttk.Frame):
             label = ttk.Label(box, text="...", wraplength=700, justify="left")
             label.pack(anchor="w")
             self.sections[key] = label
+            if key == "save":
+                ui_progress.buttons(box, self._export_progress, self._import_progress)
+                ui_progress.CopiesPanel(box, "pg1", self.app.copies)
 
         # Game plugins: code that runs inside the game, through the loader.
         pbox = ttk.LabelFrame(body, text="Game plugins", padding=8)
@@ -338,6 +342,25 @@ class HomeTab(ttk.Frame):
             self.load()
 
         self.app.worker.submit(manager.restore_everything, done, self.app.report_error)
+
+    def _export_progress(self) -> None:
+        ui_progress.export_dialog(self.app.manager, "pg1", self.app.worker,
+                                  self.app.set_status, self.app.report_error)
+
+    def _import_progress(self) -> None:
+        manager = self.app.manager
+        if manager is None:
+            return
+        if gamepath.game_running():
+            messagebox.showwarning("Import progress", "Close the game first.")
+            return
+        root = manager.game_root
+
+        def done(pack):
+            self.app.set_status(f"Progress from {pack.when} is in place. Reloading...")
+            self.app._open_game(root)
+
+        ui_progress.import_dialog(manager, "pg1", self.app.worker, done, self.app.report_error)
 
     def _go_back(self) -> None:
         manager = self.app.manager

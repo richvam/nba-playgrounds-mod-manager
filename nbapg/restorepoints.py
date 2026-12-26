@@ -84,7 +84,9 @@ class RestorePoints:
     # ------------------------------------------------------------ writing
 
     def _put(self, path: Path) -> str:
-        data = path.read_bytes()
+        return self.put_bytes(path.read_bytes())
+
+    def put_bytes(self, data: bytes) -> str:
         digest = hashlib.sha1(data).hexdigest()
         target = self.blobs / digest[:2] / digest
         if not target.exists():
@@ -104,6 +106,10 @@ class RestorePoints:
         points = self.list()
         if points and points[0].files == files:
             return None
+        return self.add(label, files)
+
+    def add(self, label: str, files: dict[str, str]) -> RestorePoint:
+        """Keep a point for files whose blobs are already stored."""
         now = time.time()
         point = RestorePoint(f"{time.strftime('%Y%m%d-%H%M%S', time.localtime(now))}"
                              f"-{int(now * 1000) % 1000:03d}", now, label, files)
