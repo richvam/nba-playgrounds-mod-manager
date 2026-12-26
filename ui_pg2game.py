@@ -20,6 +20,7 @@ from nbapg import pg2gameplay as gp
 from ui_audio import AudioTab
 from ui_import import ImportTab, ToPG2
 from ui_models import ModelsTab
+from ui_pg2clothes import PG2Clothes
 from ui_values import CHANGED, QUIET, Item, ValuesPage, ValuesPanel
 
 TITLE = "NBA 2K Playgrounds 2"
@@ -46,6 +47,7 @@ class PG2View(ttk.Frame):
         self.models = PG2Models(self.notebook, shim)
         self.roster = PG2RosterPage(self.notebook, self)
         self.teams = PG2Teams(self.notebook, self)
+        self.clothes = PG2Clothes(self.notebook, self)
         self.gameplay = ttk.Notebook(self.notebook)
         self.sliders = PG2Sliders(self.gameplay, self)
         self.cameras = [camera_page(self.gameplay, self, c) for c in pg2config.CAMERAS]
@@ -76,6 +78,7 @@ class PG2View(ttk.Frame):
         self.imports = ImportTab(self.notebook, ToPG2(self))
         self.pages = {"Home": self.home, "Textures": self.textures, "Audio": self.audio,
                       "Models": self.models, "Roster": self.roster, "Teams": self.teams,
+                      "Clothes": self.clothes,
                       "Gameplay": self.gameplay, "Season": self.season,
                       "Import from PG1": self.imports}
         for text, page in self.pages.items():
@@ -128,7 +131,7 @@ class PG2View(ttk.Frame):
 
     def reload(self) -> None:
         """Show the store again after undo, a pack, a profile or a restore."""
-        for page in (*self.value_pages, self.roster, self.teams, self.textures,
+        for page in (*self.value_pages, self.roster, self.teams, self.textures, self.clothes,
                      self.imports):
             page.invalidate()
         for tab in (self.audio, self.models):
@@ -770,6 +773,8 @@ def _field_item(f: pg2roster.Field) -> Item:
 
 XP_KEY = "save:experience"
 UNLOCK_LABEL = "Unlock every player card packs can give"
+REAL_LABEL = "Real Player % - shots go in by the player's ratings, with no shot meter"
+CLOTHES_LABEL = "Unlock all clothing"
 
 
 class PG2RosterPage(ttk.Frame):
@@ -826,6 +831,10 @@ class PG2RosterPage(ttk.Frame):
         self.unlock_box = ttk.Checkbutton(left, text=UNLOCK_LABEL, variable=self.unlock,
                                           command=self.toggle_unlock)
         self.unlock_box.pack(fill="x", pady=(6, 0))
+        self.clothes = tk.BooleanVar(value=False)
+        self.clothes_box = ttk.Checkbutton(left, text=CLOTHES_LABEL, variable=self.clothes,
+                                           command=self.toggle_clothes)
+        self.clothes_box.pack(fill="x")
 
         right = ttk.Frame(self)
         right.pack(side="right", fill="both", expand=True, padx=(10, 0))
@@ -852,11 +861,12 @@ class PG2RosterPage(ttk.Frame):
         def work():
             r = m.roster
             return ([(p, pg2roster.overall(r.fields(p.asset))) for p in r.players()],
-                    {t.team: t.name for t in r.teams()}, m.unlock_counts())
+                    {t.team: t.name for t in r.teams()}, m.unlock_counts(), m.clothes_counts())
 
         def done(result):
-            self.players, self.team_names, counts = result
+            self.players, self.team_names, counts, clothes = result
             self.show_unlock(counts)
+            self.show_clothes(clothes)
             self.team_box.configure(values=["All teams"] + sorted(self.team_names.values()))
             self.fill()
             self.show()
@@ -888,6 +898,38 @@ class PG2RosterPage(ttk.Frame):
             lambda _: self.view.set_status(
                 "Save puts the locked players into your save file. A backup is kept."
                 if on else "No players will be unlocked."), failed)
+
+    def show_clothes(self, counts: dict[str, int]) -> None:
+        waiting, locked, total = self.view.manager.clothes, counts["locked"], counts["all"]
+        self.clothes.set(waiting == "on" or not waiting and not locked)
+        # With nothing locked and nothing given by the app there is nothing to switch.
+        idle = not (locked or counts["given"] or waiting)
+        self.clothes_box.configure(
+            text=f"{CLOTHES_LABEL} ({total - locked} of {total} unlocked)",
+            state="disabled" if idle else "normal")
+
+    def toggle_clothes(self) -> None:
+        m, on = self.view.manager, self.clothes.get()
+        if m is None:
+            return
+
+        def work():
+            m.set_clothes(on)
+            return m.clothes_counts()
+
+        def done(counts):
+            self.show_clothes(counts)
+            self.view.set_status(
+                "Save unlocks every piece of clothing in your save file. A backup is kept."
+                if m.clothes == "on" else
+                "Save takes back the clothes this app unlocked. The ones you earned stay."
+                if m.clothes == "off" else "Your clothes stay as they are.")
+
+        def failed(exc, detail=""):
+            self.clothes.set(not on)
+            self.view.report_error(exc, detail)
+
+        self.view.worker.submit(work, done, failed)
 
     def fill(self) -> None:
         m = self.view.manager
@@ -1069,7 +1111,7 @@ class PG2RosterPage(ttk.Frame):
             ("donor", "Copy looks and ratings from", list(donors)),
             ("team", "Team", sorted(names))], {"donor": current} if current else {},
             "The new player gets a free slot and is owned exactly when the copied player is. "
-            "Once the game has saved with them, they cannot be removed safely.")
+            "They can be removed again at any time.")
         if answer:
             self._roster(lambda r: r.add_player(donors[answer["donor"]], answer["first"],
                                                 answer["last"], team=names[answer["team"]])
@@ -1080,7 +1122,9 @@ class PG2RosterPage(ttk.Frame):
         m, asset = self.view.manager, self.current
         if m is None or asset not in m.roster.added:
             messagebox.showinfo(TITLE, "Select a player you added.")
-        elif messagebox.askyesno(TITLE, "Remove this added player?"):
+        elif messagebox.askyesno(
+                TITLE, "Remove this added player?\n\nWhen you press Save, they also leave your "
+                "save file with the XP they earned. The save is backed up first."):
             self.view.run(lambda: m.remove_added(asset), "Player removed.")
 
     def import_file(self) -> None:
@@ -1300,11 +1344,22 @@ def settings_page(parent, view, section: str, title: str, table, blurb: str, pre
              for s in table]
     labels = {i.key: pg2campaign.AI_LEVEL_LABELS for i in items
               if i.choices == pg2campaign.AI_CHOICES}
-    return ValuesPage(
-        parent, view, title, blurb,
-        lambda: (items, view.manager.shipped_values(section), view.manager.values[section],
-                 labels),
-        lambda edits: view.manager.set_values(section, edits), presets)
+    lengths = [i.key for i in items if i.choices and i.choices[0] == "MatchTime_0"]
+
+    def data():
+        m = view.manager
+        if lengths:
+            minutes = pg2campaign.length_labels({**m.shipped_values("rules"), **m.values["rules"]})
+            labels.update(dict.fromkeys(lengths, minutes))
+        return items, m.shipped_values(section), m.values[section], labels
+
+    def apply(edits):
+        count = view.manager.set_values(section, edits)
+        if section == "rules" and not view.season.dirty():
+            view.season.invalidate()            # it shows the match lengths set here
+        return count
+
+    return ValuesPage(parent, view, title, blurb, data, apply, presets)
 
 
 def camera_page(parent, view, cam: str) -> ValuesPage:
@@ -1366,6 +1421,18 @@ class PG2Sliders(ValuesPage):
         ttk.Checkbutton(row, text="and Season's own CPUs", variable=self.season,
                         command=self._changed).pack(side="left", padx=8)
         self.shown_options = None
+        self.real = tk.BooleanVar(value=False)
+        ttk.Checkbutton(self, text=REAL_LABEL, variable=self.real,
+                        command=self.toggle_real).pack(anchor="w", before=self.panel)
+
+    def toggle_real(self) -> None:
+        m, on = self.view.manager, self.real.get()
+        if m is not None:
+            self.view.worker.submit(
+                lambda: m.set_real_player(on),
+                lambda _: self.view.set_status(
+                    f"Real Player % is {'on' if on else 'off'}. Save to play it."),
+                self.view.report_error)
 
     def _chosen(self) -> dict:
         levels = [x for x in gp.AI_LEVELS if self.levels[x].get()]
@@ -1375,6 +1442,8 @@ class PG2Sliders(ValuesPage):
     def load(self) -> None:
         if not self.loaded:
             self.shown_options = None
+            if self.view.manager is not None:
+                self.real.set(self.view.manager.real_player)
         super().load()
 
     def _changed(self) -> None:

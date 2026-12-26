@@ -21,7 +21,7 @@ from __future__ import annotations
 import os
 import struct
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 from PIL import Image
@@ -40,6 +40,12 @@ SKIN_MATERIAL = PLAYERS + "003_Anfernee_Hardaway/003_Anfernee_Hardaway_Mat.uasse
 HEAD_EYES = PLAYERS + "003_Anfernee_Hardaway/003_Anfernee_Hardaway_Eye_Mat.uasset"
 EYE_MATERIAL = PLAYERS + "012_Danny_Ainge/012_Danny_Ainge_Eye_Mat.uasset"
 CLOTH_MATERIAL = PLAYERS + "001_Allen_Iverson/001_Allen_Iverson_Cloth_White_Mat.uasset"
+# A head with glasses and a see-through material PG1 ships, and a picture that keeps its alpha.
+LENS_HEAD = PLAYERS + "026_James_Worthy/026_James_Worthy_Head.uasset"
+LENS_HEAD_SLOTS = [PLAYERS + f"026_James_Worthy/026_James_Worthy_{k}.uasset"
+                   for k in ("Glass_Mat", "Mat", "Eye_Mat")]
+LENS_MATERIAL = ROOT + "Characters/Models/Npc/waiter/tray_M.uasset"
+ALPHA_TEXTURE = PLAYERS + "032_John_Stockton/032_John_Stockton_D.uasset"
 TEXTURES = {role: PLAYERS + f"003_Anfernee_Hardaway/003_Anfernee_Hardaway_{role}.uasset"
             for role in ("D", "N", "MARS")}
 BODY_NAMES = {"S_Slim": "Small_Slim_V2", "S_Strong": "Small_Strong_V2",
@@ -102,6 +108,7 @@ class Sheet:
     rough: np.ndarray
     spec: np.ndarray
     places: list[tuple]                     # (box in the source, box in the sheet)
+    alpha: np.ndarray | None = None         # None: solid all over
 
     def move(self, index: int, uvs: np.ndarray) -> np.ndarray:
         (u0, v0, u1, v1), (x0, y0, x1, y1) = self.places[index]
@@ -125,7 +132,7 @@ def pack(surfaces: list[Surface], groups: list[list[Piece]], size: int = SHEET) 
     edges = np.concatenate([[0], np.cumsum(share / share.sum())]) * size
     edges = np.round(edges / 4).astype(int) * 4
     planes = {k: np.zeros((size, size), np.float32) for k in
-              ("r", "g", "b", "x", "y", "metal", "ao", "rough", "spec")}
+              ("r", "g", "b", "x", "y", "metal", "ao", "rough", "spec", "alpha")}
     places = []
     for surface, box, top, bottom in zip(surfaces, boxes, edges, edges[1:]):
         gap = GUTTER if len(groups) > 1 else 0
@@ -136,7 +143,8 @@ def pack(surfaces: list[Surface], groups: list[list[Piece]], size: int = SHEET) 
         source = {"r": surface.rgb[..., 0], "g": surface.rgb[..., 1], "b": surface.rgb[..., 2],
                   "x": normal[..., 0], "y": normal[..., 1],
                   "metal": _full(surface.metal, shape), "ao": _full(surface.ao, shape),
-                  "rough": _full(surface.rough, shape), "spec": _full(surface.spec, shape)}
+                  "rough": _full(surface.rough, shape), "spec": _full(surface.spec, shape),
+                  "alpha": _full(1.0 if surface.alpha is None else surface.alpha, shape)}
         with ThreadPoolExecutor(WORKERS) as pool:
             fitted = pool.map(lambda c: _resize(np.asarray(c), box, inner), source.values())
             for key, channel in zip(source, fitted):
@@ -144,7 +152,8 @@ def pack(surfaces: list[Surface], groups: list[list[Piece]], size: int = SHEET) 
         places.append((box, (gap / size, (top + gap) / size, 1 - gap / size,
                              (bottom - gap) / size)))
     return Sheet(np.stack([planes[c] for c in "rgb"], -1), np.stack([planes["x"], planes["y"]], -1),
-                 planes["metal"], planes["ao"], planes["rough"], planes["spec"], places)
+                 planes["metal"], planes["ao"], planes["rough"], planes["spec"], places,
+                 None if all(s.alpha is None for s in surfaces) else planes["alpha"])
 
 
 def _byte(a: np.ndarray) -> np.ndarray:
@@ -154,8 +163,11 @@ def _byte(a: np.ndarray) -> np.ndarray:
 def images(sheet: Sheet) -> dict[str, Image.Image]:
     """PG1's three textures."""
     blue = np.sqrt(np.clip(1 - ((sheet.normal * 2 - 1) ** 2).sum(-1), 0, 1)) / 2 + 0.5
+    paint = pg2look.to_srgb(sheet.rgb)
+    if sheet.alpha is not None:
+        paint = np.dstack([paint, sheet.alpha])
     return {
-        "D": Image.fromarray(_byte(pg2look.to_srgb(sheet.rgb))),
+        "D": Image.fromarray(_byte(paint)),
         "N": Image.fromarray(_byte(np.dstack([sheet.normal, blue]))),
         "MARS": Image.fromarray(_byte(np.dstack([
             sheet.metal, sheet.ao, sheet.rough, sheet.spec])))}
@@ -235,12 +247,12 @@ class PG1Writer:
         """New textures `<stem>_<name>_D/N/MARS`; {shipped texture: new texture}."""
         moved = {}
         for role, image in art.items():
-            src = TEXTURES[role]
+            src = ALPHA_TEXTURE if role == "D" and image.mode == "RGBA" else TEXTURES[role]
             dst = f"{self.base}_{name}_{role}.uasset"
             data = appearance.clone_texture(self.read(src), src, dst)
             self.out.add(dst, b"", "texture")
             self.jobs.append((dst, self.pool.submit(uasset.replace_texture, data, image)))
-            moved[src] = dst
+            moved[TEXTURES[role]] = dst
         return moved
 
     def finish(self) -> Files:
@@ -265,6 +277,8 @@ class PG1Writer:
             raise LookError(f"{parent} does not name the three textures of a character")
         dst = f"{self.base}_{name}_Mat.uasset"
         child = jersey.child_material(data, parent, dst, by_role)
+        if parent == LENS_MATERIAL:             # it has neither limits nor lit edges
+            return self.out.add(dst, child, "material")
         values = {**PLAIN_LIMITS, **FAINT_EDGES}
         if any(n.text == "Fresnel Color" for n in upackage.read_package(child).names):
             values.update(NO_SHEEN)
@@ -394,6 +408,8 @@ def dressed(writer: PG1Writer, painter: Painter, name: str, pieces: list[Piece],
         groups.setdefault(p.material, []).append(i)
     paint = [painter.surface(materials[members[0]], pieces[members[0]])
              for members in groups.values()]
+    if donor != LENS_MATERIAL:              # only lenses are see-through
+        paint = [replace(s, alpha=None) for s in paint]
     sheet = pack(paint, [[pieces[i] for i in members] for members in groups.values()])
     moved = list(pieces)
     for k, members in enumerate(groups.values()):
@@ -410,24 +426,31 @@ def dressed(writer: PG1Writer, painter: Painter, name: str, pieces: list[Piece],
 
 def is_eyes(painter: Painter, piece: Piece) -> bool:
     return not piece.material.startswith(ROOT) and \
-        painter.material(piece.material).family == "M_Char_Eyes_Teeth"
+        painter.material(piece.material).family in pg2look.EYE_FAMILIES
+
+
+def is_lens(painter: Painter, piece: Piece) -> bool:
+    return painter.material(piece.material).family in pg2look.LENSES
 
 
 def write_head(writer: PG1Writer, painter: Painter, look: Look) -> None:
     eyes = [p for p in look.head if is_eyes(painter, p)]
-    skin = [p for p in look.head if not is_eyes(painter, p)]
+    lens = [p for p in look.head if is_lens(painter, p)]
+    skin = [p for p in look.head if not is_eyes(painter, p) and not is_lens(painter, p)]
     if not skin:
         raise LookError(f"{look.name}'s head has no skin")
     material, skin = dressed(writer, painter, "Head", skin, donor=SKIN_MATERIAL)
-    swaps = {SKIN_MATERIAL: material}
     if eyes:
-        swaps[HEAD_EYES] = writer.eyes(painter.surface(eyes[0].material))
+        eye_material = writer.eyes(painter.surface(eyes[0].material))
         parts = [join(eyes), join(skin)]    # the container's order: eyes, then skin
     else:
-        first, rest = _split(join(skin), 2)
-        swaps[HEAD_EYES] = material
-        parts = [first, rest]
-    writer.out.head = writer.mesh("Head", HEAD, parts, "head", swaps)
+        eye_material, parts = material, _split(join(skin), 2)
+    donor, swaps = HEAD, {SKIN_MATERIAL: material, HEAD_EYES: eye_material}
+    if lens:                                # another container: lens, skin, eyes
+        glass, lens = dressed(writer, painter, "Lens", lens, donor=LENS_MATERIAL)
+        donor, parts = LENS_HEAD, [join(lens), *reversed(parts)]
+        swaps = dict(zip(LENS_HEAD_SLOTS, (glass, material, eye_material)))
+    writer.out.head = writer.mesh("Head", donor, parts, "head", swaps)
 
 
 def write_body(writer: PG1Writer, painter: Painter, look: Look) -> None:

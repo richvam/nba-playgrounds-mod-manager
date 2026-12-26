@@ -64,7 +64,7 @@ def _s(key, group, label, low=0, high=0, unit="", note="", kind="int", choices=(
 
 SETTINGS: tuple[Setting, ...] = (
     *(_s(key, "Matches", label, kind="enum", choices=_LENGTHS,
-         note="Picks one of the four match lengths on the Rules page.")
+         note="The four lengths themselves are set under Gameplay, Rules.")
       for key, label in (("TimeRegularMatch", "Regular season match length"),
                          ("TimePlayOffMatch", "Playoff match length"),
                          ("TimeFinalMatch", "Finals match length"))),
@@ -89,6 +89,20 @@ SETTINGS: tuple[Setting, ...] = (
                            ("Break", "while easing off"))),
 )
 SETTING_BY_KEY = {s.key: s for s in SETTINGS}
+
+
+def length_labels(rules: dict[str, str]) -> dict[str, str]:
+    """{"MatchTime_0": "3 minutes"} from the lengths on the Rules page."""
+    out = {}
+    for i, choice in enumerate(_LENGTHS):
+        minutes, seconds = divmod(int(float(rules[f"MapMatchTimeSetting[{i}].TimeValue"])), 60)
+        out[choice] = (f"{minutes}:{seconds:02d} minutes" if seconds and minutes
+                       else f"{seconds} seconds" if seconds
+                       else f"{minutes} minute{'s' if minutes != 1 else ''}")
+    # The page finds a choice by its text, so two of the same length need telling apart.
+    texts = list(out.values())
+    return {c: f"{t} (choice {i + 1})" if texts.count(t) > 1 else t
+            for i, (c, t) in enumerate(out.items())}
 
 
 def shipped_season(read: gp.Reader) -> dict[str, str]:

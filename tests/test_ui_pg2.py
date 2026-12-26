@@ -239,6 +239,13 @@ def main() -> int:
                 h.settle()
                 check(f"ticking it {'on' if on else 'off'}", m.unlock is on
                       and r.unlock.get() is on and ("save" in m.pending) is on, h.status)
+        check("the clothing box counts them", " of " in r.clothes_box["text"],
+              r.clothes_box["text"])
+        for on in (True, False):
+            r.clothes_box.invoke()
+            h.settle()
+            check(f"clothing {'on' if on else 'off'}", (m.clothes == "on") is on
+                  and r.clothes.get() is on and ("save" in m.pending) is on, h.status)
         uid = next(iter(m.experience()))
         owned = next(p.asset for p, _ in r.players if p.uid == uid)
         r.tree.selection_set(owned)
@@ -247,6 +254,40 @@ def main() -> int:
         r.apply()
         h.settle()
         check("XP is staged", m.xp == {uid: 777}, m.xp)
+
+    print("clothes")
+    h.go("Clothes")
+    c = v.clothes
+    logo = _TMP / "logo.png"
+    Image.new("RGBA", (64, 32), (255, 255, 255, 255)).save(logo)
+    end = time.time() + 30
+    while not c.photos and time.time() < end:       # it is drawn a moment later
+        time.sleep(0.05)
+        h.settle(1)
+    check("the Clothes tab lists what to start from", len(c.bases) > 20 and c.photos, h.status)
+    FILES.append(str(logo))
+    c.load_picture()
+    FILES.append(str(logo))
+    c.add_logo()
+    c.kit.set("away")
+    c.show_kit()
+    c.where["x"].set(0.7)
+    c.moved()
+    check("the away kit is its own", c.kits["away"].logos[0]["x"] == 0.7
+          and c.kits["home"].logos[0]["x"] == 0.5)
+    FILES.append(str(_TMP))
+    c.save_template()
+    h.settle()
+    check("the template is saved", list(_TMP.glob("*_Guide.png")), h.status)
+    c.name.set("Test tee")
+    c.add()
+    h.settle()
+    check("the piece is added", [r.name for r in m.made_clothes] == ["Test tee"]
+          and "Test tee" in c.mine.get(0), h.status)
+    c.mine.selection_set(0)
+    c.remove()
+    h.settle()
+    check("and removed", not m.made_clothes and not c.mine.size(), h.status)
 
     print("teams")
     h.go("Teams")
@@ -362,6 +403,10 @@ def main() -> int:
         page.apply()
         h.settle()
         check(f"{name}: applies", stored() and "not applied" not in page.state.cget("text"))
+    h.go("Season")
+    lengths = [v.season.panel.text("TimeRegularMatch", f"MatchTime_{i}") for i in range(4)]
+    check("Season shows match lengths in minutes",
+          lengths == ["3 minutes", "1 minute", "8 minutes", "12 minutes"], lengths)
     h.go("Gameplay", "Camera 1")
     page = v.cameras[0]
     page.preset.set(list(page.presets)[1])
@@ -381,7 +426,7 @@ def main() -> int:
 
     h.go("Gameplay", "Sliders")
     s = v.sliders
-    s.preset.set("NBA")
+    s.preset.set("Superstar")
     s.use_preset()
     s.levels["Easy"].set(False)
     s._changed()

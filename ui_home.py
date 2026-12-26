@@ -191,8 +191,8 @@ class HomeTab(ttk.Frame):
                 "Restore everything",
                 "Put back the game's own textures, audio, models, player edits, "
                 "sliders, campaign, rules and camera?\n\n"
-                "Added players and their own art are kept - removing a player the "
-                "save has seen crashes the game; remove them on the Roster tab. "
+                "Added players and their own art are kept; remove them on the "
+                "Roster tab. "
                 "Your save file is not touched."):
             return
 
@@ -218,8 +218,7 @@ class HomeTab(ttk.Frame):
         when = self.tree.set(sel[0], "when")
         save = self.with_save.get()
         gap = "\n\n"
-        warning = (gap + "The save file goes back too: progress since then is lost, "
-                   "and removing a player the save has already seen can crash the game."
+        warning = (gap + "The save file goes back too: progress since then is lost."
                    if save else gap + "Your save file is kept as it is.")
         if not messagebox.askyesno("Restore points",
                                    f"Put mods, rules and camera back as they were at "

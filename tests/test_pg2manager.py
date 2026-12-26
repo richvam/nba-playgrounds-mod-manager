@@ -24,7 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from PIL import Image  # noqa: E402
 
-from nbapg import pg2, pg2gameplay as gp, pg2manager, pg2pkg, pg2roster, pg2save, upak  # noqa: E402
+from nbapg import pg2, pg2clothes, pg2gameplay as gp, pg2manager, pg2pkg, pg2roster, pg2save, realplayer, upak  # noqa: E402
 from pg2_save_copy import copy_save  # noqa: E402
 
 ROOT = pg2.resolve_pg2_root()
@@ -138,7 +138,7 @@ def main() -> int:
                         gp.GAMEPLAY_ASSET, "", ["MapMatchTimeSetting[1].TimeValue", speed.id])
     check("a slider and a rule in one asset both hold",
           both["MapMatchTimeSetting[1].TimeValue"] == 60 and both[speed.id] != shipped)
-    nba = gp.preset_values(m.reader, "NBA")
+    nba = gp.preset_values(m.reader, "Superstar")
     m.set_sliders(nba)
     m.undo()
     check("undo of a preset", set(m.values["sliders"]) == {speed.id})
@@ -198,6 +198,42 @@ def main() -> int:
                   == (c.experience, c.bloodlines) for u, c in old.by_id.items())
               and all(after.by_id[u].bloodlines == (free,) for u, free in earnable.items()
                       if u not in old.by_id))
+        before, mine = path.read_bytes(), set(after.clothes)
+        counts = m.clothes_counts()
+        check("clothes are counted", counts["all"] > 400 and counts["given"] == 0
+              and counts["locked"] == counts["all"] - len(mine & set(m._closet())), str(counts))
+        m.set_clothes(True)
+        check("clothes wait for Save", "save" in m.pending and path.read_bytes() == before)
+        m.commit()
+        given = pg2save.load(path)
+        check("Save unlocks all clothes", given.digest_ok and not m.pending
+              and len(given.clothes) == len(set(given.clothes)) == len(mine | set(m._closet()))
+              and given.experience_map() == after.experience_map(), str(m.clothes_counts()))
+        m.set_clothes(False)
+        m.commit()
+        check("and takes back only those", path.read_bytes() == before
+              and m.clothes_counts() == counts)
+        shirt = next(b for b in pg2clothes.bases(m.archive) if b.kind == "Shorts")
+        picture = {"Diffuse": Image.new("RGBA", (256, 256), (200, 20, 30, 255))}
+        made = m.add_clothes(shirt.asset, "Red shorts", picture)
+        second = m.add_clothes(shirt.asset, "More shorts", picture)
+        check("own clothes are numbered apart", made.item_id != second.item_id
+              and m.counts()["added clothing"] == 2, made.item_id)
+        m.export_pack(m.data / "own.pg2pack", "Own")
+        m.commit()
+        check("own clothes reach the pak and the save", made.item_id in pg2save.load(path).clothes
+              and any(made.asset in n for n in pak_names(m.pak_path)))
+        m.remove_clothes(second.item_id)
+        m.remove_clothes(made.item_id)
+        check("removing them deletes their files",
+              not [r for r in m.files.values() if r["kind"] == "clothes"])
+        m.commit()
+        check("and gives the old save back", path.read_bytes() == before)
+        m.install_pack(m.data / "own.pg2pack")
+        check("a pack brings own clothes", [r.item_id for r in m.made_clothes]
+              == [made.item_id, second.item_id])
+        m.discard()
+        check("and they can be discarded", not m.made_clothes)
         refused("no XP for a player not owned", lambda: m.set_experience("01CH0999", 5),
                 pg2manager.PG2ManagerError)
     ini_key = "IntroRoundSeconds"
@@ -210,6 +246,19 @@ def main() -> int:
     m.commit()
     check("and loses it again", not m.ini_path.exists())
 
+    print("Real Player %")
+    m.commit()
+    plain = m.build()
+    m.set_real_player(True)
+    built = m.build()
+    check("it adds the screen, and Save would write it", "pak" in m.pending
+          and realplayer.PG2_SCREEN + ".uasset" in built and plain != built)
+    m.commit()
+    check("it is kept when the store is read again", make(m.data.parent.name).real_player)
+    m.set_real_player(False)
+    check("off is what was there before", m.build() == plain)
+    m.commit()
+
     print("added players")
     added = m.roster.add_player(curry, "Test", "Player", team="ChicagoBulls")
     m.roster_changed("Add player")
@@ -221,16 +270,23 @@ def main() -> int:
           and set(m.counts()) == {"added player"}, str(m.counts()))
     m.commit()
     if path.is_file():
-        # Stand in for a save that has him: pretend an owned player was added.
-        owned = next(iter(pg2save.load(path).by_id))
-        pg2manager._write_json(m.data / "added_players.json", {owned: "Someone"})
+        uid = next(p.uid for p in m.roster.players() if p.asset == added)
+        without = path.read_bytes()
+        save = pg2save.load(path)
+        save.unlock([(uid, "Test Player", "CoreGame")])
+        save.write(path, m.data / "save_backups")
+        played = path.read_bytes()
         m.set_values("tips", {tip: "THIRD"})
-        pak = hashlib.sha1(m.pak_path.read_bytes()).digest()
-        refused("removing a player the save has is refused", m.commit,
-                pg2manager.PG2ManagerError)
-        check("and nothing was written",
-              hashlib.sha1(m.pak_path.read_bytes()).digest() == pak and bool(m.pending))
-        pg2manager._write_json(m.data / "added_players.json", {})
+        m.remove_added(added)
+        check("removing a player the save has waits for Save", path.read_bytes() == played)
+        m.commit()
+        check("then he leaves the pak and the save",
+              added + ".uasset" not in pak_names(m.pak_path) and path.read_bytes() == without)
+        path.write_bytes(played)                    # an older save comes back
+        m.commit()
+        check("an older save is cleaned at the next Save", path.read_bytes() == without)
+        added = m.roster.add_player(curry, "Test", "Player", team="ChicagoBulls")
+        m.roster_changed("Add player")          # the pack below carries him
         m.commit()
 
     print("profiles")

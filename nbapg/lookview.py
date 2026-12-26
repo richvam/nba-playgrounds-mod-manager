@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 
 import numpy as np
 from PIL import Image
@@ -22,9 +23,13 @@ LIMBS = (
 )
 
 
-def scene(look: Look, painter) -> render3d.Scene:
+def _pieces(look: Look) -> list:
+    return look.head + look.body + look.cloth + look.shoes
+
+
+def scene(look: Look, painter, pieces: list | None = None) -> render3d.Scene:
     """A look as its own game wears it. `painter` is either game's, or pg2closet's."""
-    pieces = look.head + look.body + look.cloth + look.shoes
+    pieces = _pieces(look) if pieces is None else pieces
     textures, tris, which, start = [], [], [], 0
     for k, p in enumerate(pieces):
         rgb = np.clip(pg2look.to_srgb(painter.surface(p.material, p).rgb), 0, 1)
@@ -39,10 +44,38 @@ def scene(look: Look, painter) -> render3d.Scene:
         triangle_textures=np.concatenate(which))
 
 
+def views(look: Look, painter):
+    """A function that draws a look from a camera, seeing through lenses and slits."""
+    pieces = _pieces(look)
+    alphas = [painter.surface(p.material, p).alpha for p in pieces]
+    everything = scene(look, painter)
+    if all(a is None for a in alphas):
+        return lambda *view: render3d.render(everything, *view)
+    solid = [(p, ~pg2look.holed(p, a, 0.99)) for p, a in zip(pieces, alphas)]
+    behind = scene(look, painter, [p.keep(mask) for p, mask in solid if mask.any()])
+
+    def painted(sheets) -> render3d.Scene:
+        return replace(everything, textures=[np.repeat(np.atleast_3d(
+            np.clip(s * 255, 0, 255).astype(np.uint8)), 3, 2) for s in sheets])
+
+    one = np.ones((4, 4), np.float32)
+    shares = painted([one if a is None else a for a in alphas])
+    whole = painted([one] * len(pieces))
+
+    def draw(*view) -> np.ndarray:
+        # Both are lit alike, so their ratio is how solid the front surface is.
+        front, back, some, full = (render3d.render(s, *view).astype(np.float32)
+                                   for s in (everything, behind, shares, whole))
+        share = np.clip(some / np.maximum(full, 1), 0, 1)
+        return (back + (front - back) * share + 0.5).astype(np.uint8)
+    return draw
+
+
 def picture(look: Look, painter, width: int = 210, height: int = 330) -> Image.Image:
     """Front, back and face, side by side."""
-    drawn = scene(look, painter)
-    low, high = drawn.positions.min(0), drawn.positions.max(0)
+    draw = views(look, painter)
+    points = np.concatenate([p.positions for p in _pieces(look)])
+    low, high = points.min(0), points.max(0)
     side = min(max(-low[0], high[0]), 60.0)         # arms are held out wide
     full = np.array([-side, low[1], low[2]]), np.array([side, high[1], high[2]])
     face = np.array([-22, low[1], high[2] - 52]), np.array([22, high[1], high[2] + 2])
@@ -51,7 +84,7 @@ def picture(look: Look, painter, width: int = 210, height: int = 330) -> Image.I
         camera = render3d.Camera()
         camera.yaw = np.radians(turn)         # 90 looks them in the face
         camera.frame_box(*box, width / height)
-        out.paste(Image.fromarray(render3d.render(drawn, camera, width, height)), (width * i, 0))
+        out.paste(Image.fromarray(draw(camera, width, height)), (width * i, 0))
     return out
 
 

@@ -29,7 +29,7 @@ from PIL import Image, ImageDraw
 from . import (animations, appearance, audio, campaign, catalog, crossmoves, gameconfig,
                gamepath, material, mesh, meshbuild,
                meshexport, meshimport, meshindex, render3d, roster, rosteradd,
-               restorepoints, savegame, sliders, teamorder, uasset, unlockpacks,
+               realplayer, restorepoints, savegame, sliders, teamorder, uasset, unlockpacks,
                upackage, upak)
 from . import jersey as jersey_art
 from . import tips as tips_mod
@@ -106,6 +106,11 @@ class ModRecord:
         a roster entry.
         """
         return self.is_added and self.kind == ROSTER
+
+    @property
+    def is_placeholder(self) -> bool:
+        """What stays in the roster of a removed player the save still names."""
+        return bool(self.added.get("removed"))
 
     @property
     def is_added_art(self) -> bool:
@@ -520,23 +525,33 @@ class ModManager:
 
         The current state is captured first, so going back can itself be
         undone. This manager is stale afterwards: the caller must reopen it.
-        Refuses (unless `force`) when it would drop an added player the save
-        has already seen - that crashes the game at the title screen.
+        An added player the save has already seen but the point has not stays
+        behind as a hidden placeholder (unless `force`): without one the game
+        crashes at the title screen.
         """
         point = next((p for p in self.restore_points.list() if p.id == point_id), None)
         if point is None:
             raise ModManagerError(f"no restore point {point_id}")
-        self._guard_played_players(point.files, include_save, force)
+        keep = [] if force else self.dropped_played_players(
+            point.files, self.restore_points, include_save)
         self.checkpoint("Before going back to an earlier point")
         self.restore_points.restore(point_id, include_save)
         self.restore_points.capture(f"Went back to {point.when}")
-        self._after_snapshot_load(f"Went back to {point.when}")
+        self._after_snapshot_load(f"Went back to {point.when}", keep)
         return point
 
-    def _after_snapshot_load(self, label: str) -> None:
-        """The store, Game.ini and maybe the save were replaced: rebuild and re-sync."""
+    def _after_snapshot_load(self, label: str, keep: list[dict] = ()) -> None:
+        """The store, Game.ini and maybe the save were replaced: rebuild and re-sync.
+
+        `keep` lists the dropped players who need a placeholder.
+        """
         fresh = ModManager(self.game_root, self._pak_name, self._save_path)
         try:
+            for player in keep:
+                fresh._put_placeholder(player["asset"], player["added"], player["label"])
+            if keep:
+                fresh._sync_roster_list()
+                fresh._save_state()
             fresh.rebuild_mod_pak()
         finally:
             fresh.close()
@@ -554,8 +569,8 @@ class ModManager:
     # ------------------------------------------------- played-player guard
 
     @staticmethod
-    def _added_uids_in_state(blob: bytes) -> dict[str, str]:
-        """{uid: name} for the added players a mods.json lists."""
+    def _added_in_state(blob: bytes) -> dict[str, dict]:
+        """{uid: record} for the added players a mods.json lists."""
         try:
             records = json.loads(blob.decode("utf-8")).get("mods", [])
         except (ValueError, UnicodeDecodeError):
@@ -564,18 +579,18 @@ class ModManager:
         for r in records:
             added = r.get("added") or {}
             if r.get("kind") == ROSTER and added.get("uid"):
-                out[added["uid"]] = r.get("label") or added["uid"]
+                out[added["uid"]] = r
         return out
 
     def dropped_played_players(self, files: dict[str, str], store: "restorepoints.RestorePoints",
-                               include_save: bool) -> list[str]:
-        """Added players a snapshot would remove although the save has played them."""
+                               include_save: bool) -> list[dict]:
+        """Records of added players a snapshot lacks although the save names them."""
         current_state = self.data_dir / "mods" / "mods.json"
-        now = self._added_uids_in_state(current_state.read_bytes()) \
+        now = self._added_in_state(current_state.read_bytes()) \
             if current_state.is_file() else {}
         key = f"{restorepoints.STORE}/mods.json"
-        target = self._added_uids_in_state(store.blob(files[key])) if key in files else {}
-        dropped = {uid: name for uid, name in now.items() if uid not in target}
+        target = self._added_in_state(store.blob(files[key])) if key in files else {}
+        dropped = {uid: r for uid, r in now.items() if uid not in target}
         if not dropped:
             return []
         try:
@@ -584,19 +599,37 @@ class ModManager:
             else:
                 save = self.save_game()
         except Exception:
-            return []
-        return [name for uid, name in dropped.items() if save.is_unlocked(uid)]
+            return list(dropped.values())       # not readable: keep them all
+        return [r for uid, r in dropped.items() if save.names_player(uid)]
 
-    def _guard_played_players(self, files: dict[str, str], include_save: bool,
-                              force: bool, store=None) -> None:
-        if force:
-            return
-        names = self.dropped_played_players(files, store or self.restore_points, include_save)
-        if names:
-            raise ModManagerError(
-                "This would remove " + ", ".join(names) + ", whom your save has "
-                "already played. The game crashes at the title screen when a played "
-                "player is missing. Include the save file, or keep that player.")
+    def _save_may_name(self, uid: str) -> bool:
+        """False when there is no save, or a readable one does not mention the player."""
+        if not self.has_save_game():
+            return False
+        try:
+            return self.save_game().names_player(uid)
+        except Exception:
+            return True
+
+    def _put_placeholder(self, asset: str, added: dict, label: str) -> None:
+        """Leave a hidden, teamless player with the same UID in this slot."""
+        donors = [d for d in (added.get("donor"), PG2_DEFAULT_DONOR) if d in self.archive]
+        for donor in dict.fromkeys(donors):
+            try:
+                data = rosteradd.placeholder(self.archive.read(donor), donor, asset)
+                break
+            except (ValueError, roster.RosterEditError):
+                continue                        # stores too little to stand alone
+        else:
+            raise ModManagerError(f"no placeholder could be made for {label}")
+        self._added_base_file(asset).write_bytes(data)
+        self._mod_file(asset).write_bytes(data)
+        kept = {k: added[k] for k in ("uid", "index", "first_name", "last_name") if k in added}
+        self._mods[asset] = ModRecord(
+            asset=asset, applied_at=time.time(), kind=ROSTER,
+            label=label.removesuffix(" (removed)") + " (removed)",
+            added={**kept, "donor": donor, "removed": True})
+        self._invalidate_roster(asset)
 
     # ------------------------------------------------------------- profiles
 
@@ -619,15 +652,15 @@ class ModManager:
         if self.staging and self.pending:
             raise ModManagerError("Save or discard your changes first.")
         profile = self.profiles.get(name)
-        self._guard_played_players(profile["files"], profile["include_save"], force,
-                                   store=self.profiles.points)
+        keep = [] if force else self.dropped_played_players(
+            profile["files"], self.profiles.points, profile["include_save"])
         active = self.profiles.active()
         if active and active != name:
             self.profiles.save(active, self.profiles.get(active)["include_save"])
         self.checkpoint(f"Before switching to profile {name}")
         self.profiles.load(name)
         self.checkpoint(f"Switched to profile {name}")
-        self._after_snapshot_load(f"Switched to profile {name}")
+        self._after_snapshot_load(f"Switched to profile {name}", keep)
 
     def describe_points(self, limit: int = 40) -> list[tuple]:
         """(point, summary of what changed since the point before it)."""
@@ -705,7 +738,7 @@ class ModManager:
             # the last Save and the store is ahead of it on purpose, so neither
             # rebuild it nor treat it as an orphan. The Save bar already says so.
             pass
-        elif self._mods or self._moves:
+        elif self._mods or self._moves or self.real_player:
             ok, why = self.verify_mod_pak()
             if not ok:
                 # Everything in the store was saved, so this is a repair and
@@ -1275,7 +1308,7 @@ class ModManager:
         if self._players is not None:
             return self._players
         assets = sorted({n for n in self.archive.names() if roster.is_player_asset(n)}
-                        | set(self.added_assets()))
+                        | {a for a in self.added_assets() if not self._mods[a].is_placeholder})
         found: list[roster.PlayerEntry] = []
         for i, asset in enumerate(assets):
             try:
@@ -2160,7 +2193,7 @@ class ModManager:
         return [a for a, m in self._mods.items() if m.is_added_player]
 
     def added_player_count(self) -> int:
-        return len(self.added_assets())
+        return sum(not self._mods[a].is_placeholder for a in self.added_assets())
 
     def added_players(self) -> list[roster.PlayerEntry]:
         """The added players, described the same way shipped ones are."""
@@ -2168,11 +2201,12 @@ class ModManager:
         return [p for p in self.players() if p.asset in added]
 
     def taken_slots(self) -> set[int]:
-        """Every character index in use, shipped and added alike."""
-        return rosteradd.used_slots(self.players())
+        """Every character index in use: shipped, added and removed players'."""
+        return rosteradd.used_slots(self.players()) | {
+            int(m.added["index"]) for m in self._mods.values() if m.is_placeholder}
 
     def next_character_slot(self) -> int:
-        return rosteradd.next_free_slot(self.players())
+        return rosteradd.next_free_slot(self.players(), self.taken_slots())
 
     def cut_players(self) -> list[tuple[rosteradd.CutPlayer, bool]]:
         """Players the game shipped art for but never listed, and whether each
@@ -2218,11 +2252,10 @@ class ModManager:
         in the override pak, and the second is always rebuilt from the shipped
         original so that adding and removing players compose.
         """
-        players = self.players()
         if index is None:
-            index = rosteradd.next_free_slot(players)
+            index = self.next_character_slot()
         index = int(index)
-        taken = rosteradd.used_slots(players)
+        taken = self.taken_slots()
         if index in taken:
             raise ModManagerError(
                 f"character slot {index:03d} is already taken; "
@@ -2961,7 +2994,7 @@ class ModManager:
             if not outfit:
                 body = ""          # keep the donor's matched body and outfit
 
-        index = int(index) if index is not None else rosteradd.next_free_slot(self.players())
+        index = int(index) if index is not None else self.next_character_slot()
         file_name = rosteradd.file_name_for(index, first, last)
 
         head_data = morph = None
@@ -3782,6 +3815,28 @@ class ModManager:
             put(before)
             raise
         self._save_state()
+        if apply:
+            self.rebuild_mod_pak()
+        return True
+
+    # Real Player %: see `realplayer`. Added as the pak is written, never stored.
+
+    @property
+    def _real_player_path(self) -> Path:
+        return self.data_dir / "mods" / "real_player.json"
+
+    @property
+    def real_player(self) -> bool:
+        return self._real_player_path.is_file()
+
+    def set_real_player(self, on: bool, apply: bool = True) -> bool:
+        """Shots by rating, without the shot meter. True if that changed."""
+        if bool(on) == self.real_player:
+            return False
+        if on:
+            self._real_player_path.write_text('{"on": true}', encoding="utf-8")
+        else:
+            self._real_player_path.unlink(missing_ok=True)
         if apply:
             self.rebuild_mod_pak()
         return True
@@ -5256,7 +5311,8 @@ class ModManager:
         or material belonging to an added player has no shipped original to
         fall back to, so restoring it puts back the clone it started as and
         keeps it in the pak - deleting it would leave the player pointing at
-        nothing. Removing the player itself takes its whole set of art with it.
+        nothing. Removing the player itself takes its whole set of art with it;
+        if the save names him, a hidden placeholder keeps his slot.
         """
         record = self._mods.get(asset)
         if record is None:
@@ -5301,6 +5357,9 @@ class ModManager:
             self._sync_roster_list()
             if self._moves.forget_player(self._content_path(asset)):
                 self._save_moves()
+            if not record.is_placeholder and self._save_may_name(record.added.get("uid", "")):
+                self._put_placeholder(asset, record.added, record.label)
+                self._sync_roster_list()
         self._save_state()
         if record.kind == ROSTER_LIST and self._team_order:
             self._team_order = {}
@@ -5330,6 +5389,7 @@ class ModManager:
         self._team_order = {}
         self._save_order_state()
         self._drop_unlock_packs()
+        self._real_player_path.unlink(missing_ok=True)
         # Everything that contributes to NBDefaultContent is now gone, but a
         # stale entry here would otherwise keep the pak alive with nothing in it.
         self._rebuild_default_content()
@@ -5353,7 +5413,7 @@ class ModManager:
     def _write_mod_pak(self) -> Path | None:
         """Write the override pak, or remove it when no mods are active."""
         target = self.mod_pak_path
-        if not self._mods and not self._moves:
+        if not self._mods and not self._moves and not self.real_player:
             try:
                 target.unlink(missing_ok=True)
             except OSError as exc:
@@ -5369,6 +5429,13 @@ class ModManager:
                 files[asset] = path.read_bytes()
         files.update(self._built_variants(files))
         files.update(self._built_moves(files))
+        if self.real_player:
+            try:
+                files.update(realplayer.build_pg1(
+                    lambda a: files.get(a) or self.read_original(a),
+                    set(self.archive.names()) | set(files)))
+            except (ValueError, KeyError, struct.error) as exc:
+                raise ModManagerError(f"Real Player % could not be built: {exc}") from exc
         if not files:
             try:
                 target.unlink(missing_ok=True)
@@ -5395,6 +5462,8 @@ class ModManager:
             counts[record.kind] = counts.get(record.kind, 0) + 1
         if self._moves:
             counts["moves"] = len(self._moves.rows)
+        if self.real_player:
+            counts["Real Player %"] = 1
         return counts
 
     def overview(self) -> dict:
@@ -5448,6 +5517,7 @@ class ModManager:
         self._campaign = {}
         self._save_campaign_state()
         self._drop_unlock_packs()
+        self._real_player_path.unlink(missing_ok=True)
         self._rebuild_default_content()      # keeps only the roster list, if any
         self._level_xp = None
         self._save_state()
@@ -5459,7 +5529,7 @@ class ModManager:
     def verify_mod_pak(self) -> tuple[bool, str]:
         """Check the installed override pak matches the current mod set."""
         target = self.mod_pak_path
-        if not self._mods and not self._moves:
+        if not self._mods and not self._moves and not self.real_player:
             if target.exists():
                 return False, "Mod pak is present but no mods are active."
             return True, "No mods active; no mod pak installed."
@@ -5474,6 +5544,9 @@ class ModManager:
         wanted |= {v for variants in self._variants().values() for v in variants}
         missing = wanted - set(entries)
         extra = set(entries) - wanted
+        if self.real_player:
+            extra = {a for a in extra if not realplayer.is_pg1_asset(a)}
+            missing |= {realplayer.PG1_SCREEN} - set(entries)
         if missing or extra:
             return False, f"Mod pak is out of date ({len(missing)} missing, {len(extra)} stale)."
         return True, f"{len(entries)} mod(s) installed in {target.name}."

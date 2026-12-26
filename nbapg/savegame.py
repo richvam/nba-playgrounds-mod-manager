@@ -405,6 +405,18 @@ class SaveFile:
     def is_unlocked(self, character_id: str) -> bool:
         return character_id in self.by_id
 
+    def names_player(self, character_id: str) -> bool:
+        """Whether the save mentions a player at all: owned, on a card in an
+        unopened pack, a favourite or in the "new" list.
+
+        There is no `remove` to go with it. The save ends with a `Checksum`
+        (40 hex digits; the `SaveDataHash` before it is the same GUID in every
+        save) that nobody has reproduced, and the game takes a save whose lists
+        changed length for damaged. A removed player therefore stays behind in
+        the roster as a hidden placeholder: see `rosteradd.placeholder`.
+        """
+        return _fstring_bytes(character_id) in self.data
+
     def unlock_character(self, character_id: str, name: str,
                          bloodline: str = DEFAULT_BLOODLINE) -> bool:
         """Append a character to `UnlockedCharacters`. False if already there.

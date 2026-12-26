@@ -205,6 +205,12 @@ class SlidersTab(ttk.Frame):
         ttk.Label(row3, textvariable=self.state_var, foreground=CHANGED_COLOUR).pack(
             side="left")
 
+        self.real_var = tk.BooleanVar(value=False)
+        self.chk_real = ttk.Checkbutton(
+            top, text="Real Player % - shots go in by the player's ratings, with no shot meter",
+            variable=self.real_var, command=self._toggle_real)
+        self.chk_real.pack(anchor="w", pady=(6, 0))
+
         # --- body
         panes = ttk.Panedwindow(self, orient="horizontal")
         panes.pack(fill="both", expand=True, pady=(8, 0))
@@ -268,6 +274,7 @@ class SlidersTab(ttk.Frame):
                                 else sliders.DEFAULT_PRESET)
             self.baseline = dict(self.presets[self.preset_var.get()])
             self.tournaments_var.set(tournaments)
+            self.real_var.set(manager.real_player)
             self.loaded = True
             self._enable(True)
             self._render()
@@ -289,7 +296,8 @@ class SlidersTab(ttk.Frame):
     def _enable(self, on: bool) -> None:
         state = "normal" if on else "disabled"
         for widget in (self.btn_preset, self.btn_apply, self.btn_restore,
-                       self.btn_save_set, self.btn_load_set, self.chk_tournaments):
+                       self.btn_save_set, self.btn_load_set, self.chk_tournaments,
+                       self.chk_real):
             widget.configure(state=state)
         self.preset_box.configure(state="readonly" if on else "disabled")
 
@@ -406,6 +414,22 @@ class SlidersTab(ttk.Frame):
                 self.values[spec.id] = self.baseline[spec.id]
         self._refresh_rows()
         self._refresh_header()
+
+    def _toggle_real(self) -> None:
+        manager, on = self.app.manager, self.real_var.get()
+        if manager is None:
+            return
+
+        def done(_):
+            self.app.refresh_mod_state()
+            self.app.set_status(f"Real Player % is {'on' if on else 'off'}. "
+                                "Save to write it into the game.")
+
+        def failed(exc, detail=""):
+            self.real_var.set(manager.real_player)
+            self.app.report_error(exc, detail)
+
+        self.app.worker.submit(lambda: manager.set_real_player(on), done, failed)
 
     def _apply(self) -> None:
         manager = self.app.manager

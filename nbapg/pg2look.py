@@ -15,6 +15,7 @@ the static switches the shipped instances use:
     M_Van_ShoesSA_Parent  Mar.g x (Color1, pattern, Color2..5 by r, g, b, a)
     M_Char_Eyes_Teeth     Diffuse x teeth / retina / iris tint, chosen by alpha
     M_Char_Skin(_Body)    see `_skin`
+    M_Char_Glasses        clear lenses, see `_lens`; Kareem's goggles, see `_goggles`
 
 A `Mars` texture holds metallic, AO, roughness, specular in r, g, b, a in both
 games. PG2's faked rim light is left out: PG1's own material adds its own.
@@ -39,9 +40,19 @@ BUILDS = {"SmallSlim": ("SSL", "S_Slim"), "SmallStrong": ("SST", "S_Strong"),
           "TallSlim": ("TSL", "T_Slim"), "TallStrong": ("TST", "T_Strong")}
 BODY_NORMAL = "Materials/Char/Char_Body_N"
 EYES = "Materials/Char/Char_Eyes_Teeth_D"        # the eye material's own picture
+REFLECTION = "Materials/Textures/ReflectionMaps/reflection_01"
+GOGGLE_ART = ("Characters/Models/Players/522_Kareem_Abdul-Jabbar/"
+              "522_Kareem_Abdul-Jabbar_glasses_")
 SKIN_MASKS = ("Mask Map (R)Red Skin (G)Thin Skin (B)Extra Mask [Beard] (A)Hair",
               "Mask Map (R)Red Skin (G)Thin Skin (B)Nails (A)AO")
 
+
+EYE_FAMILIES = ("M_Char_Eyes_Teeth", "589_Trae_Young_Eyes")
+GOGGLES = "522_Kareem_Abdul-Jabbar_glasses_Mat"
+LENSES = (GOGGLES, "M_Char_Glasses", "testTrans")   # see-through; the last is PG1's
+CLIP = 1 / 3                                # both games drop texels less solid than this
+# Glass is clearest face on. One sheet has one answer, so it is this view's.
+FACING = 0.85
 
 SHIRT, SHORTS, SHOES = 0, 1, 2              # what a piece of clothing is
 
@@ -59,6 +70,7 @@ class Surface:
     ao: np.ndarray | float = 1.0
     rough: np.ndarray | float = 0.8
     spec: np.ndarray | float = 0.5
+    alpha: np.ndarray | None = None         # (H, W): how solid; None is solid all over
 
 
 @dataclass
@@ -310,8 +322,12 @@ class Painter:
         family = m.family
         if family.startswith("M_Char_Skin"):
             return self._skin(m)
-        if family == "M_Char_Eyes_Teeth":
+        if family in EYE_FAMILIES:
             return self._eyes(m)
+        if family == GOGGLES:
+            return self._goggles(m)
+        if family == "M_Char_Glasses":
+            return self._lens(m)
         if family.startswith("M_CharClothCheap"):
             return self._cheap(m)
         if family == "M_CharSimpleVan":
@@ -357,12 +373,48 @@ class Painter:
             rgb = rgb * tint
         out = Surface(np.clip(rgb, 0, 1), self._normal(m, rgb.shape[:2]))
         self._mars(m, out, rgb.shape[:2])
+        if "Difusse / Opacity" in m.params:     # slits cut by the picture's alpha
+            contrast = m.number("Opacity Contrast", 1.0)
+            solid = image[..., 3] * (1 + 2 * contrast) - contrast
+            out.alpha = (solid >= CLIP).astype(np.float32)
         if m.family == "Standard_Char":
             for name in ("Roughness", "Specular"):
                 low, high = m.number("Min " + name, 0.0), m.number("Max " + name, 1.0)
                 key = "rough" if name == "Roughness" else "spec"
                 setattr(out, key, np.clip(low + (high - low) * getattr(out, key), 0, 1))
         return out
+
+    def _shine(self, m: Material) -> np.ndarray:
+        """What a lens reflects on average; the game moves the picture with the view."""
+        image = self.image(m.params.get("Reflection Map") or REFLECTION)
+        if image is None:
+            return np.zeros(3, np.float32)
+        light = to_linear(image[..., :3]) ** m.number("Reflection Power", 1.0)
+        return light.mean((0, 1)) * m.number("Reflection Intensity", 0.3)
+
+    def _goggles(self, m: Material) -> Surface:
+        """Clear plastic: mask.r is the dark of the rims, mask.g the solid nose pad."""
+        mask = self.image(GOGGLE_ART + "Mask")
+        if mask is None:
+            raise LookError("goggles with no mask")
+        pad = mask[..., 1:2]
+        rgb = _mix(m.colour("Color Glass"), m.colour("Color Plastic"), pad)
+        rgb = rgb + self._shine(m) * (1 - pad)
+        edge = m.number("F Refl", 0.04)
+        edge += (1 - edge) * (1 - FACING) ** m.number("F Exp", 5.0)
+        alpha = edge + m.number("Min Opacity", 0.0) + pad[..., 0] + 1 - mask[..., 0]
+        normal = _fit(self.image(GOGGLE_ART + "N"), mask.shape[:2])
+        return Surface(np.clip(rgb, 0, 1), None if normal is None else normal[..., :2],
+                       0.0, 1.0, 0.2, 0.5, np.clip(alpha, 0, 1))
+
+    def _lens(self, m: Material) -> Surface:
+        """A lens that only adds light: a faint sheet of the light it adds."""
+        edge = m.number("Fresnel Refraction", 0.002)
+        edge += (1 - edge) * (1 - FACING) ** m.number("Fresnel Power", 2.15)
+        light = np.clip(m.colour("Color") * edge + self._shine(m), 0, 1)
+        alpha = max(float(light.max()), 0.02)
+        return Surface(np.broadcast_to(light / alpha, (64, 64, 3)).astype(np.float32), None,
+                       0.0, 1.0, 0.2, 0.5, np.full((64, 64), alpha, np.float32))
 
     def _cheap(self, m: Material, piece: Piece | None = None) -> Surface:
         main = self.image(m.params.get("Main D Map"))
@@ -601,16 +653,17 @@ def _bilinear(image: np.ndarray, uv: np.ndarray) -> np.ndarray:
 # --------------------------------------------------------------------------
 
 def read_pieces(archive: pg2.PG2Archive, asset: str, materials=()) -> list[Piece]:
-    """A skeletal mesh's drawn sections. `materials` overrides the mesh's own."""
+    """A skeletal mesh's drawn sections. `materials` overrides the mesh's own, slot
+    by slot; slots past its end keep theirs."""
     from . import pg2mesh
 
     asset = content(asset)
     pkg = package(archive, asset)
     _, skel = pg2skel.find(pkg)
     lod = skel.lods[0]
-    own = [s.asset for s in pg2mesh.load_mesh(archive, asset).materials] \
-        if not materials else []
-    slots = list(materials) or own
+    slots = list(materials)
+    if any(s.material_index >= len(slots) for s in lod.sections):
+        slots += [s.asset for s in pg2mesh.load_mesh(archive, asset).materials][len(slots):]
     high = lod.frames.shape[1] == 16
     if high:
         raw = lod.frames.view("<i2").reshape(-1, 8).astype(np.float32) / 32767
@@ -640,6 +693,17 @@ def read_pieces(archive: pg2.PG2Archive, asset: str, materials=()) -> list[Piece
     if not pieces:
         raise LookError(f"{asset} draws nothing")
     return pieces
+
+
+def holed(piece: Piece, alpha: np.ndarray | None, below: float = CLIP) -> np.ndarray:
+    """Which triangles can be seen through somewhere."""
+    if alpha is None:
+        return np.zeros(len(piece.tris), bool)
+    steps = [(a / 6, b / 6, 1 - (a + b) / 6) for a in range(7) for b in range(7 - a)]
+    uv = np.einsum("sk,tkc->tsc", np.array(steps), piece.uvs[piece.tris])
+    h, w = alpha.shape
+    x, y = (np.floor(uv[..., k] % 1 * n).astype(int).clip(0, n - 1) for k, n in ((0, w), (1, h)))
+    return (alpha[y, x] < below).any(1)
 
 
 def _four(bones: np.ndarray, weights: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -704,6 +768,10 @@ def player_look(archive: pg2.PG2Archive, parameters: str, away: bool = False) ->
     skin = bp.get("SkinMaterialInstanceAP") or ""
     look = Look(parameters.rsplit("/", 1)[-1], build, skin)
     look.head = read_pieces(archive, bp.get("HeadMeshAP"))
+    eyes = next((p.material for p in look.head if p.material
+                 and read_material(archive, p.material).family in EYE_FAMILIES), "")
+    for piece in look.head:                 # two legends' teeth name no material
+        piece.material = piece.material or eyes
     look.body = read_pieces(archive, BODIES.format(BUILDS[build][0]), [skin])
     look.cloth = pieces("Chest", SHIRT, worn("Chest")) + \
         pieces("Thighs", SHORTS, worn("Thighs"))

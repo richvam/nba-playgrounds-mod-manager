@@ -19,7 +19,7 @@ os.environ["LOCALAPPDATA"] = _STORE          # must happen before nbapg is impor
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from nbapg import pg2, pg2campaign, pg2config, pg2gameplay as gp, pg2pkg, pg2tips, upak  # noqa: E402
+from nbapg import pg2, pg2campaign, pg2config, pg2gameplay as gp, pg2pkg, pg2tips, sliders, upak  # noqa: E402
 
 FAILURES: list[str] = []
 
@@ -180,11 +180,13 @@ def test_presets(read) -> None:
         and gp.ALL_SLIDERS[k].minimum <= v <= gp.ALL_SLIDERS[k].maximum
         for values in presets.values() for k, v in values.items()))
     path = Path(_STORE) / "set.json"
-    gp.save_set(path, presets["NBA"], "Mine", "NBA", season=True)
+    gp.save_set(path, presets["Superstar"], "Mine", "NBA", season=True)
     values, meta = gp.load_set(path)
     check("a set file round-trips", meta["season"] and not meta["skipped"] and all(
         gp.same_value(gp.ALL_SLIDERS[k].kind, values[k], v) or abs(values[k] - v) < 1e-5
-        for k, v in presets["NBA"].items()))
+        for k, v in presets["Superstar"].items()))
+    check("a set saved under an old preset name gets the new one", meta["preset"] == "Superstar")
+    check("the names are 2K's", gp.PRESET_NAMES == sliders.PRESET_NAMES)
     path.write_text('{"format": "nbapg-sliders", "values": {"StealProbabilities": 5}}')
     refused("a PG1 set is refused", lambda: gp.load_set(path), gp.PG2GameplayError)
 

@@ -1789,7 +1789,8 @@ class RosterTab(ttk.Frame):
             question = (f"Remove {entry.name} from the roster?\n\n"
                         "The player and every edit made to them are deleted, and "
                         "the roster goes back to what it was before they were "
-                        f"added.{art}")
+                        f"added.{art}\n\nIf your save already knows them, an empty, "
+                        "hidden player keeps their slot: the game crashes without it.")
             done_text = f"{entry.name} removed from the roster."
         else:
             question = f"Restore the original attributes for {entry.name}?"

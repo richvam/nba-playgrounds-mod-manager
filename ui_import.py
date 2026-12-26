@@ -13,7 +13,7 @@ from tkinter import messagebox, ttk
 
 from PIL import ImageTk
 
-from nbapg import crossmoves, lookview, pg1look, pg2, pg2closet, pg2look
+from nbapg import crossmoves, gamepath, lookview, pg1look, pg2, pg2closet, pg2clothes, pg2look
 from ui_values import CHANGED, QUIET
 
 TITLE = "Import"
@@ -68,7 +68,16 @@ class ToPG1(Side):
             if self._archive is not None:
                 self._archive.close()
             self._archive, self._root = pg2.PG2Archive(root), root
-        return self._archive
+            self._seen = None
+        # Clothes the user added to PG2 are offered here as well.
+        store = gamepath.app_data_dir() / "pg2" / "mods"
+        state = store / "state.json"
+        seen = state.stat().st_mtime_ns if state.is_file() else 0
+        if self._seen != seen:
+            files, self._made = pg2clothes.stored(store)
+            self._wardrobe = pg2clothes.Wardrobe(self._archive, files) if files else self._archive
+            self._seen = seen
+        return self._wardrobe
 
     def source_moves(self) -> crossmoves.Game:
         return self._game(self.source())
@@ -100,7 +109,9 @@ class ToPG1(Side):
     def closet(self) -> list[tuple[str, str]]:
         archive = self.source()
         items = [pg2look.read_item(archive, a) for a in pg2look.item_assets(archive)]
-        names = _labelled([(i.asset, pg2look.item_name(i), _stem(i.asset)) for i in items])
+        made = {r.asset: f"{r.name} (yours, {r.kind.lower()})" for r in self._made}
+        names = _labelled([(i.asset, made.get(i.asset) or pg2look.item_name(i), _stem(i.asset))
+                           for i in items])
         order = {i.asset: (pg2look.KINDS.index(i.kind), i.asset) for i in items}
         return sorted(names, key=lambda n: order[n[0]])
 
@@ -376,7 +387,7 @@ class PlayersPage(Page):
         self.go = self.button(row, "Import", self.bring)
         self.go.pack(side="left")
         ttk.Label(row, foreground=QUIET, text=(
-            "Once the game has saved with a new player, they cannot be removed safely.")
+            "A new player can be removed again on the Roster tab.")
                   ).pack(side="left", padx=8)
         self.looks: dict[str, str] = {}
         self.show_mode()

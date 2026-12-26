@@ -114,6 +114,14 @@ original is instant and needs no backup.
 - Optionally **apply to the tournament AI** as well, not just the three
   difficulty settings.
 
+### Real Player % (both games)
+
+One box on the Sliders page. The shot meter goes away and it no longer matters
+when you let go: whether a jump shot, layup or dunk goes in is decided by the
+player's own ratings, distance and defence. Holding the button until the very
+end can still miss. Alley-oops keep their timing, and the Three-Point Contest
+keeps its meter. Untick it to get the meter back.
+
 ### Campaign editor
 
 - **Rewrite the 13-tournament bracket** the single-player campaign plays
@@ -202,9 +210,8 @@ The first tab shows what is active in all three places mods live - the mod
 pak, your `Game.ini` (rules and camera) and the save - with a health check of
 the pak, a warning while the game is running (changes are read at startup),
 **Play** (starts the game through Steam) and **Restore everything**. Restore
-everything keeps added players and their own art: removing a player the save
-has already seen crashes the game, so they are removed one by one on the
-Roster tab. The save itself is never touched by it.
+everything keeps added players and their own art; they are removed one by one
+on the Roster tab. The save itself is never touched by it.
 
 ### Save, undo and restore points
 
@@ -268,10 +275,10 @@ profile you leave is updated first, so nothing is lost, and switching writes
 the new profile's pak and `Game.ini` at once.
 
 A profile that should have its own progress - for example one with added
-players the others lack - should carry its own save. Switching (or going back
-to a restore point) is refused when it would remove an added player your save
-has already played, because the game crashes at the title screen when a
-played player is missing. Profiles live in
+players the others lack - should carry its own save. The game crashes at the
+title screen when a player in the save is missing, so an added player who is
+removed, or dropped by switching or going back to a restore point, leaves a
+hidden placeholder in his slot: on no team and in no card pack. Profiles live in
 `%LOCALAPPDATA%\NBAPlaygroundsModManager\profiles`, with each file stored once.
 
 ### Unlocking new players
@@ -299,6 +306,11 @@ games do.
   Exhibition match gives at least 1,000 XP, win or lose. A new save went from 30
   to 330 players after one lost match. Packs come up to level 50. Untick it when
   you have everybody.
+
+**PG2 clothes: Unlock all clothing.** A second box on PG2's Roster tab puts all
+496 shirts, jackets, trousers, shorts, shoes and outfits in the closet (Cards
+Collection > a team > a player > Customize). Untick it and Save, and the ones it
+gave are taken out again; clothes you won yourself stay.
 
 Neither touches paid content. In PG1 the eight Rio, Toronto and Miami rookies stay
 locked; in PG2, 30 players that packs never hold do.
@@ -480,6 +492,10 @@ not ship.
 outfits - with the hats, glasses, bags and full heads that belong to an outfit -
 go on any PG1 player. What a piece does not cover stays on.
 
+**Glasses and hair.** Kareem's goggles and the glasses of Worthy, Mikan and
+Rambis are see-through in PG1. Players imported by an older version of the app
+have white ones: import their look again.
+
 **Moves.** Dunks, alley-oops, jump shots, layups, passes, dribbles, rebounds and
 blocks, shown as a moving stick figure. Choose each time:
 
@@ -536,7 +552,23 @@ everything takes the edits out again.
   static models can be replaced from a file, not heads or bodies.
 - **Gameplay**: sliders, both cameras, rules, ball physics, loading tips.
 - **Season**: team strength, gift players and season rules.
+- **Clothes**: make your own beside the 496 the game has (see below).
 - **Import from PG1**: players and moves (see above).
+
+### Your own clothes
+
+The Clothes tab adds pieces; it replaces none. Pick one of 41 shapes to start
+from, give it one colour or your own picture (Save template writes the sheet to
+paint on and a guide of where the cloth is), add logos and slide them into place,
+give the away kit its own look if you like, name it and press Add to the game.
+After Save it is in every player's closet, with a card of its own. It can also be
+put on PG1 players, from PG1's Import tab under Clothes. Remove takes it out of
+the game and the save.
+
+Pieces that PG2 colours with a pattern mask cannot be started from. A piece that a
+daily quest is offering as its prize cannot be removed until that quest is over.
+
+### Using PG2
 
 **Use it offline.** The mod pak also changes files the online modes use.
 
@@ -561,8 +593,16 @@ win. Not checked in game: the other ball physics values. Season's two gift
 players per team are only given at a first season, to someone who does not own
 two players of a team. The point value of a two or a three cannot be set in PG2.
 
-An added player cannot be removed once the game has saved him, because the save
-would then name a player that no longer exists. The app refuses and says so.
+Checked in game (2026-12-26): the closet with everything unlocked; a red and black
+"Jordan 23" tee, shorts and shoes added beside the shipped ones, the tee worn
+through a match in PG2 and by LeBron in PG1; Real Player % in both games (no meter,
+early releases that score, makes and misses on both sides; make rates were not
+counted); Kareem's goggles in PG1; starting both games after removing an added
+player. Not tried in game: the Three-Point Contest with Real Player % on.
+
+Removing an added player also takes him out of the save file when you press
+Save, with his XP; the save is backed up first. If a season match had him as an
+opponent, a player you own stands in.
 
 ## Requirements
 

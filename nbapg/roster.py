@@ -560,6 +560,13 @@ class PlayerEditor:
 
     # ---------------------------------------------------------------- team
 
+    def clear_list(self, key: str) -> None:
+        """Empty an array property."""
+        prop = self.player.by_name.get(key)
+        if prop is None or prop.type != "ArrayProperty":
+            raise RosterEditError(f"{key} is not a list in this player's asset")
+        self._edits[self._index_of(key)] = struct.pack("<i", 0)
+
     def set_team(self, team: str) -> None:
         """Point the player's Team reference at a different team blueprint."""
         prop = self.player.by_name.get(TEAM)

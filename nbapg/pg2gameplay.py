@@ -598,16 +598,21 @@ def changes(values: dict[str, float], baseline: dict[str, float]) -> dict[str, f
 # presets
 # --------------------------------------------------------------------------
 
-PRESET_NAMES = ("Rookie", "Regular", "Expert", "NBA", "Beyond NBA")
-DEFAULT_PRESET = "Regular"
+# NBA 2K's names. The game's own menu calls the first four Rookie, Regular,
+# Expert and NBA (`LEVEL_LABELS`).
+PRESET_NAMES = ("Rookie", "Pro", "All-Star", "Superstar", "Hall of Fame")
+DEFAULT_PRESET = "Pro"
 PRESET_BLURBS = {
     "Rookie": "The game's shipped Rookie CPU.",
-    "Regular": "The game's shipped Regular CPU.",
-    "Expert": "The game's shipped Expert CPU.",
-    "NBA": "The game's shipped NBA CPU, its hardest.",
-    "Beyond NBA": "One step past NBA, extrapolated from the Expert-to-NBA gap and "
-                  "clamped to each slider's range.",
+    "Pro": "The game's shipped Regular CPU.",
+    "All-Star": "The game's shipped Expert CPU.",
+    "Superstar": "The game's shipped NBA CPU, its hardest.",
+    "Hall of Fame": "One step past the game's hardest, extrapolated from the Expert-to-NBA gap "
+                    "and clamped to each slider's range.",
 }
+# What slider sets saved before the renaming call them.
+OLD_PRESET_NAMES = {"Regular": "Pro", "Expert": "All-Star", "NBA": "Superstar",
+                    "Beyond NBA": "Hall of Fame"}
 
 
 def _fill(tiers: list[float | None]) -> list[float] | None:
@@ -794,6 +799,7 @@ def load_set(path: str | Path) -> tuple[dict[str, float], dict]:
     if not isinstance(data, dict) or data.get("format") != SET_FORMAT \
             or not isinstance(data.get("values"), dict):
         raise PG2GameplayError(f"{path.name} is not a PG2 slider set")
+    preset = str(data.get("preset") or "")
     values, skipped = {}, []
     for key, value in data["values"].items():
         try:
@@ -803,5 +809,5 @@ def load_set(path: str | Path) -> tuple[dict[str, float], dict]:
     if not values:
         raise PG2GameplayError(f"{path.name} has no sliders this version understands")
     return values, {"name": str(data.get("name") or path.stem),
-                    "preset": str(data.get("preset") or ""),
+                    "preset": OLD_PRESET_NAMES.get(preset, preset),
                     "season": bool(data.get("season")), "skipped": skipped}

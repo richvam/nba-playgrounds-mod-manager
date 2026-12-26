@@ -16,7 +16,7 @@ os.environ["LOCALAPPDATA"] = _STORE          # must happen before nbapg is impor
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import ui_roster  # noqa: E402
-from nbapg import campaign, gamepath, modmanager, roster, sliders, unlockpacks, upackage  # noqa: E402
+from nbapg import campaign, gamepath, modmanager, realplayer, roster, sliders, unlockpacks, upackage, upak  # noqa: E402
 
 TEST_PAK = "NBAPlaygrounds-WindowsNoEditor_ZZZUnlockTest_P.pak"
 CONTENT = modmanager.DEFAULT_CONTENT_ASSET
@@ -135,6 +135,23 @@ def main() -> int:
         mm.restore_everything()
         check("Restore everything drops it", not mm.unlock_packs
               and CONTENT not in mm.modded_assets())
+
+        print("\nReal Player %")
+        check("off at first", not mm.real_player and not mm.set_real_player(False))
+        mm.set_real_player(True)
+        mm.checkpoint("rp on")
+        mm.commit()
+        entries = upak.read_index(str(mm.mod_pak_path))[1]
+        check("alone it still makes a pak, which checks out",
+              realplayer.PG1_SCREEN in entries and mm.verify_mod_pak()[0], mm.verify_mod_pak()[1])
+        check("and leaves nothing in the mod list", not mm.modded_assets())
+        mm.close()
+        mm = modmanager.ModManager(root, pak_name=TEST_PAK, staging=True)
+        check("it survives a restart", mm.real_player and mm.mod_pak_path.is_file()
+              and mm.verify_mod_pak()[0], "; ".join(mm.startup_notes))
+        mm.set_real_player(False)
+        mm.commit()
+        check("off removes it", not mm.mod_pak_path.is_file())
         tick_box(mm)
     finally:
         try:

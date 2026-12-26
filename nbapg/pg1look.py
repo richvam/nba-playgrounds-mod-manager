@@ -73,6 +73,7 @@ class Material:
     family: str
     params: dict = field(default_factory=dict)      # numbers and colours
     textures: dict = field(default_factory=dict)    # parameter -> pak path
+    blend: str = ""                                 # "BLEND_Masked" for cut-out hair
 
     @property
     def role(self) -> str:
@@ -103,7 +104,10 @@ def read_material(read, asset: str) -> Material:
             break
         parent = ""
         for p in _properties(view, 0):
-            if p.name == "Parent":
+            if p.name == "BasePropertyOverrides":
+                out.blend = out.blend or next((q.value for q in p.value
+                                               if q.name == "BlendMode"), "")
+            elif p.name == "Parent":
                 parent = view.object_path(p.value.index)
             elif p.name.endswith("ParameterValues") and isinstance(p.value, pg2pkg.StructArray):
                 for item in p.value.items:
@@ -163,6 +167,13 @@ class Painter:
             paint = np.full((64, 64, 4), 0.5, np.float32)
         size = paint.shape[:2]
         out = Surface(pg2look.to_linear(paint[..., :3]), None)
+        if m.family == "testTrans":             # clear lenses
+            out.rgb = np.ones_like(out.rgb)
+            out.alpha = np.full(size, m.number("Rangeop_Min", 0.1), np.float32)
+        elif m.blend == "BLEND_Translucent":
+            out.alpha = paint[..., 3]
+        elif m.blend == "BLEND_Masked" and (paint[..., 3] < pg2look.CLIP).any():
+            out.alpha = (paint[..., 3] >= pg2look.CLIP).astype(np.float32)
         normal = pg2look._fit(self.image(m.textures.get("Normal", "")), size)
         if normal is not None:
             out.normal = normal[..., :2]

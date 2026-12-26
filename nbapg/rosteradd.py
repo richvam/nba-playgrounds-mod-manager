@@ -393,6 +393,27 @@ def clone_player(donor_data: bytes, donor_asset: str, new: NewPlayer) -> bytes:
     return editor.to_bytes()
 
 
+PLACEHOLDER_TEAM = "EmptyTeam"      # ships with the game; no player is on it
+
+
+def placeholder(donor_data: bytes, donor_asset: str, asset: str) -> bytes:
+    """What is left in the roster of a removed player the save still names.
+
+    The game crashes at the title screen on a save naming a player it does not
+    have, so his slot keeps a blueprint with the same UID: on no team, and in
+    no card pack because it belongs to no bloodline.
+    """
+    stem = asset.rsplit("/", 1)[-1].removesuffix(".uasset")
+    slot, _, name = stem.partition("_")
+    first, _, last = name.partition("_")
+    new = NewPlayer(int(slot), first, last.replace("_", " "), team=PLACEHOLDER_TEAM)
+    if new.asset != asset:
+        raise RosterAddError(f"{stem} is not the name of an added player's file")
+    editor = roster.PlayerEditor(clone_player(donor_data, donor_asset, new), asset)
+    editor.clear_list("Bloodlines")
+    return editor.to_bytes()
+
+
 # --------------------------------------------------------------------------
 # players the game shipped art for but never listed
 # --------------------------------------------------------------------------

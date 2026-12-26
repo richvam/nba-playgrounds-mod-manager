@@ -22,14 +22,15 @@ def _keep_first(data: bytes, count: int) -> bytes:
     save, head = pg2save.PG2Save(data), b"\x0c\0\0\0CharacterID\0"
     if len(save.characters) <= count:
         return data
-    at = save._list_at
+    start, end, sizes = save._lists["UnlockedCharacters"]
+    at = start
     for _ in range(count + 1):
         at = data.index(head, at + 1)
-    out, cut = bytearray(data), save._list_end - at
-    struct.pack_into("<i", out, save._list_at, count)
-    for size_at in save._list_sizes:
+    out, cut = bytearray(data), end - at
+    struct.pack_into("<i", out, start, count)
+    for size_at in sizes:
         struct.pack_into("<q", out, size_at, struct.unpack_from("<q", out, size_at)[0] - cut)
-    del out[at:save._list_end]
+    del out[at:end]
     struct.pack_into("<i", out, 20, len(out) - pg2save.HEADER)
     out[:20] = hashlib.sha1(out[pg2save.HEADER:]).digest()
     return bytes(out)

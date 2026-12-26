@@ -58,6 +58,32 @@ def looks(a1, a2) -> None:
     picture = lookview.picture(look, pg2look.Painter(a2), 160, 160)
     check("and can be drawn", np.asarray(picture).std() > 5)
 
+    print("Glasses, PG2 to PG1")
+    painter = pg2look.Painter(a2)
+    look = pg2look.player_look(a2, PARAMS + "522_Kareem_Abdul_Jabbar")
+    lens = next(p for p in look.head if crosslook.is_lens(painter, p))
+    alpha = painter.surface(lens.material).alpha
+    check("Kareem's goggles are clear with a solid nose pad",
+          np.median(alpha) < 0.4 and alpha.max() == 1, (float(np.median(alpha)), float(alpha.max())))
+    writer = crosslook.PG1Writer(a1.read, crosslook.PLAYERS + "901_Test/", "901_Test", a2, look.build)
+    crosslook.write_head(writer, painter, look)
+    made = writer.finish()
+
+    def read(name):
+        return made.files.get(name) or a1.read(name)
+
+    back = pg1look.read_pieces(read, made.head)
+    one = pg1look.Painter(read)
+    clear = [p for p in back if one.surface(p.material).alpha is not None]
+    check("they reach PG1 on a see-through material of their own",
+          len(back) == 3 and [len(p.tris) for p in clear] == [len(lens.tris)]
+          and one.material(clear[0].material).blend == "BLEND_Translucent",
+          [p.material.rsplit("/", 1)[-1] for p in back])
+    for who in ("589_Trae_Young", "037_Larry_Bird"):
+        head = pg2look.player_look(a2, PARAMS + who).head
+        check(f"{who}'s eyes and teeth are painted as such",
+              sum(len(p.tris) for p in head if crosslook.is_eyes(painter, p)) == 1496)
+
     print("Looks, PG1 to PG2")
     stem = "120_Stephen_Curry_PG1"
     made = pg2dress.convert(a2, pg1look.Painter(a1.read), p1("120_Stephen_Curry"),
@@ -67,6 +93,13 @@ def looks(a1, a2) -> None:
     check("with a head and clothes named for him",
           "HeadMeshAP" in made.slots and "DefaultOutfitChestMesh" in made.slots,
           sorted(made.slots))
+
+    stem = "032_John_Stockton_PG1"
+    made = pg2dress.convert(a2, pg1look.Painter(a1.read), p1("032_John_Stockton"),
+                            f"{pg2dress.PLAYERS}{stem}/", stem)
+    cut = [a for a in made.files if made.kinds[a] == "material" and a.split("/")[-1].startswith(stem)
+           and pg2dress.PARENTS["cut"].rsplit("/", 1)[-1].encode() in made.files[a][".uasset"]]
+    check("Stockton's fringe keeps its cut-out strands", len(cut) == 1, cut)
 
     print("PG2 clothes on a PG1 player")
     who = p1("104_LeBron_James")

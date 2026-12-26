@@ -30,6 +30,13 @@ IVERSON = PLAYERS + "001_Allen_Iverson/001_Allen_Iverson"
 # PG1's three material set-ups, as PG2 ships them.
 PARENTS = {"skin": CURRY + "_Mat", "cloth": IVERSON + "_Cloth_White_Mat",
            "shoes": CURRY + "_Shoes_Mat"}
+# The one material PG2 has whose picture cuts holes, for hair; and its clear lens.
+SLITS = "Characters/Player/Vanity_Items_DLC_01/Materials/DeAndre_Jordan_01/"
+PARENTS["cut"] = SLITS + "M_Van_DeAndre_Jordan_01_Glasses_Inst"
+CUT_SLOTS = {"Diffuse": "Difusse / Opacity", "Normal": "Normals", "MARS_Mask": "MARS_Mask"}
+CUT_TEXTURE = SLITS + "Vanity_DeAndre_Jordan_outfit_1_D"
+CUT_LOOK = {"Opacity Contrast": 0.0, "Roughness": 0.7, "Specular": 0.3}
+LENS = PLAYERS + "026_James_Worthy/M_Glasses_026_James_Worthy_Inst"
 TEXTURES = {"Diffuse": CURRY + "_D", "Normal": CURRY + "_N", "MARS_Mask": CURRY + "_Mars"}
 SUFFIX = {"Diffuse": "D", "Normal": "N", "MARS_Mask": "MARS"}
 SHEET = 1024                                    # both games' character sheets
@@ -278,9 +285,11 @@ class Dresser:
         self._made: dict[str, str] = {}
         self._body: Piece | None = None
 
-    def material(self, name: str, source: str, layout: tuple | None = None) -> str:
-        """PG2's version of a PG1 material, made once. `layout` moves the skin."""
-        key = f"{source}|{layout is not None}"
+    def material(self, name: str, source: str, layout: tuple | None = None,
+                 cut: bool = False) -> str:
+        """PG2's version of a PG1 material, made once. `layout` moves the skin; `cut`
+        keeps the holes its picture cuts."""
+        key = f"{source}|{layout is not None}|{cut}"
         if key in self._made:
             return self._made[key]
         m = self.painter.material(source)
@@ -294,6 +303,12 @@ class Dresser:
             images = {k: np.asarray(art[SUFFIX[k]].convert("RGBA"), np.float32) / 255
                       for k in TEXTURES}
             params = dict(crosslook.PLAIN_LIMITS)
+        if cut:
+            role, params = "cut", dict(CUT_LOOK)
+            tint = m.params.get("Diffuse Tint")
+            if tint:
+                paint = pg2look.to_linear(images["Diffuse"][..., :3]) * np.float32(tint[:3])
+                images["Diffuse"] = np.dstack([pg2look.to_srgb(paint), images["Diffuse"][..., 3]])
         plain = {"Normal": (0.5, 0.5, 1.0, 1.0), "MARS_Mask": (0.0, 1.0, 0.5, 0.5)}
         textures = {}
         for slot, image in images.items():
@@ -301,8 +316,9 @@ class Dresser:
                 image = np.broadcast_to(np.array(plain[slot], np.float32), (8, 8, 4))
             if layout is not None:
                 image = relay(image, layout, slot == "Normal")
-            textures[slot] = self.writer.texture(f"{name}_{SUFFIX[slot]}", TEXTURES[slot],
-                                                 _picture(image))
+            donor = CUT_TEXTURE if cut and slot == "Diffuse" else TEXTURES[slot]
+            textures[CUT_SLOTS[slot] if cut else slot] = self.writer.texture(
+                f"{name}_{SUFFIX[slot]}", donor, _picture(image))
         self._made[key] = self.writer.material(f"{name}_Mat", role, textures, params)
         return self._made[key]
 
@@ -310,9 +326,16 @@ class Dresser:
         parts = []
         for piece in look.head:
             m = self.painter.material(piece.material)
-            if not piece.material or m.family == "testTrans":
-                continue                                # clear lenses
-            parts.append((piece, self.material(f"Head{len(parts)}", piece.material)))
+            if not piece.material:
+                continue
+            if m.family == "testTrans":
+                parts.append((piece, LENS))
+                continue
+            holes = pg2look.holed(piece, self.painter.surface(piece.material).alpha)
+            for mask, cut in ((~holes, False), (holes, True)):
+                if mask.any():
+                    parts.append((piece.keep(mask), self.material(
+                        f"Head{len(parts)}", piece.material, cut=cut)))
         if not parts:
             raise LookError(f"{look.name}'s head has no skin")
         skin = next((k for k, (p, _) in enumerate(parts) if p.material == look.skin), None)

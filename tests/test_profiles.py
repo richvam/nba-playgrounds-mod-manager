@@ -94,24 +94,29 @@ def main() -> int:
         played.unlock_character(uid, "Test Player")
         mm.write_save_game()
         mm.commit()
-        try:
-            mm.switch_profile("Stock")
-            check("switching away from a played added player is refused", False)
-        except modmanager.ModManagerError as exc:
-            check("switching away from a played added player is refused",
-                  "Test Player" in str(exc) or "Player" in str(exc), str(exc))
-        check("the refusal changed nothing", uid in {
-            r.added.get("uid") for r in mm._mods.values() if r.added})
+        def left_behind(m) -> bool:
+            return [r.is_placeholder for r in m._mods.values()
+                    if r.added.get("uid") == uid] == [True]
+
         mm.save_profile("With player", include_save=True)
+        mm.switch_profile("Stock")
+        mm.close()
+        mm = open_mm()
+        check("switching away from a played added player leaves a placeholder",
+              left_behind(mm) and not mm.added_players())
+        mm.switch_profile("With player")
+        mm.close()
+        mm = open_mm()
+        check("and switching back brings him back",
+              [p.name for p in mm.added_players()] == ["Test Player"])
         check("a profile can carry its own save",
               mm.profiles.get("With player")["include_save"])
         points = [p for p in mm.restore_points.list() if p.label.startswith("Saved")]
         if points:
-            try:
-                mm.go_back_to(points[-1].id, include_save=False)
-                check("going back past the player is refused too", False)
-            except modmanager.ModManagerError:
-                check("going back past the player is refused too", True)
+            mm.go_back_to(points[-1].id, include_save=False)
+            mm.close()
+            mm = open_mm()
+            check("going back past the player leaves one too", left_behind(mm))
     finally:
         try:
             mm.staging = False

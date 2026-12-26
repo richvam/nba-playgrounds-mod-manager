@@ -106,7 +106,7 @@ def collect(mm) -> tuple[Pack, dict[str, Path]]:
 
     pack = Pack(name="My mods")
     files: dict[str, Path] = {}
-    records = dict(mm._mods)
+    records = {a: r for a, r in mm._mods.items() if not r.is_placeholder}
     added_players = {a: r for a, r in records.items() if r.kind == M.ROSTER and r.is_added}
 
     def source_of(record, arcdir: str) -> str | None:
