@@ -15,6 +15,20 @@ original is instant and needs no backup.
 
 ![Textures tab](docs/screenshot.png)
 
+## Download
+
+Get it from the [latest release](https://github.com/richvam/nba-playgrounds-mod-manager/releases/latest);
+no Python needed.
+
+- **`...-setup.exe`** installs it for you only, with a Start menu entry and an
+  uninstaller. It needs no administrator rights.
+- **`...-portable.zip`** holds one folder: unzip it anywhere and run
+  `NBA Playgrounds Mod Manager.exe`.
+
+Both are the same app and share your mods and settings, which are kept in
+`%LOCALAPPDATA%\NBAPlaygroundsModManager`. The app is not code-signed, so Windows
+SmartScreen may warn the first time (**More info > Run anyway**).
+
 ## Features
 
 ### Textures
@@ -725,7 +739,7 @@ opponent, a player you own stands in.
 ## Requirements
 
 - Windows
-- Python 3.10 or newer ([python.org](https://www.python.org/downloads/) — tick
+- To run it from the source, not from a release: Python 3.10 or newer ([python.org](https://www.python.org/downloads/) — tick
   *Add python.exe to PATH* during setup)
 - NBA Playgrounds installed
 - Optional, for the PG2 tabs: NBA 2K Playgrounds 2 installed (your own copy; no
@@ -1609,19 +1623,24 @@ test-only name, then asserts the real override pak was never touched. Set
 
 **Releases are built by GitHub Actions.** Pushing a tag such as `v1.1.0`
 (matching `__version__` in `nbapg/__init__.py`, which the workflow checks)
-builds the app on Windows and attaches
-`NBA-Playgrounds-Mod-Manager-v1.1.0-win64.zip` to a GitHub release. Unzip it
-and run `NBA Playgrounds Mod Manager.exe` - no Python needed. It is a
-one-folder build rather than one file: one-file builds unpack themselves on
-every start and trip antivirus far more often. The Home tab checks the
-releases page once per start and says when a newer version is out (set
+builds the app on Windows, tries it (`tools/check_release.ps1` starts the
+portable copy, installs, updates and uninstalls) and attaches
+`NBA-Playgrounds-Mod-Manager-v1.1.0-setup.exe` and `...-portable.zip` to a
+GitHub release with the text of `packaging/release-notes.md`, so rewrite that
+first. Running the workflow by hand makes the same files without a release.
+The app folder holds the `.exe`, `README.txt`, `LICENSE.txt` and `app\`, which
+has everything else. It is a folder rather than one file: one-file builds unpack
+themselves on every start and trip antivirus far more often. The Home tab checks
+the releases page once per start and says when a newer version is out (set
 `NBAPG_NO_UPDATE_CHECK=1` to turn that off).
 
-To build the same thing by hand:
+To build the same thing by hand (the installer needs
+[Inno Setup 6](https://jrsoftware.org/isinfo.php); without it you get the zip):
 
 ```bash
-python -m pip install pyinstaller
-pyinstaller --noconfirm --onedir --windowed --name "NBA Playgrounds Mod Manager" app.py
+python -m pip install -r requirements.txt pyinstaller ziglang
+python tools/build_plugins.py
+python tools/build_release.py
 ```
 
 The result lands in `dist\`. Nothing is hard-coded to one machine — the game

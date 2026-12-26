@@ -1,7 +1,6 @@
-# Builds the Windows app on every version tag (v1.2.3) and attaches it to a
-# GitHub release. A one-folder build is zipped: one-file PyInstaller builds
-# unpack to a temp folder on every start and are flagged by antivirus far more
-# often.
+# Builds the Windows app on every version tag (v1.2.3), tries it, and attaches
+# an installer and a portable zip to a GitHub release. Run it by hand to get the
+# same files without a release.
 name: Release build
 
 on:
@@ -40,29 +39,28 @@ jobs:
       - name: Build the game plugin loader and plugins
         run: python tools/build_plugins.py
 
-      - name: Build
-        run: >
-          pyinstaller --noconfirm --onedir --windowed
-          --add-data "plugins/build;plugins"
-          --add-data "assets/fonts;assets/fonts"
-          --name "NBA Playgrounds Mod Manager" app.py
+      - name: Build the app, the portable zip and the installer
+        run: python tools/build_release.py
 
-      - name: Zip
+      - name: Try them
         shell: pwsh
-        run: |
-          Compress-Archive -Path "dist/NBA Playgrounds Mod Manager" `
-            -DestinationPath "NBA-Playgrounds-Mod-Manager-${{ github.ref_name }}-win64.zip"
+        run: ./tools/check_release.ps1
 
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: NBA-Playgrounds-Mod-Manager-*-win64.zip
-          generate_release_notes: true
+          files: |
+            dist/*-setup.exe
+            dist/*-portable.zip
+          fail_on_unmatched_files: true
+          body_path: packaging/release-notes.md
 
       - name: Keep the build (manual runs)
         if: "!startsWith(github.ref, 'refs/tags/v')"
         uses: actions/upload-artifact@v4
         with:
           name: windows-build
-          path: NBA-Playgrounds-Mod-Manager-*-win64.zip
+          path: |
+            dist/*-setup.exe
+            dist/*-portable.zip
