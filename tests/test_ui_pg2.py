@@ -254,6 +254,13 @@ def main() -> int:
         r.apply()
         h.settle()
         check("XP is staged", m.xp == {uid: 777}, m.xp)
+        r.max_out()
+        h.settle()
+        check("Max out every player", len(m.xp) > 1 and m.xp[uid] >= 900
+              and "will be gold" in h.status, h.status)
+        r.max_out()
+        h.settle()
+        check("a second press has nothing to do", "already gold" in h.status, h.status)
 
     print("clothes")
     h.go("Clothes")

@@ -603,7 +603,8 @@ paks are never changed either: everything goes into one mod pak, and Restore
 everything takes the edits out again.
 
 - **Roster and Teams**: names, team, ratings, height, movement, XP, added
-  players, team names.
+  players, team names. **Max out every player** takes everyone in your save to
+  gold; your own profile level is left alone.
 - **Textures, Audio, Models**: browse, export and replace, as for PG1. Only
   static models can be replaced from a file, not heads or bodies.
 - **Gameplay**: sliders, both cameras, rules, ball physics, loading tips.

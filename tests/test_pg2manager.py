@@ -180,6 +180,30 @@ def main() -> int:
               never and not never & set(earnable), f"{len(earnable)} earnable, {len(never)} not")
         check("nobody is offered under a paid DLC",
               all(pg2save.is_free(free) for free in earnable.values()))
+        gold = {p.uid: m.rank_xp(p.rarity)[1] for p in m.roster.players()}
+        rich = next(iter(m.experience()))
+        m.set_experience(rich, 9000)
+        m.set_unlock(True)
+        raised = m.max_experience()
+        check("maxing out waits for Save and can be undone",
+              raised >= counts["locked"] and "save" in m.pending
+              and m.max_experience() == 0, str(raised))
+        m.undo()
+        check("undo takes back only the maxing", m.xp == {rich: 9000} and m.unlock)
+        m.redo()
+        kept = path.read_bytes()
+        m.commit()
+        full = pg2save.load(path)
+        check("Save makes everyone gold, the newly unlocked too, and lowers nobody",
+              full.digest_ok and set(earnable) <= set(full.by_id)
+              and all(c.experience >= gold[u] for u, c in full.by_id.items() if u in gold)
+              and full.by_id[rich].experience == 9000)
+        check("each rarity gets its own total",
+              {full.by_id[u].experience for u in earnable if u != rich} == {900, 1300, 1800})
+        m.values["sliders"]["ExperienceToLevelUpCharacter[0].Gold"] = 2000
+        check("a changed gold rank is followed", m.rank_xp("Common") == (600, 2000))
+        del m.values["sliders"]["ExperienceToLevelUpCharacter[0].Gold"]
+        path.write_bytes(kept)
         before = path.read_bytes()
         m.set_unlock(True)
         check("the unlock waits for Save", m.pending == {"save"} | (m.pending & {"pak"})

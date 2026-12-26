@@ -776,6 +776,7 @@ XP_KEY = "save:experience"
 UNLOCK_LABEL = "Unlock every player card packs can give"
 REAL_LABEL = "Real Player % - shots go in by the player's ratings, with no shot meter"
 CLOTHES_LABEL = "Unlock all clothing"
+MAX_LABEL = "Max out every player (gold)"
 
 
 class PG2RosterPage(ttk.Frame):
@@ -836,6 +837,7 @@ class PG2RosterPage(ttk.Frame):
         self.clothes_box = ttk.Checkbutton(left, text=CLOTHES_LABEL, variable=self.clothes,
                                            command=self.toggle_clothes)
         self.clothes_box.pack(fill="x")
+        ttk.Button(left, text=MAX_LABEL, command=self.max_out).pack(anchor="w", pady=(6, 0))
 
         right = ttk.Frame(self)
         right.pack(side="right", fill="both", expand=True, padx=(10, 0))
@@ -899,6 +901,17 @@ class PG2RosterPage(ttk.Frame):
             lambda _: self.view.set_status(
                 "Save puts the locked players into your save file. A backup is kept."
                 if on else "No players will be unlocked."), failed)
+
+    def max_out(self) -> None:
+        m = self.view.manager
+        if m is None:
+            return
+
+        def work():
+            count = m.max_experience()
+            return (f"{count} player(s) will be gold. Save writes it to your save file. "
+                    "A backup is kept." if count else "Every player you own is already gold.")
+        self.view.run(work, "{}")
 
     def show_clothes(self, counts: dict[str, int]) -> None:
         waiting, locked, total = self.view.manager.clothes, counts["locked"], counts["all"]
@@ -989,8 +1002,8 @@ class PG2RosterPage(ttk.Frame):
                           if k == "short_name" else "") for k in pg2roster.IDENTITY_KEYS]
             items += [_field_item(f) for f in pg2roster.FIELDS]
             if XP_KEY in shipped:
-                silver, gold = pg2save.LEVEL_XP.get(player.rarity, pg2save.LEVEL_XP["Common"])
-                items.append(Item(XP_KEY, "Your progress", "XP in your save", "int", 0, 5000,
+                silver, gold = m.rank_xp(player.rarity)
+                items.append(Item(XP_KEY, "Your progress", "XP in your save", "int", 0, 20000,
                                   note=f"Silver at {silver}, gold at {gold}."))
             self.applied = dict(edits)
             self.header.configure(text=f"{player.name}  -  {player.rarity}, slot {player.index}")

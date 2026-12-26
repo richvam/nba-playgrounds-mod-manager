@@ -854,7 +854,8 @@ class PG2Manager:
         path = self.save_path()
         if not path or not Path(path).is_file():
             return {}
-        return {**pg2save.load(path).experience_map(), **self.xp}
+        owned = pg2save.load(path).experience_map()
+        return {**owned, **{uid: xp for uid, xp in self.xp.items() if uid in owned}}
 
     def set_experience(self, uid: str, value: int) -> None:
         path = self.save_path()
@@ -866,6 +867,37 @@ class PG2Manager:
         if value != owned[uid]:
             self.xp[uid] = value
         self._edited("Player XP")
+
+    def rank_xp(self, rarity: str) -> tuple[int, int]:
+        """(silver, gold) totals for a card rarity, waiting slider edits included."""
+        tiers = list(pg2save.LEVEL_XP)
+        tier = tiers.index(rarity) if rarity in tiers else 0
+        return tuple(int(self.values["sliders"].get(
+            f"ExperienceToLevelUpCharacter[{tier}].{rank}", shipped))
+            for rank, shipped in zip(("Silver", "Gold"), pg2save.LEVEL_XP[tiers[tier]]))
+
+    def max_experience(self) -> int:
+        """Take every owned player to gold at the next Save; returns how many change.
+
+        Players waiting to be unlocked are included. Nobody loses XP.
+        """
+        path = self.save_path()
+        if not path or not Path(path).is_file():
+            raise PG2ManagerError("There is no PG2 save yet: start the game once.")
+        have = pg2save.load(path).experience_map()
+        if self.unlock:
+            have.update({uid: 0 for uid, _, _ in self._earnable() if uid not in have})
+        raised = 0
+        for p in self.roster.players():
+            gold = self.rank_xp(p.rarity)[1]
+            if p.uid in have and self.xp.get(p.uid, have[p.uid]) < gold:
+                self.xp.pop(p.uid, None)
+                if have[p.uid] < gold:
+                    self.xp[p.uid] = gold
+                raised += 1
+        if raised:
+            self._edited("Max out every player")
+        return raised
 
     def _earnable(self) -> list[tuple[str, str, str]]:
         """(uid, name, free bloodline) of the players card packs can give.
