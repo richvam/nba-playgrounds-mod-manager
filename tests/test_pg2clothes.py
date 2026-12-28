@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 
 _STORE = tempfile.mkdtemp(prefix="nbapg_clothes_store_")
@@ -103,6 +104,44 @@ def refused(work, *args) -> bool:
     return False
 
 
+def own_shape(archive, read) -> None:
+    """An outfit's place in the closet, with a jacket's meshes standing in for new ones."""
+    base = next(b for b in pg2clothes.bases(archive) if b.asset.endswith("062_Outfit"))
+    jacket = pg2look.read_item(archive, next(
+        b.asset for b in pg2clothes.bases(archive) if b.asset.endswith("005_Jacket")))
+    shapes = {b: pg2look.item_pieces(archive, jacket, b)[0] for b in pg2look.BUILDS}
+    images = {s: Image.new("RGBA", (64, 64), c) for s, c in
+              (("Diffuse", RED), ("Normals", (128, 128, 255, 255)), ("Mars", (0, 255, 200, 90)))}
+
+    def made(pictures, meshes):
+        return pg2clothes.make(archive, read, base, "Own shape", pictures, None, 510, meshes)
+
+    check("one build left out is refused", refused(
+        made, images, {b: p for b, p in shapes.items() if b != "TallSlim"}))
+    turned = replace(shapes["TallSlim"], tris=shapes["TallSlim"].tris[:, ::-1])
+    check("one that is inside out is refused", refused(
+        made, images, {**shapes, "TallSlim": turned}))
+    check("a sheet left out is refused", refused(made, {"Diffuse": images["Diffuse"]}, shapes))
+    files, record = made(images, shapes)
+    packed = pg2clothes.pak_files(files)
+    check("nothing shipped is replaced", not set(packed) & set(archive.files))
+    check("all of it belongs to the item, so a pack may hold it",
+          all(a.startswith(tuple(pg2clothes.places(record))) for a in files.files))
+    both = pg2clothes.Wardrobe(archive, packed)
+    item = pg2look.read_item(both, record.asset)
+    check("it names a shape of its own", item.config in files.files, item.config)
+    got = {b: pg2look.item_pieces(both, item, b) for b in pg2look.BUILDS}
+    check("every build wears the mesh it was given", all(
+        len(got[b]) == 1 and len(got[b][0].tris) == len(p.tris)
+        and np.allclose(got[b][0].positions.min(0), p.positions.min(0), atol=.01)
+        and np.allclose(got[b][0].positions.max(0), p.positions.max(0), atol=.01)
+        for b, p in shapes.items()))
+    check("in its own material", {p[0].material for p in got.values()} == set(item.home))
+    mars = both.texture(pg2look.read_material(both, item.home[0]).params["Mars"])
+    check("with the shine it was painted", np.abs(
+        np.asarray(mars.convert("RGBA"))[9, 9].astype(int) - (0, 255, 200, 90)).max() < 8)
+
+
 def main() -> int:
     root = pg2.resolve_pg2_root()
     if root is None:
@@ -139,6 +178,9 @@ def main() -> int:
     pg2pkg.verify_pak(pak)
     packed = PakFile(pak).files
     both = pg2clothes.Wardrobe(archive, packed)
+
+    print("\na shape of its own")
+    own_shape(archive, read)
 
     print("\nread back from the pak")
     after = pg2clothes.listed((packed[pg2clothes.LIST + ".uasset"],

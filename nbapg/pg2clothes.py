@@ -4,7 +4,8 @@ PG2 finds clothes through a plain list: `Data/DefaultContentInstallable` holds a
 `VanityItems` array of 495 soft class paths, the same way it holds the players. A
 new item is a renamed copy of a shipped one's small blueprint, with its own
 `ItemID`, pictures and material, plus a line in that list. The shape is the
-shipped mesh; no shipped file but the list is changed.
+shipped mesh, or one made elsewhere and given for each build (`make`'s `meshes`);
+no shipped file but the list is changed.
 
 `Data/DefaultContentVanityItems` is a second list, of the 15 items a new game
 starts from. The game's own error text warns against changing how many it holds,
@@ -29,7 +30,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
-from . import pg2, pg2dress, pg2look, pg2pkg, pg2save, render3d
+from . import crosslook, pg2, pg2dress, pg2look, pg2pkg, pg2save, pg2skel, render3d
 from .pg2look import Item, LookError, Piece
 
 LIST = "Data/DefaultContentInstallable"
@@ -391,20 +392,55 @@ def _material(writer: pg2dress.PG2Writer, name: str, parent: str, sheets: dict[s
     return writer.out.add(asset, pkg.to_parts(), "material")
 
 
+def _inside_out(piece: Piece) -> bool:
+    """Whether the game would hide a mesh's front and show the inside of its back."""
+    a, b, c = (piece.positions[piece.tris[:, k]] for k in range(3))
+    out = (np.cross(b - a, c - a) * piece.normals[piece.tris[:, 0]]).sum(1)
+    return bool((out > 0).mean() > .5)
+
+
+def _own_shape(archive, writer: pg2dress.PG2Writer, config: str, material: str,
+               meshes: dict[str, Piece]) -> str:
+    """The class naming an item's mesh for each build, with meshes of its own."""
+    if set(meshes) != set(pg2look.BUILDS):
+        raise LookError("a new shape needs a mesh for every build")
+    if any(_inside_out(p) for p in meshes.values()):
+        raise LookError("the new shape is inside out: its triangles run the wrong way round")
+    asset, pkg = writer.clone(config, "Shape")
+    props = pkg.properties(pkg.default_object())
+    slots = {p.index: p for p in props.items if p.name == "MeshesAP"}
+    for k, (build, (suffix, _)) in enumerate(pg2look.BUILDS.items()):
+        if k not in slots:
+            raise LookError("the item to start from has no mesh for every build")
+        writer.body = pg2look.BODIES.format(suffix)
+        body = pg2look.package(archive, writer.body)
+        writer.modelled = crosslook.Skeleton(pg2skel.find(body)[1].refskel, body.name_list())
+        mesh = writer.mesh(suffix, [(meshes[build], material)], "mesh")
+        slots[k].value = pg2pkg.SoftPath(pg2dress._soft(mesh))
+    props.commit()
+    return writer.out.add(asset, pkg.to_parts(), "config")
+
+
 def make(archive, read, base: Base | str, name: str, images: dict[str, Image.Image],
-         away_images: dict[str, Image.Image] | None = None, number: int = FIRST
-         ) -> tuple[pg2dress.Files, Record]:
+         away_images: dict[str, Image.Image] | None = None, number: int = FIRST,
+         meshes: dict[str, Piece] | None = None) -> tuple[pg2dress.Files, Record]:
     """A new item's packages and its record.
 
     `images` holds the painted "Diffuse" sheet and, if wanted, "Normals" and
     "Mars"; `away_images` the ones that differ in the away kit. `read` gives an
     asset's (.uasset, .uexp), as `pg2gameplay.archive_reader` does.
+
+    `meshes` gives it a shape of its own, {build: Piece} for all of `pg2look.BUILDS`.
+    Its pictures are then used as they are, all three are needed, and "Mars" keeps
+    its fourth channel, which is specular.
     """
     base = as_base(archive, base if isinstance(base, str) else base.asset)
     if not FIRST <= number <= 999:
         raise LookError(f"added clothes are numbered {FIRST} to 999")
     if "Diffuse" not in images or {*images, *(away_images or {})} - set(SHEETS):
         raise LookError(f"the pictures are {', '.join(SHEETS)}, and Diffuse is needed")
+    if meshes and set(images) != set(SHEETS):
+        raise LookError(f"a new shape needs its own {', '.join(SHEETS)}")
     stem = f"{number:03d}_{base.kind}"
     asset = ITEMS + stem
     writer = pg2dress.PG2Writer(archive, f"{ART}{stem}/", stem)
@@ -412,16 +448,22 @@ def make(archive, read, base: Base | str, name: str, images: dict[str, Image.Ima
 
     def dressed(suffix: str, own: dict, sheets: dict) -> tuple[str, dict]:
         sheets = {**sheets, **{s: writer.texture(f"{s}{suffix}", base.sheets[s],
-                                                 _sheet(image, shipped[s]))
+                                                 image.convert("RGBA").resize(
+                                                     shipped[s].size, Image.LANCZOS)
+                                                 if meshes else _sheet(image, shipped[s]))
                                for s, image in own.items()}}
         return _material(writer, f"Mat{suffix}", base.material, sheets), sheets
 
     home, sheets = dressed("", images, base.sheets)
     away = dressed("_Away", away_images, sheets)[0] if away_images else home
+    config = pg2look.read_item(archive, base.asset).config
+    shape = _own_shape(archive, writer, config, home, meshes) if meshes else ""
     files = writer.finish()
 
     pkg = pg2pkg.Package.from_parts(*read(base.asset))
     pkg.rename_package(f"/Game/{base.asset}", f"/Game/{asset}")
+    if shape and not pkg.replace_path(f"/Game/{config}", f"/Game/{shape}"):
+        raise LookError("the item to start from does not name its shape")
     props = pkg.properties(pkg.default_object())
     pictures = [f"{CARDS}VI_Custom_{stem}_{k}" for k in ("Off", "On")]
     soft = pg2dress._soft
