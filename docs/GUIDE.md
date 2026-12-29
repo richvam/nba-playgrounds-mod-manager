@@ -548,7 +548,7 @@ What does not come over:
   in the other game.
 - One PG2 pass (`BT01_Pass_T_LB_CB_01`), stored in a way this app does not read.
 - A few sounds and effects that only one of the games has.
-- Balls, hoops and courts.
+- Balls. Courts have a tab of their own (see below).
 
 Alternate-team entries (Shaq in Miami, for example) keep their own look when the
 main player is given another one. Each imported player adds roughly 10 to 25 MB to the
@@ -561,6 +561,38 @@ sky hook, which only PG2 has. In PG2: PG1's LeBron and Curry in the menu and on
 court; everyone shooting a one-handed leaning shot that only PG1 has. In both,
 a move given to chosen players. Dunks, dribbles and passes go through the same
 steps but were not each singled out in game.
+
+### Courts
+
+The **Courts** tab, in both games, adds courts to the game's list. The shipped ones
+are never replaced.
+
+- **Bring over...** copies courts from the other game: 17 that PG1 lacks, and the 7
+  that PG2 lacks (Las Vegas, London, Madrid, Miami, Shanghai, Tokyo, Venice Beach).
+- **New court...** starts from any court of either game.
+- **The court editor** changes the floor, key, three-point area, lines, centre logo
+  and LED walls. Each takes a colour, a picture of yours, or a piece of PG2's own
+  court editor (which needs PG2 installed). PG2 also has a choice of hoop, and of
+  crowd on the Court Editor street; the app adds stands under that crowd, as the
+  game has none. **Falling snow** works on every court.
+- **Keep this court** builds it, which takes up to a minute, and Save puts it in
+  the game.
+- **Share...** writes one court as a small `.pgcourt` file with your choices and
+  pictures and nothing of the games'; **Load...** opens one. Mod packs do not carry
+  courts.
+
+What does not come over with a court from the other game: figures that move about
+(walkers, birds, its DJ), animated water and screens, and its baked light, for which
+the game's own light stands in. A court from the other game takes 35 to 160 MB in the mod pak.
+
+Removing a court you have played is safe: PG2 remembers the last court, and falls
+back to Santa Monica when it is gone.
+
+Checked in game (2026-12-28). In PG1: San Francisco from PG2.
+In PG2: Las Vegas from PG1, Santa Monica with a new floor, walls
+and hoop, and the Court Editor street with every choice changed. Each through its
+opening and into play. The other courts were all built and read back, but not each
+one was played.
 
 ### The player card
 
@@ -630,6 +662,7 @@ everything takes the edits out again.
   picture first (see below).
 - **Clothes**: make your own beside the 496 the game has (see below).
 - **Import from PG1**: players and moves (see above).
+- **Courts**: more courts, and an editor for them (see above).
 
 ### Dress players
 
@@ -1232,6 +1265,8 @@ replaced, but the game never showed it in a normal start.
 | Game folder, and the save file you chose | `%LOCALAPPDATA%\NBAPlaygroundsModManager\config.json` |
 | Save backups taken before an XP edit | `%LOCALAPPDATA%\NBAPlaygroundsModManager\savegames\` |
 | The applied gameplay slider set | `…\mods\sliders.json` |
+| Courts you added, and your pictures in them | `…\mods\courts\` (PG2: `courts\` in its own store) |
+| Built courts, made again when missing | `%LOCALAPPDATA%\NBAPlaygroundsModManager\court_builds\` |
 
 The **Open mods folder** button opens that folder.
 
@@ -1579,6 +1614,16 @@ that each reads back, moves the same and is the size of a person. The second
 installs them with both mod managers and checks undo, removal, mod packs and that
 alternate-team entries are left alone. The third drives the two Import tabs in
 the real window. All write only to a temporary folder.
+
+```bash
+python tests/test_courtmaker.py
+python tests/test_ui_courts.py 1
+python tests/test_ui_courts.py 2
+```
+
+The first checks the court store, the editor's paint, and courts built for each
+game. The other two drive the Courts tab of one game in the real window, through
+Save. All write only to a temporary folder.
 
 **These suites will not run against an install that already has mods** — they
 stop and say so, rather than clearing your work to get a clean slate.

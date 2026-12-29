@@ -61,6 +61,14 @@ the tournaments: opponents, rules, arenas and rewards.
 
 ![Campaign tab](docs/images/campaign.png)
 
+### Courts
+
+Add courts to either game. Bring over the ones it lacks, or start from any court and
+make it yours. The floor, lines, logo and LED walls take colours, your own pictures or
+the pieces of PG2's own court editor.
+
+![Courts tab](docs/images/courts.png)
+
 ### Textures, models and sounds
 
 Preview, export and replace them. Player heads and bodies can be exported, but not

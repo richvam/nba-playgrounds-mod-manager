@@ -20,6 +20,7 @@ from nbapg import pg2gameplay as gp
 from ui import progress as ui_progress
 from ui import theme as ui_theme
 from ui.audio import AudioTab
+from ui.courtmaker import CourtsTab
 from ui.importer import ImportTab, ToPG2
 from ui.models import ModelsTab
 from ui.pg2clothes import PG2Clothes
@@ -80,11 +81,12 @@ class PG2View(ttk.Frame):
             "have already started may keep its old settings. Each team's strength and "
             "gift players are on the Teams tab.")
         self.imports = ImportTab(self.notebook, ToPG2(self))
+        self.courts = CourtsTab(self.notebook, self, 2, lambda: None)
         self.pages = {"Home": self.home, "Textures": self.textures, "Audio": self.audio,
                       "Models": self.models, "Roster": self.roster, "Teams": self.teams,
                       "Dress players": self.dress, "Clothes": self.clothes,
                       "Gameplay": self.gameplay, "Season": self.season,
-                      "Import from PG1": self.imports}
+                      "Import from PG1": self.imports, "Courts": self.courts}
         for text, page in self.pages.items():
             self.notebook.add(page, text=f"  {text}  ")
         self.value_pages = [self.sliders, *self.cameras, self.rules, self.physics,
@@ -136,7 +138,7 @@ class PG2View(ttk.Frame):
     def reload(self) -> None:
         """Show the store again after undo, a pack, a profile or a restore."""
         for page in (*self.value_pages, self.roster, self.teams, self.textures, self.dress,
-                     self.clothes, self.imports):
+                     self.clothes, self.imports, self.courts):
             page.invalidate()
         for tab in (self.audio, self.models):
             if tab.loaded:

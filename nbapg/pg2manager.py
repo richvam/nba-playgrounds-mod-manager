@@ -31,9 +31,8 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import (crossmoves, gamepath, pg1look, pg2, pg2audio, pg2campaign, pg2closet, pg2clothes,
-               pg2config, pg2dress,
-               pg2look, pg2mesh, pg2pkg, pg2roster, pg2save, pg2tex, pg2tips, progressfile,
+from . import (courtstore, crossmoves, gamepath, pg1look, pg2, pg2audio, pg2campaign, pg2closet,
+               pg2clothes, pg2config, pg2dress, pg2look, pg2mesh, pg2pkg, pg2roster, pg2save, pg2tex, pg2tips, progressfile,
                realplayer, roster, savegame)
 from . import pg2gameplay as gp
 from .restorepoints import SAVE, EditHistory, Profiles, RestorePoints
@@ -148,6 +147,7 @@ class PG2Manager:
         self._merging = False
         self._clothes_index: dict[str, str] | None = None
         self._items: dict[str, Garment] | None = None
+        self.courts = courtstore.CourtStore(2, self.store / "courts", self.data / "court_builds")
         self._load()
         self.history.capture("Opened")
 
@@ -180,6 +180,7 @@ class PG2Manager:
         self.looks: dict[str, dict] = {a: dict(r) for a, r in state.get("looks", {}).items()}
         self.moves = crossmoves.MoveSet(state.get("moves", ()))
         self.made_clothes = [pg2clothes.Record(**r) for r in state.get("made_clothes", ())]
+        self.courts.load()
 
     def _state(self) -> dict:
         """The value edits, empty sections left out: no edits is no file."""
@@ -318,6 +319,7 @@ class PG2Manager:
         for path, row in self.files.items():
             for ext in row["exts"]:
                 out[path + ext] = self._file(path, ext).read_bytes()
+        self.courts.add_to(out, self.archive.read_file)
         if self.real_player:
             def read(path):
                 pair = out.get(path + ".uasset"), out.get(path + ".uexp")
@@ -330,6 +332,14 @@ class PG2Manager:
         if bool(on) != self.real_player:
             self.real_player = bool(on)
             self._edited("Real Player %" if on else "Real Player % off")
+
+    def put_court(self, court: courtstore.Court, games=None, progress=None) -> None:
+        """Add a court, or change one that was added (see `courtstore`)."""
+        self.courts.keep(court, games, progress)
+        self._edited(f"Court {court.name}")
+
+    def remove_court(self, stem: str) -> None:
+        self._edited(f"Court {self.courts.remove(stem).name} removed")
 
     def _need_closed_game(self) -> None:
         if game_running():
@@ -460,7 +470,7 @@ class PG2Manager:
         out.update({"player": len(state["players"]), "added player": len(state["added"]),
                     "team name": len(state["teams"]), "imported look": len(self.looks),
                     "imported move": len(self.moves.rows),
-                    "added clothing": len(self.made_clothes),
+                    "added clothing": len(self.made_clothes), "court": len(self.courts),
                     "XP edit": len(self.xp), "player unlock": int(self.unlock),
                     "Real Player %": int(self.real_player),
                     "clothes unlock": int(bool(self.clothes)),
@@ -499,6 +509,7 @@ class PG2Manager:
         for asset in [a for a in self.looks if a not in added]:
             self._drop_look(asset)
         self.moves.rows, self.made_clothes = [], []
+        self.courts.clear()
         for path in [p for p, row in self.files.items() if row["kind"] != LOOK]:
             self._drop_file(path)
         self.values = {k: {} for k in DICT_SECTIONS}

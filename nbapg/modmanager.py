@@ -26,7 +26,7 @@ from typing import Callable
 
 from PIL import Image, ImageDraw
 
-from . import (animations, appearance, audio, campaign, catalog, courts, crossmoves,
+from . import (animations, appearance, audio, campaign, catalog, courts, courtstore, crossmoves,
                gameconfig, gamepath, material, mesh, meshbuild, plugins,
                meshexport, meshimport, meshindex, render3d, roster, rosteradd,
                progressfile, realplayer, restorepoints, savegame, sliders, teamorder, uasset,
@@ -346,6 +346,8 @@ class ModManager:
         self._load_tips_state()
         self._load_order_state()
         self._load_moves()
+        self.courts = courtstore.CourtStore(1, self.data_dir / "mods" / "courts",
+                                            self.data_dir / "court_builds")
         self._reconcile()
         self.restore_points = restorepoints.RestorePoints(
             self.data_dir / "restore_points", self.data_dir / "mods",
@@ -789,7 +791,7 @@ class ModManager:
             # the last Save and the store is ahead of it on purpose, so neither
             # rebuild it nor treat it as an orphan. The Save bar already says so.
             pass
-        elif self._mods or self._moves or self.real_player:
+        elif self._has_mods:
             ok, why = self.verify_mod_pak()
             if not ok:
                 # Everything in the store was saved, so this is a repair and
@@ -2370,6 +2372,20 @@ class ModManager:
         if apply:
             self.rebuild_mod_pak()
         return True
+
+    # ---------------------------------------------------------------- courts
+
+    def put_court(self, court: "courtstore.Court", games=None, progress=None,
+                  apply: bool = True) -> None:
+        """Add a court, or change one that was added (see `courtstore`)."""
+        self.courts.keep(court, games, progress)
+        if apply:
+            self.rebuild_mod_pak()
+
+    def remove_court(self, stem: str, apply: bool = True) -> None:
+        self.courts.remove(stem)
+        if apply:
+            self.rebuild_mod_pak()
 
     # ------------------------------------------------------- adding players
 
@@ -5687,6 +5703,7 @@ class ModManager:
             self.restore(asset, apply=False)
         self._moves.rows = []
         self._save_moves()
+        count += self.courts.clear()
         self._sliders = {}
         self._slider_preset = ""
         self._slider_tournaments = False
@@ -5719,10 +5736,14 @@ class ModManager:
             return self.mod_pak_path
         return self._write_mod_pak()
 
+    @property
+    def _has_mods(self) -> bool:
+        return bool(self._mods or self._moves or self.real_player or len(self.courts))
+
     def _write_mod_pak(self) -> Path | None:
         """Write the override pak, or remove it when no mods are active."""
         target = self.mod_pak_path
-        if not self._mods and not self._moves and not self.real_player:
+        if not self._has_mods:
             try:
                 target.unlink(missing_ok=True)
             except OSError as exc:
@@ -5738,6 +5759,10 @@ class ModManager:
                 files[asset] = path.read_bytes()
         files.update(self._built_variants(files))
         files.update(self._built_moves(files))
+        try:
+            self.courts.add_to(files, self.read_original)
+        except (ValueError, KeyError, struct.error, OSError) as exc:
+            raise ModManagerError(f"an added court could not be built: {exc}") from exc
         if self.real_player:
             try:
                 files.update(realplayer.build_pg1(
@@ -5773,6 +5798,8 @@ class ModManager:
             counts["moves"] = len(self._moves.rows)
         if self.real_player:
             counts["Real Player %"] = 1
+        if len(self.courts):
+            counts["court"] = len(self.courts)
         return counts
 
     def overview(self) -> dict:
@@ -5819,6 +5846,7 @@ class ModManager:
         removed += len(self._moves.rows)
         self._moves.rows = []
         self._save_moves()
+        removed += self.courts.clear()
         self._sliders = {}
         self._slider_preset = ""
         self._slider_tournaments = False
@@ -5847,7 +5875,7 @@ class ModManager:
     def verify_mod_pak(self) -> tuple[bool, str]:
         """Check the installed override pak matches the current mod set."""
         target = self.mod_pak_path
-        if not self._mods and not self._moves and not self.real_player:
+        if not self._has_mods:
             if target.exists():
                 return False, "Mod pak is present but no mods are active."
             return True, "No mods active; no mod pak installed."
@@ -5860,8 +5888,10 @@ class ModManager:
         wanted = set(self._mods) | {f"{crossmoves.PG1_ROOT}{p}.uasset" for p in
                                     self._moves.files() | self._moves.blueprints()}
         wanted |= {v for variants in self._variants().values() for v in variants}
+        if len(self.courts):
+            wanted |= {DEFAULT_CONTENT_ASSET, *self.courts.arenas()}
         missing = wanted - set(entries)
-        extra = set(entries) - wanted
+        extra = {a for a in set(entries) - wanted if not self.courts.owns(a)}
         if self.real_player:
             extra = {a for a in extra if not realplayer.is_pg1_asset(a)}
             missing |= {realplayer.PG1_SCREEN} - set(entries)

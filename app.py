@@ -33,6 +33,7 @@ except ImportError as _exc:  # pragma: no cover - startup guard
     raise SystemExit(1)
 
 from nbapg import APP_NAME, __version__, catalog, gamepath, modmanager, pg2, pg2manager
+from ui.courtmaker import CourtsTab
 from ui.courts import CourtFilter
 from ui import progress as ui_progress
 from ui import theme as ui_theme
@@ -267,6 +268,8 @@ class App(tk.Tk):
 
         self.import_tab = ImportTab(self.notebook, ToPG1(self))
         self.notebook.add(self.import_tab, text="  Import from PG2  ")
+        self.courts_tab = CourtsTab(self.notebook, self, 1, self.refresh_mod_state)
+        self.notebook.add(self.courts_tab, text="  Courts  ")
 
         from nbapg import features
         self.pg2_tab = None
@@ -478,6 +481,9 @@ class App(tk.Tk):
         elif tab == "Import from PG2":
             self.audio_tab._stop()
             self.import_tab.load()
+        elif tab == "Courts":
+            self.audio_tab._stop()
+            self.courts_tab.load()
         elif tab == "PG2 Import" and self.pg2_tab is not None:
             self.audio_tab._stop()
             self.pg2_tab.load()
@@ -551,6 +557,7 @@ class App(tk.Tk):
             self.sliders_tab.invalidate()
             self.campaign_tab.invalidate()
             self.import_tab.invalidate()
+            self.courts_tab.invalidate()
             self._report_startup_repairs(manager)
             self._load_index()
             if self.notebook.tab(self.notebook.select(), "text").strip() == "Home":
