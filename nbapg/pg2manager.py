@@ -32,7 +32,7 @@ from pathlib import Path
 from PIL import Image
 
 from . import (courtstore, crossmoves, gamepath, pg1look, pg2, pg2audio, pg2campaign, pg2closet,
-               pg2clothes, pg2config, pg2dress, pg2look, pg2mesh, pg2pkg, pg2roster, pg2save, pg2tex, pg2tips, progressfile,
+               pg2clothes, pg2config, pg2dress, pg2jersey, pg2look, pg2mesh, pg2pkg, pg2roster, pg2save, pg2tex, pg2tips, progressfile,
                realplayer, roster, savegame)
 from . import pg2gameplay as gp
 from .restorepoints import SAVE, EditHistory, Profiles, RestorePoints
@@ -147,6 +147,7 @@ class PG2Manager:
         self._merging = False
         self._clothes_index: dict[str, str] | None = None
         self._items: dict[str, Garment] | None = None
+        self._letterer: pg2jersey.Letterer | None = None
         self.courts = courtstore.CourtStore(2, self.store / "courts", self.data / "court_builds")
         self._load()
         self.history.capture("Opened")
@@ -180,6 +181,9 @@ class PG2Manager:
         self.looks: dict[str, dict] = {a: dict(r) for a, r in state.get("looks", {}).items()}
         self.moves = crossmoves.MoveSet(state.get("moves", ()))
         self.made_clothes = [pg2clothes.Record(**r) for r in state.get("made_clothes", ())]
+        # Jerseys made from a team's uniform: {"shirt", "shorts" (item ids), "kit",
+        # "name", "number", "player" (whose uniform it is, or ""), "slots"}
+        self.jerseys: list[dict] = [dict(r) for r in state.get("jerseys", ())]
         self.courts.load()
 
     def _state(self) -> dict:
@@ -193,6 +197,7 @@ class PG2Manager:
                            ("outfits", self.outfits),
                            ("looks", self.looks), ("moves", self.moves.rows),
                            ("made_clothes", [r.to_dict() for r in self.made_clothes]),
+                           ("jerseys", self.jerseys),
                            ("slider_options", self.slider_options if self.values["sliders"]
                             else {})):
             if value:
@@ -285,9 +290,10 @@ class PG2Manager:
         steps = [roster_step]
         if self.made_clothes:
             steps.append(lambda r: pg2clothes.build(r, self.made_clothes))
-        if self.looks:
-            steps += [lambda r: {a: pg2dress.wear(self.archive, r(a), row["slots"])
-                                 for a, row in self.looks.items()}, self._variants_step]
+        dressed = self._dressings()
+        if dressed:
+            steps += [lambda r: {a: pg2dress.wear(self.archive, r(a), slots)
+                                 for a, slots in dressed.items()}, self._variants_step]
         if self.moves:
             steps.append(self._moves_step)
         if v["sliders"]:
@@ -470,7 +476,7 @@ class PG2Manager:
         out.update({"player": len(state["players"]), "added player": len(state["added"]),
                     "team name": len(state["teams"]), "imported look": len(self.looks),
                     "imported move": len(self.moves.rows),
-                    "added clothing": len(self.made_clothes), "court": len(self.courts),
+                    "added clothing": len(self.made_clothes), "jersey": len(self.jerseys), "court": len(self.courts),
                     "XP edit": len(self.xp), "player unlock": int(self.unlock),
                     "Real Player %": int(self.real_player),
                     "clothes unlock": int(bool(self.clothes)),
@@ -508,7 +514,7 @@ class PG2Manager:
         added = self.roster.added
         for asset in [a for a in self.looks if a not in added]:
             self._drop_look(asset)
-        self.moves.rows, self.made_clothes = [], []
+        self.moves.rows, self.made_clothes, self.jerseys = [], [], []
         self.courts.clear()
         for path in [p for p, row in self.files.items() if row["kind"] != LOOK]:
             self._drop_file(path)
@@ -835,6 +841,9 @@ class PG2Manager:
                                   "Pick another starter first.")
         self.roster.remove_added(asset)
         self._drop_look(asset)
+        for row in self.jerseys:
+            if row["player"] == asset:
+                row.update(player="", slots={})         # it stays in the closet
         if self.moves.forget_player(asset):
             self._drop_spare_moves()
         self._edited("Remove player")
@@ -848,16 +857,24 @@ class PG2Manager:
                 self._drop_file(path)
         return row is not None
 
+    def _dressings(self) -> dict[str, dict[str, str]]:
+        """{player: blueprint property: asset}: imported looks, jerseys over them."""
+        out = {a: dict(row["slots"]) for a, row in self.looks.items()}
+        for row in self.jerseys:
+            if row["player"]:
+                out.setdefault(row["player"], {}).update(row["slots"])
+        return out
+
     def _variants_step(self, read) -> dict[str, tuple[bytes, bytes]]:
         """Alternate-team entries inherit most of their look from the main player.
-        Those of a player who wears an imported one get their own written in."""
-        out = {}
+        Those of a player who is dressed differently get their own written in."""
+        out, dressed = {}, self._dressings()
         for p in self.roster.players():
-            main = self.looks.get(p.parent)
+            main = dressed.get(p.parent)
             if main is None or not p.is_variant:
                 continue
-            kept = pg2look.Blueprint(self.archive, p.asset).inherited(main["slots"])
-            own = self.looks.get(p.asset, {}).get("slots", {})
+            kept = pg2look.Blueprint(self.archive, p.asset).inherited(main)
+            own = dressed.get(p.asset, {})
             kept = {k: str(v).rsplit("::", 1)[-1] for k, v in kept.items() if v and k not in own}
             if kept:
                 out[p.asset] = pg2dress.wear(self.archive, tuple(read(p.asset)), kept)
@@ -1187,10 +1204,11 @@ class PG2Manager:
         """The game's files with the staged ones in front, `asset`'s blueprint too."""
         files = {a + e: self._file(a, e).read_bytes() for a, row in self.files.items()
                  for e in row["exts"]}
-        if asset in self.looks or asset in self.roster.added or asset in self.roster.edits:
+        slots = self._dressings().get(asset)
+        if slots or asset in self.roster.added or asset in self.roster.edits:
             parts = self.roster.read(asset)
-            if asset in self.looks:
-                parts = pg2dress.wear(self.archive, parts, self.looks[asset]["slots"])
+            if slots:
+                parts = pg2dress.wear(self.archive, parts, slots)
             files[asset + ".uasset"], files[asset + ".uexp"] = parts
         return pg2clothes.Wardrobe(self.archive, files)
 
@@ -1209,20 +1227,25 @@ class PG2Manager:
         """A new piece of clothing beside the shipped ones, from the user's picture."""
         if not name.strip():
             raise PG2ManagerError("Give the clothing a name first.")
-        path = self.save_path()
-        save = Path(path).read_bytes() if path and Path(path).is_file() else b""
-        kind = pg2clothes.as_base(self.archive, base).kind
-        number = pg2clothes.free_number(self.made_clothes, kind, save)
+        number = self._free_number(pg2clothes.as_base(self.archive, base).kind)
         try:
             files, record = pg2clothes.make(self.archive, self.reader, base, name, images,
                                             away_images, number)
         except (pg2look.LookError, pg2pkg.PackageError) as exc:
             raise PG2ManagerError(f"could not make {name}: {exc}") from exc
+        self._keep_clothes(files, record)
+        self._edited(f"Add clothing: {record.name}")
+        return record
+
+    def _free_number(self, kind: str) -> int:
+        path = self.save_path()
+        save = Path(path).read_bytes() if path and Path(path).is_file() else b""
+        return pg2clothes.free_number(self.made_clothes, kind, save)
+
+    def _keep_clothes(self, files: pg2dress.Files, record: pg2clothes.Record) -> None:
         for asset, parts in files.files.items():
             self._put_files(asset, CLOTHES, parts, record.item_id)
         self.made_clothes.append(record)
-        self._edited(f"Add clothing: {record.name}")
-        return record
 
     def remove_clothes(self, item_id: str) -> bool:
         """Take one out again. Save takes it out of the save file too."""
@@ -1233,7 +1256,97 @@ class PG2Manager:
         for asset in [a for a, row in self.files.items() if row["kind"] == CLOTHES
                       and a.startswith(pg2clothes.places(record))]:
             self._drop_file(asset)
+        # A jersey goes with its shirt. Its shorts are the game's own, so a uniform
+        # that names them still holds without the closet item.
+        self.jerseys = [r for r in self.jerseys if r["shirt"] != item_id]
+        for row in self.jerseys:
+            if row["shorts"] == item_id:
+                row["shorts"] = ""
         return self._edited(f"Remove clothing: {record.name}")
+
+    # ------------------------------------------------------------- jerseys
+
+    def kits(self, progress=None) -> list[pg2jersey.Kit]:
+        """Every team uniform a jersey can be made from."""
+        if self._letterer is None:
+            signature = [[Path(p).name, os.path.getsize(p), int(os.path.getmtime(p))]
+                         for p in self.archive.pak_paths]
+            cache = self._cache("uniforms.json")
+            blob = _read_json(cache, {}) if cache.is_file() else {}
+            kits = None
+            if isinstance(blob, dict) and blob.get("paks") == signature \
+                    and blob.get("version") == pg2jersey.VERSION:
+                kits = pg2jersey.kits_from_json(blob["kits"])
+            if not kits:
+                kits = pg2jersey.find_kits(self.archive, progress)
+                _write_json(cache, {"paks": signature, "version": pg2jersey.VERSION,
+                                    "kits": pg2jersey.kits_to_json(kits)})
+            self._letterer = pg2jersey.Letterer(self.archive, kits, self._cache("letters.npz"),
+                                                [pg2jersey.VERSION, signature])
+        return self._letterer.kits
+
+    def letter_jersey(self, kit: pg2jersey.Kit, side: str, name: str, number: str,
+                      progress=None):
+        """(lettering picture, characters borrowed from other uniforms)."""
+        self.kits()
+        try:
+            return self._letterer.letter(kit, side, name, number, progress)
+        except (pg2look.LookError, pg2jersey.LetterError) as exc:
+            raise PG2ManagerError(str(exc)) from exc
+
+    def show_jersey(self, kit: pg2jersey.Kit, side: str, name: str, number: str,
+                    width: int, height: int, progress=None) -> list[Image.Image]:
+        """A jersey that is not made yet, from the front and the back."""
+        picture = self.letter_jersey(kit, side, name, number, progress)[0]
+        try:
+            return pg2jersey.previews(self.archive, kit, side, picture, width, height)
+        except pg2look.LookError as exc:
+            raise PG2ManagerError(str(exc)) from exc
+
+    def add_jersey(self, kit: pg2jersey.Kit, name: str, number: str, player: str = "",
+                   progress=None) -> dict:
+        """A team's jersey with this name and number in the closet, with the team's
+        shorts, and as `player`'s uniform in place of his own."""
+        pictures = {side: self.letter_jersey(kit, side, name, number, progress)[0]
+                    for side in pg2jersey.SIDES}
+        number = str(number).strip()
+        title = f"{kit.label} {name.strip()} #{number}"
+        try:
+            files, shirt, slots = pg2jersey.make_shirt(
+                self.archive, self.reader, kit, pictures, title, self._free_number("Shirt"))
+            shorts = next((r["shorts"] for r in self.jerseys
+                           if r["kit"] == kit.key and r["shorts"]), "")
+            made = None if shorts else pg2jersey.make_shorts(
+                self.archive, self.reader, kit, self._free_number("Shorts"))
+            if player:                                      # refuse before storing
+                pg2dress.wear(self.archive, self.roster.read(player), slots)
+        except (pg2look.LookError, pg2pkg.PackageError) as exc:
+            raise PG2ManagerError(f"could not make the jersey: {exc}") from exc
+        self._keep_clothes(files, shirt)
+        if made:
+            self._keep_clothes(*made)
+            shorts = made[1].item_id
+        for row in self.jerseys:
+            if player and row["player"] == player:
+                row.update(player="", slots={})
+        row = {"shirt": shirt.item_id, "shorts": shorts, "kit": kit.key, "name": name.strip(),
+               "number": number, "player": player, "slots": slots if player else {}}
+        self.jerseys.append(row)
+        self._edited(f"Jersey: {title}")
+        return row
+
+    def remove_jersey(self, shirt: str) -> bool:
+        """Take a jersey out of the closet and off its player, and the shorts that
+        came with it unless another jersey of that uniform is left."""
+        row = next((r for r in self.jerseys if r["shirt"] == shirt), None)
+        if row is None:
+            return False
+        last = not any(r["shorts"] == row["shorts"] for r in self.jerseys if r is not row)
+        with self.grouped(f"Remove jersey: {row['name']} #{row['number']}"):
+            self.remove_clothes(shirt)
+            if row["shorts"] and last:
+                self.remove_clothes(row["shorts"])
+        return True
 
     # ------------------------------------------------------------- mod packs
 
@@ -1294,7 +1407,8 @@ class PG2Manager:
         if clash:
             raise PG2ManagerError(f"The pack's {clash[0]} has the number of clothing you added "
                                   "yourself. Remove yours first.")
-        self.made_clothes += [r for r in made if r.item_id not in mine]
+        new = {r.item_id for r in made if r.item_id not in mine}
+        self.made_clothes += [r for r in made if r.item_id in new]
         sewn = tuple(p for r in made for p in pg2clothes.places(r)) or ("\0",)
         moving = moved.files()          # new, or in place of a montage the game ships
         for asset in [a for a, row in self.looks.items() if worn & set(row["paths"])]:
@@ -1331,6 +1445,16 @@ class PG2Manager:
             pg2dress.wear(self.archive, self.roster.read(asset), row["slots"])
             self._drop_look(asset)
             self.looks[asset] = dict(row)
+        for row in state.get("jerseys", ()):
+            row = {**row, "player": renamed.get(row["player"], row["player"])}
+            if row["shirt"] not in {r.item_id for r in self.made_clothes}:
+                raise PG2ManagerError(f"the pack is missing the jersey of {row['name']}")
+            if row["player"]:
+                pg2dress.wear(self.archive, self.roster.read(row["player"]), row["slots"])
+            for other in self.jerseys:
+                if row["player"] and other["player"] == row["player"]:
+                    other.update(player="", slots={})
+            self.jerseys = [r for r in self.jerseys if r["shirt"] != row["shirt"]] + [row]
         for row in moved.rows:
             if "players" in row:
                 row["players"] = [renamed.get(p, p) for p in row["players"]]

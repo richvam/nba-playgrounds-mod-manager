@@ -34,6 +34,7 @@ from . import crosslook, pg2, pg2dress, pg2look, pg2pkg, pg2save, pg2skel, rende
 from .pg2look import Item, LookError, Piece
 
 LIST = "Data/DefaultContentInstallable"
+ITEMS_SHIPPED = "VanityItems/"
 ITEMS, ART = "VanityItems/Custom/", "Characters/Player/Vanity_Items/Custom/"
 CARDS = "UI/Textures/CardsCollection/Vanity_Items/"
 CARD = CARDS + "VI_TShirts_Curry_02_Off"        # the package new card pictures go in
@@ -376,7 +377,7 @@ def _material(writer: pg2dress.PG2Writer, name: str, parent: str, sheets: dict[s
     asset, pkg = writer.clone(pg2dress.CHILD, name)
     props = pkg.properties(0)
     old = {}
-    for row, slot in zip(props.find("TextureParameterValues").value.items, SHEETS, strict=True):
+    for row, slot in zip(props.find("TextureParameterValues").value.items, sheets, strict=True):
         fields = {p.name: p for p in row}
         next(p for p in fields["ParameterInfo"].value if p.name == "Name").value = slot
         old[slot] = pg2look.content(pkg.object_path(fields["ParameterValue"].value.index))
@@ -386,7 +387,7 @@ def _material(writer: pg2dress.PG2Writer, name: str, parent: str, sheets: dict[s
     props.remove("TextureStreamingData")
     before = pg2look.content(props.get("Parent"))
     props.commit()
-    for a, b in ((before, parent), *((old[s], sheets[s]) for s in SHEETS)):
+    for a, b in ((before, parent), *((old[s], sheets[s]) for s in sheets)):
         if not pkg.replace_path("/Game/" + a, "/Game/" + b):
             raise LookError(f"the material container does not name {a}")
     return writer.out.add(asset, pkg.to_parts(), "material")
@@ -441,9 +442,7 @@ def make(archive, read, base: Base | str, name: str, images: dict[str, Image.Ima
         raise LookError(f"the pictures are {', '.join(SHEETS)}, and Diffuse is needed")
     if meshes and set(images) != set(SHEETS):
         raise LookError(f"a new shape needs its own {', '.join(SHEETS)}")
-    stem = f"{number:03d}_{base.kind}"
-    asset = ITEMS + stem
-    writer = pg2dress.PG2Writer(archive, f"{ART}{stem}/", stem)
+    writer, asset = writer_for(archive, base.kind, number)
     shipped = {s: archive.texture(p) for s, p in base.sheets.items()}
 
     def dressed(suffix: str, own: dict, sheets: dict) -> tuple[str, dict]:
@@ -457,12 +456,33 @@ def make(archive, read, base: Base | str, name: str, images: dict[str, Image.Ima
     home, sheets = dressed("", images, base.sheets)
     away = dressed("_Away", away_images, sheets)[0] if away_images else home
     config = pg2look.read_item(archive, base.asset).config
-    shape = _own_shape(archive, writer, config, home, meshes) if meshes else ""
-    files = writer.finish()
+    shape = _own_shape(archive, writer, config, home, meshes) if meshes else config
+    return as_item(archive, read, writer.finish(), base.asset, asset, number,
+                   name.strip() or base.name, shape, home, away)
 
-    pkg = pg2pkg.Package.from_parts(*read(base.asset))
-    pkg.rename_package(f"/Game/{base.asset}", f"/Game/{asset}")
-    if shape and not pkg.replace_path(f"/Game/{config}", f"/Game/{shape}"):
+
+def item_asset(kind: str, number: int) -> str:
+    return f"{ITEMS}{number:03d}_{kind}"
+
+
+def writer_for(archive, kind: str, number: int) -> tuple[pg2dress.PG2Writer, str]:
+    """What writes an item's textures and materials, and the item's own path."""
+    if not FIRST <= number <= 999:
+        raise LookError(f"added clothes are numbered {FIRST} to 999")
+    stem = f"{number:03d}_{kind}"
+    return pg2dress.PG2Writer(archive, f"{ART}{stem}/", stem), item_asset(kind, number)
+
+
+def as_item(archive, read, files: pg2dress.Files, base: str, asset: str, number: int, name: str,
+            shape: str, home: str, away: str) -> tuple[pg2dress.Files, Record]:
+    """The closet item itself: a copy of shipped item `base` with another shape
+    (the class naming its meshes) and materials, and card pictures of its own.
+    `files` holds what was made for it so far."""
+    stem = asset.rsplit("/", 1)[-1]
+    kind, config = stem[4:], pg2look.read_item(archive, base).config
+    pkg = pg2pkg.Package.from_parts(*read(base))
+    pkg.rename_package(f"/Game/{base}", f"/Game/{asset}")
+    if shape != config and not pkg.replace_path(f"/Game/{config}", f"/Game/{shape}"):
         raise LookError("the item to start from does not name its shape")
     props = pkg.properties(pkg.default_object())
     pictures = [f"{CARDS}VI_Custom_{stem}_{k}" for k in ("Off", "On")]
@@ -475,7 +495,7 @@ def make(archive, read, base: Base | str, name: str, images: dict[str, Image.Ima
             fresh.name = slot
             props.items.append(fresh)
         props.find(slot).value = pg2pkg.SoftPath(soft(path))
-    props.set("ItemID", item_id(base.kind, number))
+    props.set("ItemID", item_id(kind, number))
     if "Bloodlines" in props:
         props.set("Bloodlines", [FREE])
     props.remove("Rarity")                      # common: anyone may wear it
@@ -489,8 +509,7 @@ def make(archive, read, base: Base | str, name: str, images: dict[str, Image.Ima
     more = painted.finish()
     files.files.update(more.files)
     files.kinds.update(more.kinds)
-    return files, Record(asset, item_id(base.kind, number), base.kind, number,
-                         name.strip() or base.name, base.asset)
+    return files, Record(asset, item_id(kind, number), kind, number, name, base)
 
 
 # --------------------------------------------------------------------------

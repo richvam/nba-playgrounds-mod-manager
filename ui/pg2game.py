@@ -24,6 +24,7 @@ from ui.courtmaker import CourtsTab
 from ui.importer import ImportTab, ToPG2
 from ui.models import ModelsTab
 from ui.pg2clothes import PG2Clothes
+from ui.pg2jersey import PG2Jersey
 from ui.pg2dress import PG2Dress
 from ui.values import CHANGED, QUIET, Item, ValuesPage, ValuesPanel
 
@@ -52,7 +53,11 @@ class PG2View(ttk.Frame):
         self.roster = PG2RosterPage(self.notebook, self)
         self.teams = PG2Teams(self.notebook, self)
         self.dress = PG2Dress(self.notebook, self)
-        self.clothes = PG2Clothes(self.notebook, self)
+        self.wardrobe = ttk.Notebook(self.notebook)
+        self.clothes = PG2Clothes(self.wardrobe, self)
+        self.jersey = PG2Jersey(self.wardrobe, self)
+        self.wardrobe.add(self.clothes, text="  Your own pictures  ")
+        self.wardrobe.add(self.jersey, text="  Jersey creator  ")
         self.gameplay = ttk.Notebook(self.notebook)
         self.sliders = PG2Sliders(self.gameplay, self)
         self.cameras = [camera_page(self.gameplay, self, c) for c in pg2config.CAMERAS]
@@ -84,7 +89,7 @@ class PG2View(ttk.Frame):
         self.courts = CourtsTab(self.notebook, self, 2, lambda: None)
         self.pages = {"Home": self.home, "Textures": self.textures, "Audio": self.audio,
                       "Models": self.models, "Roster": self.roster, "Teams": self.teams,
-                      "Dress players": self.dress, "Clothes": self.clothes,
+                      "Dress players": self.dress, "Clothes": self.wardrobe,
                       "Gameplay": self.gameplay, "Season": self.season,
                       "Import from PG1": self.imports, "Courts": self.courts}
         for text, page in self.pages.items():
@@ -93,6 +98,7 @@ class PG2View(ttk.Frame):
                             self.ini, self.tips, self.season]
         self.notebook.bind("<<NotebookTabChanged>>", lambda e: self.load())
         self.gameplay.bind("<<NotebookTabChanged>>", lambda e: self.load())
+        self.wardrobe.bind("<<NotebookTabChanged>>", lambda e: self.load())
 
     # ------------------------------------------------------------- host duties
 
@@ -138,7 +144,7 @@ class PG2View(ttk.Frame):
     def reload(self) -> None:
         """Show the store again after undo, a pack, a profile or a restore."""
         for page in (*self.value_pages, self.roster, self.teams, self.textures, self.dress,
-                     self.clothes, self.imports, self.courts):
+                     self.clothes, self.jersey, self.imports, self.courts):
             page.invalidate()
         for tab in (self.audio, self.models):
             if tab.loaded:
@@ -153,8 +159,8 @@ class PG2View(ttk.Frame):
         if name != "Audio":
             self.audio._stop()
         page = self.pages[name]
-        if page is self.gameplay:
-            page = self.gameplay.nametowidget(self.gameplay.select())
+        if page in (self.gameplay, self.wardrobe):
+            page = page.nametowidget(page.select())
         page.load()
 
     def need_closed_game(self) -> bool:

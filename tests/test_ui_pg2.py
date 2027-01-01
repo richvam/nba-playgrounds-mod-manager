@@ -329,6 +329,44 @@ def main() -> int:
     h.settle()
     check("and removed", not m.made_clothes and not c.mine.size(), h.status)
 
+    print("jersey creator")
+    v.wardrobe.select(v.jersey)
+    h.update()
+    h.settle()
+    j = v.jersey
+    check("it lists the uniforms and the players", len(j.kits) > 140 and len(j.players) > 500,
+          h.status)
+    j.kit.pick(next(k for k, kit in j.kits.items() if kit.label == "Philadelphia 76ers 2017-18"))
+    j.player.pick("Characters/Blueprints/Parameters/104_LeBron_James")
+    check("his name and number are filled in", (j.name.get(), j.number.get()) == ("TEST", "23"),     # renamed above
+          (j.name.get(), j.number.get()))
+    end = time.time() + 120
+    while j.photo is None and time.time() < end:
+        time.sleep(0.05)
+        h.settle(1)
+    check("and the jersey is drawn", j.photo is not None, h.status)
+    if len(sys.argv) > 1:
+        h.geometry("1280x800")
+        h.update()
+        h.lift()
+        h.update()
+        from PIL import ImageGrab
+        x, y = h.winfo_rootx(), h.winfo_rooty()
+        ImageGrab.grab((x, y, x + h.winfo_width(), y + h.winfo_height())).save(sys.argv[1])
+    j.number.set("234")
+    j.add()
+    check("three digits are refused", "one or two digits" in SAID[-1] and not m.jerseys, SAID[-1])
+    j.number.set("23")
+    j.add()
+    h.settle(6)
+    check("the jersey is made", len(m.jerseys) == 1 and "LeBron TEST" in j.mine.get(0), h.status)
+    j.mine.selection_set(0)
+    j.remove()
+    h.settle(6)
+    check("and taken off again", not m.jerseys and not m.made_clothes and not j.mine.size(),
+          h.status)
+    v.wardrobe.select(v.clothes)
+
     print("teams")
     h.go("Teams")
     t = v.teams

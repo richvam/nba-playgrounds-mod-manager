@@ -660,7 +660,8 @@ everything takes the edits out again.
 - **Season**: team strength, gift players and season rules.
 - **Dress players**: put any clothes in the closet on one player or many, with a
   picture first (see below).
-- **Clothes**: make your own beside the 496 the game has (see below).
+- **Clothes**: make your own beside the 496 the game has, or put any name and
+  number on a team's jersey (see below).
 - **Import from PG1**: players and moves (see above).
 - **Courts**: more courts, and an editor for them (see above).
 
@@ -700,6 +701,32 @@ the game and the save.
 
 Pieces that PG2 colours with a pattern mask cannot be started from. A piece that a
 daily quest is offering as its prize cannot be removed until that quest is over.
+
+### Jersey creator
+
+The second page of the Clothes tab puts any last name and number on any uniform
+PG2's players wear: 147 of them, old and new, each with its home and away jersey
+and the team's shorts. Pick the uniform and the player, check the name and number
+(they start as his own) and press Add to the game. For example: LeBron James, #23,
+Philadelphia 76ers 2017-18.
+
+- The player gets it as his team uniform, home and away. **Remove** gives him his
+  own back. Clothes from the closet hide the uniform, so take those off first under
+  Dress players, **Back to the uniform**.
+- The shirt and the shorts also go in the closet, for any other player to wear.
+  Pick "(nobody: closet only)" to leave everyone's uniform alone.
+
+The letters and digits are the team's own, in its colours, outline and curve. One
+that nobody on the team has comes from the jersey with the most similar lettering.
+On a few old jerseys with lines or shading drawn inside the letters (Cavaliers 1997,
+Rockets 1995, Heat 1988) the new ones are plain or a paler shade. A name has up to 18 letters, A to Z and hyphens, and a
+number one or two digits.
+
+The first time, reading the uniforms and their letters takes about a minute.
+
+Checked in game (2027-01-01) with a 76ers and a Thunder jersey: the player wears it in
+Cards Collection, on the player select screen and through an Exhibition match, and both
+shirts are in the closet with cards of their own.
 
 ### Using PG2
 
