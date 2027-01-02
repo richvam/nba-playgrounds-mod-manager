@@ -98,6 +98,7 @@ class Line:
     fill: np.ndarray
     kind: str                               # "name" or "number"
     shared: bool = False                    # other marks are under `mask` too
+    slope: float = 0.0                      # of a number that is printed aslant, radians
 
     @property
     def text(self) -> str:
@@ -123,6 +124,8 @@ class Sheet:
     unread: bool = False                    # there is something above the number, but what?
     above: list = field(default_factory=list)   # the marks there
     bare: np.ndarray | None = None          # the picture without its front number, if known
+    trims: np.ndarray | None = None         # what else is on the shirt, if known
+    stripes: np.ndarray | None = None
 
 
 def premultiplied(image: Image.Image) -> np.ndarray:
@@ -437,6 +440,26 @@ def mend_number(sheet: Sheet, front: np.ndarray, known: dict) -> None:
     sheet.front = chest or sheet.front
 
 
+def best_number(sheet: Sheet, known: dict) -> None:
+    """Read the number again, now that it is known what digits look like: a shadow
+    can be larger than the digits that throw it."""
+    def score(line: Line) -> float:
+        return float(np.mean([looks_like(g.cut, g.char, known, 1.0) for g in line.glyphs]))
+    line = sheet.number
+    if "?" in line.text:
+        return
+    best = score(line) + 0.04, line
+    for fill in _colours(sheet.image, line.mask, 4):
+        for cut in CUTS:
+            found, fill = _fills(sheet.image, line.mask, 60, cut, fill)
+            found = [f for f in found if f[3] - f[1] > 0.6 * line.height]
+            if len(found) == len(line.glyphs):
+                new = _line(line.text, found, line.mask, fill, "number")
+                if score(new) > best[0]:
+                    best = score(new), new
+    sheet.number = best[1]
+
+
 def moved_over(sheet: Sheet, other: Sheet) -> Line | None:
     """The name of a sheet, taken to stand as on the same player's `other` one."""
     if not sheet.above or other.name is None:
@@ -493,6 +516,12 @@ def has_hole(shape: np.ndarray) -> bool:
     return len(components(~np.pad(shape, 1), 20)) > 1
 
 
+def whole(shape: np.ndarray, char: str) -> bool:
+    """Whether a letter that has a hole in it came out with one, and none is riddled."""
+    holes = len(components(~np.pad(shape, 1), 20)) - 1
+    return holes <= 3 and (char not in "ABDOPQR" or holes > 0)
+
+
 def small(shape: np.ndarray, side: int = 40) -> np.ndarray:
     """A shape on a little square, to compare it."""
     return shape[((np.arange(side) + 0.5) * shape.shape[0] / side).astype(int)][
@@ -536,10 +565,16 @@ def _read_front(values: np.ndarray, front: np.ndarray, number: Line, whole: bool
     # A number that stands clear of the team's name is a mark of its own, all of it.
     x0, y0, x1, y1 = out.box
     edge = 0.4 * out.height
-    own = [m for m in components(solid, 8) if any(
-        m[0] < g.box[2] and m[2] > g.box[0] and m[1] < g.box[3] and m[3] > g.box[1]
-        and m[4][int(g.box[1]):int(g.box[3]) + 1, int(g.box[0]):int(g.box[2]) + 1].any()
-        for g in out.glyphs)]
+
+    def belongs(mark: tuple, g: Glyph) -> bool:
+        if not (mark[0] < g.box[2] and mark[2] > g.box[0]
+                and mark[1] < g.box[3] and mark[3] > g.box[1]):
+            return False
+        inside = mark[4][int(g.box[1]):int(g.box[3]) + 1, int(g.box[0]):int(g.box[2]) + 1]
+        # A letter of the team's name may reach into the corner of a digit's box.
+        return bool(inside.any()) and (inside.mean() > 0.25
+                                       or inside.sum() > 0.5 * mark[4].sum())
+    own = [m for m in components(solid, 8) if any(belongs(m, g) for g in out.glyphs)]
     if own and all(m[0] > x0 - edge and m[1] > y0 - edge and m[2] < x1 + edge
                    and m[3] < y1 + edge for m in own):
         out.mask = np.logical_or.reduce([m[4] for m in own])
@@ -618,7 +653,10 @@ def style_of(sheet: Sheet, line: Line) -> tuple[Style, np.ndarray]:
     inside = fine[fills & (fine[..., 3] > INKED)]
     ink[:, 0] = np.median(inside, 0) if len(inside) else (*line.fill, 1)
     if not line.shared:
-        return Style(ink), grown(line.mask, 3)
+        covered = grown(line.mask, 3)
+        for other in components((sheet.image[..., 3] > SOLID) & ~line.mask, 60):
+            covered &= ~other[4]            # what stands close beside it stays whole
+        return Style(ink), covered
     close = distance[FINE // 2::FINE, FINE // 2::FINE] <= (Style(ink).spread + 1.5) * FINE
     covered = np.zeros(line.mask.shape, bool)
     covered[where] = close[:part.shape[0], :part.shape[1]]

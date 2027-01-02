@@ -276,6 +276,7 @@ class ModManager:
         self.pak_paths = gamepath.pak_files(root)
         self.archive = upak.PakArchive(self.pak_paths)
 
+        self._letterer = None               # the jersey creator's, once it is used
         self.data_dir = gamepath.app_data_dir()
         self.files_dir = self.data_dir / "mods" / "files"
         self.sources_dir = self.data_dir / "mods" / "sources"
@@ -1884,9 +1885,9 @@ class ModManager:
                         self._family.setdefault(entry.parent, []).append(asset)
         return {a: self._family[a] for a in looks if a in self._family}
 
-    def _built_variants(self, files: dict[str, bytes]) -> dict[str, bytes]:
-        """Alternate-team entries that keep their own look while the main player,
-        from whom they inherit most of it, wears an imported one."""
+    def _kept_looks(self) -> dict[str, dict[str, str]]:
+        """{alternate-team entry: the parts it would lose} while the main player, from
+        whom it inherits them, wears an imported look."""
         from . import pg1look
         out = {}
         for main, variants in self._variants().items():
@@ -1896,9 +1897,13 @@ class ModManager:
                 worn = self._mods[asset].look if asset in self._mods else {}
                 kept = {k: v for k, v in kept.items() if v and k not in worn.get("paths", {})}
                 if kept:
-                    data = files.get(asset) or self.archive.read(asset)
-                    out[asset] = self._dress(data, asset, kept)
+                    out[asset] = kept
         return out
+
+    def _built_variants(self, files: dict[str, bytes]) -> dict[str, bytes]:
+        """Alternate-team entries with the parts they keep written into them."""
+        return {asset: self._dress(files.get(asset) or self.archive.read(asset), asset, kept)
+                for asset, kept in self._kept_looks().items()}
 
     def take_off_look(self, asset: str, apply: bool = True) -> None:
         """Put a player back in the parts he had before a look was imported."""
@@ -2029,6 +2034,80 @@ class ModManager:
         return self.put_on_look(asset, files, kinds, slots,
                                 {"game": "pg2", "player": parameters, "items": list(items),
                                  "card": card}, label, apply=apply)
+
+    # -------------------------------------------------- jersey creator
+
+    def uniforms(self, progress=None) -> list:
+        """Every team uniform a jersey can be made from (`pg1jersey.Kit`)."""
+        from . import pg1jersey
+        if self._letterer is None:
+            signature = [[Path(p).name, os.path.getsize(p), int(os.path.getmtime(p))]
+                         for p in self.archive.pak_paths]
+            folder = self.data_dir / "cache"
+            folder.mkdir(parents=True, exist_ok=True)
+            cache, kits = folder / "uniforms.json", None
+            try:
+                blob = json.loads(cache.read_text(encoding="utf-8"))
+                if blob["paks"] == signature and blob["version"] == pg1jersey.VERSION:
+                    kits = pg1jersey.kits_from_json(blob["kits"])
+            except (OSError, ValueError, KeyError, TypeError):
+                pass                        # none yet, or damaged: read them again
+            if not kits:
+                kits = pg1jersey.find_kits(self.archive, progress)
+                tmp = cache.with_suffix(".tmp")
+                tmp.write_text(json.dumps({"paks": signature, "version": pg1jersey.VERSION,
+                                           "kits": pg1jersey.kits_to_json(kits)}),
+                               encoding="utf-8")
+                os.replace(tmp, cache)
+            self._letterer = pg1jersey.Letterer(self.archive, kits, folder / "letters.npz",
+                                                [pg1jersey.VERSION, signature])
+        return self._letterer.kits
+
+    def _body_of(self, asset: str) -> str:
+        from . import pg1look
+        return pg1look.Blueprint(self.undressed, asset).get(roster.BODY_MESH) or ""
+
+    def show_jersey(self, kit, side: str, name: str, number: str, width: int, height: int,
+                    progress=None, asset: str = "") -> list[Image.Image]:
+        """A jersey that is not made yet, from the front and the back, on a player or
+        on the first who wears that uniform."""
+        from . import pg1jersey, pg1look
+        self.uniforms()
+        asset = asset or kit.worn[0].player
+        try:
+            pictures, worn, _ = self._letterer.make(kit, side, name, number, progress)
+            look = pg1look.player_look(self.undressed, asset, away=side == "away")
+            outfit = pg1jersey.outfit_for(self.archive, kit, self._body_of(asset))
+            return pg1jersey.previews(self.archive.read, pg1look.Painter(self.undressed), look,
+                                      pictures, worn, side, outfit, width, height)
+        except (pg1look.LookError, pg1jersey.LetterError) as exc:
+            raise ModManagerError(str(exc)) from exc
+
+    def wear_jersey(self, asset: str, kit, name: str, number: str, apply: bool = True,
+                    progress=None) -> ModRecord:
+        """A team's uniform with this name and number, as `asset`'s own, home and away.
+        It takes the place of a look imported from PG2."""
+        from . import crosslook, pg1jersey, pg1look
+        self.uniforms()
+        stem = asset.rsplit("/", 1)[-1].removesuffix(".uasset")
+        name, number = name.strip(), str(number).strip()
+        try:
+            pictures = {side: self._letterer.make(kit, side, name, number, progress)[:2]
+                        for side in pg1jersey.SIDES}
+            made = pg1jersey.package(self.archive, kit, pictures,
+                                     f"{appearance.PLAYER_MODELS_DIR}{stem}/", f"{stem}_Jersey",
+                                     self._body_of(asset))
+        except (pg1look.LookError, pg1jersey.LetterError) as exc:
+            raise ModManagerError(f"could not make the jersey: {exc}") from exc
+        return self.put_on_look(asset, made.files, made.kinds, crosslook.paths(made),
+                                {"game": "pg1", "jersey": {"kit": kit.key, "name": name,
+                                                           "number": number}},
+                                f"{kit.team} {name} #{number}", apply=apply)
+
+    def jerseys(self) -> dict[str, dict]:
+        """{player asset: {"kit", "name", "number"}} of the jerseys made here."""
+        return {a: look["recipe"]["jersey"] for a, look in self.imported_looks().items()
+                if look.get("recipe", {}).get("jersey")}
 
     # -------------------------------------------------- animation sets
 
@@ -5887,7 +5966,7 @@ class ModManager:
             return False, f"Mod pak is unreadable: {exc}"
         wanted = set(self._mods) | {f"{crossmoves.PG1_ROOT}{p}.uasset" for p in
                                     self._moves.files() | self._moves.blueprints()}
-        wanted |= {v for variants in self._variants().values() for v in variants}
+        wanted |= set(self._kept_looks())
         if len(self.courts):
             wanted |= {DEFAULT_CONTENT_ASSET, *self.courts.arenas()}
         missing = wanted - set(entries)

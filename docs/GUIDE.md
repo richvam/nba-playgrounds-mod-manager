@@ -562,6 +562,31 @@ court; everyone shooting a one-handed leaning shot that only PG1 has. In both,
 a move given to chosen players. Dunks, dribbles and passes go through the same
 steps but were not each singled out in game.
 
+### Jersey creator (PG1)
+
+The **Jersey creator** tab puts any last name and number on a uniform the game has:
+128 of them, old and new, home and away with their shorts. Pick the uniform (the list
+says who wears it) and the player, check the name and number (they start as his own)
+and press Add to the game. He then wears it instead of his own uniform, home and away;
+nobody else changes. **Remove** gives him his own back.
+
+- PG1 has no closet, so a jersey always belongs to one player, and a player has one.
+- The letters and digits are the team's own, in its colours, outline and curve. One
+  that nobody on the team has comes from the jersey with the most similar lettering.
+- His card keeps its picture, in the uniform he had.
+- A jersey takes the place of a look or clothes imported from PG2; the app asks first.
+- It is staged, undone, packed and restored like any other edit. A mod pack carries
+  only the choice, and the jersey is made again from the other person's own game.
+
+Some uniforms are not offered, because their lettering runs into the trim or a band and
+does not come off cleanly. Most of these have a near twin in the list. Without one are
+Tracy McGrady's Magic, Shawn Kemp's Cavaliers and Pete Maravich's Hawks.
+
+The first time, reading the uniforms and their letters takes two to three minutes.
+
+Checked in game (2027-01-01): LeBron James as a 76er and Kyrie Irving as a Charlotte
+Hornet, home and away, in Exhibition matches.
+
 ### Courts
 
 The **Courts** tab, in both games, adds courts to the game's list. The shipped ones
@@ -702,7 +727,7 @@ the game and the save.
 Pieces that PG2 colours with a pattern mask cannot be started from. A piece that a
 daily quest is offering as its prize cannot be removed until that quest is over.
 
-### Jersey creator
+### Jersey creator (PG2)
 
 The second page of the Clothes tab puts any last name and number on any uniform
 PG2's players wear: 147 of them, old and new, each with its home and away jersey

@@ -49,6 +49,7 @@ from ui.home import HomeTab
 from ui.teams import TeamsTab
 from ui.models import ModelsTab
 from ui.importer import ImportTab, ToPG1
+from ui.jersey import JerseyTab
 from ui.pg2 import PG2Tab
 from ui.pg2game import PG2View
 from ui.roster import RosterTab
@@ -268,6 +269,8 @@ class App(tk.Tk):
 
         self.import_tab = ImportTab(self.notebook, ToPG1(self))
         self.notebook.add(self.import_tab, text="  Import from PG2  ")
+        self.jersey_tab = JerseyTab(self.notebook, self)
+        self.notebook.add(self.jersey_tab, text="  Jersey creator  ")
         self.courts_tab = CourtsTab(self.notebook, self, 1, self.refresh_mod_state)
         self.notebook.add(self.courts_tab, text="  Courts  ")
 
@@ -481,6 +484,9 @@ class App(tk.Tk):
         elif tab == "Import from PG2":
             self.audio_tab._stop()
             self.import_tab.load()
+        elif tab == "Jersey creator":
+            self.audio_tab._stop()
+            self.jersey_tab.load()
         elif tab == "Courts":
             self.audio_tab._stop()
             self.courts_tab.load()
@@ -504,6 +510,7 @@ class App(tk.Tk):
         if self.manager is None:
             return
         self.import_tab.invalidate()
+        self.jersey_tab.invalidate()
         # Adding or removing a player changes who the campaign can field, so
         # its roster is re-read the next time that tab is opened.
         if self.notebook.tab(self.notebook.select(), "text").strip() != "Campaign":
@@ -557,11 +564,14 @@ class App(tk.Tk):
             self.sliders_tab.invalidate()
             self.campaign_tab.invalidate()
             self.import_tab.invalidate()
+            self.jersey_tab.invalidate()
             self.courts_tab.invalidate()
             self._report_startup_repairs(manager)
             self._load_index()
             if self.notebook.tab(self.notebook.select(), "text").strip() == "Home":
                 self.home_tab.load()
+            elif self.notebook.select() == str(self.jersey_tab):
+                self.jersey_tab.load()      # after an Undo its list has changed
             self._refresh_profiles()
             self.copies.check()
 

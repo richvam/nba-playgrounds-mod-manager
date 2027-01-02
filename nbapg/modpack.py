@@ -22,7 +22,7 @@ Manifest entries (`kind` decides the rest):
     camera    values
     move      move (Dunk, ...), source, players + share | replaces
 
-A player or added entry may hold `look`: which PG2 player and clothes the look
+A player or added entry may hold `look`: which PG2 player and clothes (or which jersey) the look
 came from. Looks and moves are made again from the receiver's own PG2.
 
 Installing is ordinary edits through `ModManager`, so in the app it is staged
@@ -566,11 +566,11 @@ def install(mm, pack: Pack, entry_ids: list[str] | None = None,
                     mm.edit_player(d["asset"], d.get("edits"), d.get("identity"),
                                    apply=False, animations=d.get("animations") or None)
                     if d.get("look"):
-                        _wear(mm, d["asset"], d["look"], two())
+                        _wear(mm, d["asset"], d["look"], two)
                 elif e.kind == ADDED:
                     asset = _install_added(mm, d, extract)
                     if d.get("look"):
-                        _wear(mm, asset, d["look"], two())
+                        _wear(mm, asset, d["look"], two)
                 elif e.kind == MOVE:
                     _install_move(mm, d, two())
                 elif e.kind == PG2:
@@ -611,8 +611,15 @@ _ADD_FIELDS = ("first_name", "last_name", "short_name", "team", "index", "rarity
                "own_art")
 
 
-def _wear(mm, asset: str, recipe: dict, archive) -> None:
-    mm.wear_pg2_player(asset, archive, recipe.get("player", ""), bool(recipe.get("card")),
+def _wear(mm, asset: str, recipe: dict, two) -> None:
+    jersey = recipe.get("jersey")
+    if jersey:                              # made of this game's own uniforms
+        kit = next((k for k in mm.uniforms() if k.key == jersey["kit"]), None)
+        if kit is None:
+            raise PackError("the uniform of this jersey is not in your game")
+        mm.wear_jersey(asset, kit, jersey["name"], jersey["number"], apply=False)
+        return
+    mm.wear_pg2_player(asset, two(), recipe.get("player", ""), bool(recipe.get("card")),
                        apply=False, items=recipe.get("items", ()))
 
 

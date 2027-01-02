@@ -334,7 +334,8 @@ class Letterer:
                 named.append(s)
                 good = max(good, sum(right.values()) / len(right))
                 for char, value in right.items():
-                    if value > max(least, scores.get(char, 0)):
+                    if value > max(least, scores.get(char, 0)) \
+                            and (least == 0 or pg2letters.whole(cuts[char], char)):
                         letters[char], scores[char] = cuts[char], value
             return good, named, letters
         _, named, letters = judge([s for _, s in rows], 0.06, PASSES)
@@ -366,12 +367,26 @@ class Letterer:
                ) -> tuple[Image.Image, set[str]]:
         """The uniform's lettering picture for a player, and the characters that
         came from other uniforms."""
+        values, borrowed, _ = self.compose(kit, side, name, number, progress)
+        return pg2letters.picture(values), borrowed
+
+    def mend(self, sheet: Sheet, front: np.ndarray, usual: dict) -> None:
+        pg2letters.mend_number(sheet, front, usual)
+
+    def room(self, sheet: Sheet, arc: Arc) -> float:
+        """How wide a name can be at least, in texels."""
+        return 0.62 * sheet.image.shape[1]
+
+    def compose(self, kit: Kit, side: str, name: str, number: str, progress=None
+                ) -> tuple[np.ndarray, set[str], Worn]:
+        """`letter`, as `pg2letters.premultiplied` has it, and whose jersey it was
+        made from."""
         name, number = checked(name, number)
         rows = self.sheets(kit, side)
         usual = self.usual("number", progress)
         if (kit.key, side) not in self._mended:
             for _, s in rows:
-                pg2letters.mend_number(s, self.sides(kit, s.image.shape[1::-1])[1], usual)
+                self.mend(s, self.sides(kit, s.image.shape[1::-1])[1], usual)
             self._mended.add((kit.key, side))
         named, letters = self._names(kit, side, progress)
         if not rows or not named and any(s.unread or s.name for _, s in rows):
@@ -405,14 +420,14 @@ class Letterer:
             tall = pg2letters.cap_height(line, arc)
             gap = float(np.median([pg2letters.gap_of(s.name) for s in named
                                    if len(s.name.glyphs) > 1] or [0.12 * tall]))
-            room = max([0.62 * values.shape[1]] + [pg2letters.length_of(s.name) for s in named])
-            lean = arc.slope if not arc.radius else 0.0
+            room = max([self.room(base, arc)] + [pg2letters.length_of(s.name) for s in named])
+            lean = arc.slope if not arc.radius or abs(arc.slope) > 0.25 else 0.0
         else:                               # a back with a number only
             box = base.number.box
             tall = 0.3 * base.number.height
             arc = Arc((box[0] + box[2]) / 2, box[1] - 0.95 * tall, 0.0, 0.0, True)
             style = pg2letters.style_of(base, base.number)[0]
-            letters, gap, room, lean = {}, 0.14 * tall, 0.6 * values.shape[1], 0.0
+            letters, gap, room, lean = {}, 0.14 * tall, self.room(base, arc), 0.0
         cuts = [shape("name", c, letters) for c in name]
         todo.append((pg2letters.along(arc, cuts, tall, gap, room), style))
         if base.name:
@@ -425,9 +440,12 @@ class Letterer:
         def best_of(lines: list[Line]) -> dict[str, np.ndarray]:
             found: dict[str, tuple] = {}
             for g in (g for line in lines for g in line.glyphs if g.char != "?"):
-                if g.char in "0689" and not pg2letters.has_hole(g.cut):
+                hole = pg2letters.has_hole(g.cut)
+                if g.char in "0689" and not hole:
                     continue                # its shading ran over it
                 good = pg2letters.looks_like(g.cut, g.char, usual, 1.0)
+                if good < 0.55 and hole and g.char != "4":
+                    continue                # the holes are shading too
                 if g.char not in found or good > found[g.char][0]:
                     found[g.char] = good, g.cut
             return {c: cut for c, (_, cut) in found.items()}
@@ -441,7 +459,8 @@ class Letterer:
                 values[covered] = 0 if style.backing is None else style.backing
             own = digits
             if line is base.front and base.bare is None:
-                own = {**digits, **best_of([s.front for _, s in rows if s.front])}
+                own = {**digits, **best_of([s.front for _, s in rows
+                                            if s.front and not s.front.slope])}
             cuts = []
             for char in number:
                 cut = shape("number", char, own)
@@ -449,12 +468,18 @@ class Letterer:
             gaps = [pg2letters.gap_of(s.number if line is base.number else s.front)
                     / (s.number if line is base.number else s.front).height
                     for _, s in rows if len(s.number.glyphs) > 1
-                    and (line is base.number or s.front)]
-            todo.append((pg2letters.in_row(line, cuts, float(np.median(gaps or [0.1])),
-                                           lean if leaning else 0.0), style))
+                    and (line is base.number or s.front) and not line.slope]
+            gap = float(np.median(gaps or [0.1]))
+            if line.slope:                  # a slanted number on the chest alone
+                box, turned = line.box, [pg2letters.turned(g.cut, line.slope) for g in line.glyphs]
+                tall = float(np.median([c.shape[0] for c in turned])) / pg2letters.FINE
+                arc = Arc((box[0] + box[2]) / 2, (box[1] + box[3]) / 2, line.slope, 0.0, True)
+                todo.append((pg2letters.along(arc, cuts, tall, gap * tall, 9e9), style))
+                continue
+            todo.append((pg2letters.in_row(line, cuts, gap, lean if leaning else 0.0), style))
         for placed, style in todo:
             values = pg2letters.paint(values, placed, style)
-        return pg2letters.picture(values), borrowed
+        return values, borrowed, next(w for w, s in rows if s is base)
 
 
 def shapes(sheet: Sheet | None) -> dict[str, dict[str, np.ndarray]]:
